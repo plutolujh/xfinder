@@ -1,0 +1,24 @@
+{
+  "configurations": [
+    {
+      "type": "swift",
+      "request": "launch",
+      "args": [],
+      "cwd": "${workspaceFolder:macos}",
+      "name": "Debug XFinder",
+      "target": "XFinder",
+      "configuration": "debug",
+      "preLaunchTask": "swift: Build Debug XFinder"
+    },
+    {
+      "type": "swift",
+      "request": "launch",
+      "args": [],
+      "cwd": "${workspaceFolder:macos}",
+      "name": "Release XFinder",
+      "target": "XFinder",
+      "configuration": "release",
+      "preLaunchTask": "swift: Build Release XFinder"
+    }
+  ]
+}
