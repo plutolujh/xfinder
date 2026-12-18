@@ -17,6 +17,7 @@ DEMO = "/tmp/xfinder-files"
 WRITE_ROOTS = ("/workspace", "/tmp", "/home/asteam")
 BLOCKED_PREFIXES = ("/proc", "/sys", "/dev", "/asteam", "/run", "/var/run")
 SKIP_WALK = {".git", "node_modules", "__pycache__", ".venv", "vendor"}
+SEARCH_MAX_SECONDS = 0.6
 WRITE_LOCK = threading.RLock()
 USAGE_CACHE = {}
 
@@ -433,10 +434,11 @@ def search(root, query):
     if not needle:
         return 400, {"error": "请输入要搜索的名字"}
     hits = []
+    started = time.monotonic()
     visited = 0
     for dirpath, dirnames, filenames in os.walk(root, followlinks=False):
         visited += 1
-        if visited > 4000 or len(hits) >= 200:
+        if visited > 4000 or len(hits) >= 200 or time.monotonic() - started > SEARCH_MAX_SECONDS:
             break
         rel = os.path.relpath(dirpath, root)
         depth = 0 if rel == "." else rel.count(os.sep) + 1
@@ -608,14 +610,14 @@ class Handler(BaseHTTPRequestHandler):
     def serve_static(self, path):
         if path == "/":
             path = "/index.html"
-        if path not in {"/index.html", "/app.css", "/app.js"}:
+        if path not in {"/index.html", "/app.css", "/app.js", "/icon.svg"}:
             self.send_json(404, {"error": "没有这个页面"})
             return
         file_path = os.path.join(ROOT, path.lstrip("/"))
-        types = {".html": "text/html; charset=utf-8", ".css": "text/css; charset=utf-8", ".js": "text/javascript; charset=utf-8"}
+        types = {".html": "text/html; charset=utf-8", ".css": "text/css; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".svg": "image/svg+xml"}
         with open(file_path, "rb") as handle:
             body = handle.read()
-        self.send_bytes(200, body, types[os.path.splitext(path)[1]])
+        self.send_bytes(200, body, types[os.path.splitext(path)[1]], cache=True)
 
     def do_POST(self):
         parsed = urlparse(self.path)

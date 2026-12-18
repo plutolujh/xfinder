@@ -150,8 +150,8 @@ async function copyText(text) {
   return ok;
 }
 
-async function api(url, body) {
-  const opts = body ? { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) } : {};
+async function api(url, body, signal) {
+  const opts = body ? { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body), signal } : { signal };
   const res = await fetch(url, opts);
   const data = await res.json().catch(() => ({ error: "响应无法读取" }));
   data._status = res.status;
@@ -232,6 +232,11 @@ function makePane(path) {
     editValue: "",
     suggest: [],
     suggestIndex: 0,
+    cacheVersion: 0,
+    visibleCacheKey: "",
+    visibleCache: null,
+    abort: null,
+    filterTimer: null,
     pathExpanded: false,
     renaming: null,
     renameValue: "",
@@ -275,6 +280,8 @@ function colliding(index) {
 }
 
 function sortedEntries(pane) {
+  const cacheKey = [pane.cacheVersion, pane.filter, pane.showHidden, pane.sortKey, pane.sortDir, pane.search ? pane.search.query + ":" + pane.search.hits.length : ""].join("|");
+  if (pane.visibleCacheKey === cacheKey && pane.visibleCache) return pane.visibleCache;
   let rows = pane.search ? pane.search.hits.slice() : pane.entries.slice();
   if (!pane.showHidden) rows = rows.filter((row) => !row.hidden);
   const q = pane.filter.trim().toLowerCase();
@@ -289,6 +296,8 @@ function sortedEntries(pane) {
     else cmp = a.name.localeCompare(b.name, "zh", { numeric: true, sensitivity: "base" });
     return cmp * dir;
   });
+  pane.visibleCacheKey = cacheKey;
+  pane.visibleCache = rows;
   return rows;
 }
 
@@ -314,12 +323,24 @@ function pathToCopy(index) {
 async function loadPane(index) {
   const pane = state.panes[index];
   if (!pane) return;
+  if (pane.abort) pane.abort.abort();
+  const controller = new AbortController();
+  pane.abort = controller;
   const token = (pane.token || 0) + 1;
   pane.token = token;
   pane.loading = true;
   pane.error = null;
   scheduleRender();
-  const data = await api("/api/list?path=" + encodeURIComponent(pane.path));
+  let data;
+  try {
+    data = await api("/api/list?path=" + encodeURIComponent(pane.path), null, controller.signal);
+  } catch (error) {
+    if (error.name === "AbortError") return;
+    pane.loading = false;
+    pane.error = "读取目录失败，请稍后重试";
+    scheduleRender();
+    return;
+  }
   if (pane.token !== token) return;
   pane.loading = false;
   if (data.error) {
@@ -330,6 +351,7 @@ async function loadPane(index) {
     pane.error = null;
     pane.meta = data;
     pane.entries = data.entries || [];
+    pane.cacheVersion += 1;
     pane.path = data.path;
     if (pane.history[pane.hist] !== data.path) pane.history[pane.hist] = data.path;
     if (pane.pendingSelect) {
@@ -1073,6 +1095,7 @@ async function doSearch(index) {
   }
   pane.search = data;
   pane.selected = [];
+  pane.cacheVersion += 1;
   scheduleRender();
 }
 
@@ -1443,8 +1466,10 @@ document.addEventListener("input", (event) => {
   if (event.isComposing) return;
   if (el.dataset.act === "filter") {
     const index = Number(el.dataset.pane);
-    state.panes[index].filter = el.value;
-    scheduleRender();
+    const pane = state.panes[index];
+    pane.filter = el.value;
+    clearTimeout(pane.filterTimer);
+    pane.filterTimer = setTimeout(scheduleRender, 80);
   } else if (el.dataset.act === "path-input") {
     const index = Number(el.dataset.pane);
     state.panes[index].editValue = el.value;
