@@ -33,7 +33,6 @@ struct WorkspaceView: View {
             if model.showStatus { StatusBar(pane: model.current) }
         }
         .background(Color(nsColor: .windowBackgroundColor))
-        .quickLookPreview($model.previewItem, in: model.previewURLs)
         .background(WindowKeys(handler: handleKey, onResign: model.rememberLastWindow).frame(width: 0, height: 0))
         .overlay(alignment: .bottom) {
             if let toast = model.toast {

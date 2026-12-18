@@ -84,10 +84,17 @@ struct TagsSheet: View {
         Task {
             let result = await Task.detached(priority: .utility) {
                 Result {
-                    for var url in urls {
-                        var values = URLResourceValues()
-                        values.tagNames = tags
-                        try url.setResourceValues(values)
+                    for url in urls {
+                        if #available(macOS 26.0, *) {
+                            var mutableUrl = url
+                            var values = URLResourceValues()
+                            values.tagNames = tags
+                            try mutableUrl.setResourceValues(values)
+                        } else {
+                            // macOS 13-25: use NSURL.setResourceValues with URLResourceKey.tagNamesKey
+                            let nsurl = url as NSURL
+                            try nsurl.setResourceValues([URLResourceKey.tagNamesKey: tags])
+                        }
                     }
                 }
             }.value

@@ -358,6 +358,7 @@ final class WorkspaceModel: ObservableObject {
     }
 
     func colliding(_ index: Int) -> Bool {
+        guard panes.indices.contains(index) else { return false }
         let leaf = panes[index].leafName
         return visiblePanes.enumerated().contains { $0.offset != index && $0.element.leafName == leaf }
     }
