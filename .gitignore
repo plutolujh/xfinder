@@ -3,3 +3,4 @@ __pycache__/
 .asteam-product.log
 macos/.build/
 macos/Alongside.app/
+macos/xfinder.app/

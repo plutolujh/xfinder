@@ -2,6 +2,7 @@ import AppKit
 import SwiftUI
 import UniformTypeIdentifiers
 
+@MainActor
 struct WorkspaceView: View {
     @EnvironmentObject private var model: WorkspaceModel
     @State private var about = false
@@ -10,22 +11,30 @@ struct WorkspaceView: View {
         VStack(spacing: 0) {
             HStack(spacing: 0) {
                 if model.showSidebar {
-                    SidebarView()
-                        .frame(width: 220)
+                    SidebarView().frame(width: 174)
                     Divider()
                 }
-                HStack(spacing: 0) {
-                    ForEach(Array(model.visiblePanes.enumerated()), id: \.element.id) { index, pane in
-                        PaneView(pane: pane, index: index)
-                            .frame(maxWidth: .infinity, maxHeight: .infinity)
-                        if index < model.paneCount - 1 { Divider() }
-                    }
+                directoryPanes
+                if model.showInspector {
+                    Divider()
+                    InspectorView(pane: model.current).frame(width: 235)
                 }
             }
-            if model.showStatus { StatusBar() }
+            if let transfer = model.transferLabel {
+                HStack(spacing: 8) {
+                    ProgressView().controlSize(.small)
+                    Text(transfer).lineLimit(1).truncationMode(.middle)
+                    Spacer(minLength: 0)
+                }
+                .font(.caption)
+                .padding(8)
+                .background(.bar)
+            }
+            if model.showStatus { StatusBar(pane: model.current) }
         }
         .background(Color(nsColor: .windowBackgroundColor))
-        .background(PreviewAnchor().frame(width: 0, height: 0))
+        .quickLookPreview($model.previewItem, in: model.previewURLs)
+        .background(WindowKeys(handler: handleKey, onResign: model.rememberLastWindow).frame(width: 0, height: 0))
         .overlay(alignment: .bottom) {
             if let toast = model.toast {
                 Text(toast)
@@ -35,97 +44,151 @@ struct WorkspaceView: View {
                     .background(.black.opacity(0.82), in: Capsule())
                     .foregroundStyle(.white)
                     .padding(.bottom, 36)
+                    .allowsHitTesting(false)
             }
         }
-        .toolbar { toolbar }
-        .sheet(item: $model.conflict) { request in
-            ConflictSheet(request: request)
-        }
-        .alert("xfinder", isPresented: $about) {
+        .background(WindowToolbar(model: model).frame(width: 0, height: 0))
+        .sheet(isPresented: $model.showViewOptions) { ViewOptions(pane: model.current) }
+        .sheet(item: $model.tagEdit) { TagsSheet(request: $0) }
+        .sheet(item: $model.comparison) { DirectoryComparison(request: $0) }
+        .sheet(item: $model.conflict) { ConflictSheet(request: $0) }
+        .sheet(item: $model.transferTarget) { TransferTargetSheet(request: $0) }
+        .sheet(isPresented: $model.showPaths) { PathsSheet(pane: model.current) }
+        .alert("xfinder 快捷键", isPresented: $about) {
             Button("知道了", role: .cancel) {}
         } message: {
-            Text("每栏顶部都有完整路径，两个目录可以并排复制和移动。⌘L 编辑路径，⇧⌘C 复制路径，⇧⌘→ 复制到另一栏，空格预览，F2 重命名。")
+            Text("⌘N 新建窗口，⌥⌘= 添加目录栏，⌥⌘− 关闭当前栏，⌃⌘←/→ 切换目录栏。⌘L 编辑路径，⇧⌘C 复制路径，空格预览。")
         }
-        .onAppear { installKeys() }
-        .onReceive(NotificationCenter.default.publisher(for: .xfinderAbout)) { _ in about = true }
-    }
-
-    @ToolbarContentBuilder
-    private var toolbar: some ToolbarContent {
-        ToolbarItemGroup(placement: .navigation) {
-            Button { model.current.back() } label: { Image(systemName: "chevron.left") }
-                .help("后退")
-                .disabled(!model.current.canBack)
-            Button { model.current.forward() } label: { Image(systemName: "chevron.right") }
-                .help("前进")
-                .disabled(!model.current.canForward)
-            Button { model.current.goUp() } label: { Image(systemName: "arrow.up") }
-                .help("上一级")
-            Button { model.reloadAll() } label: { Image(systemName: "arrow.clockwise") }
-                .help("刷新")
+        .onReceive(NotificationCenter.default.publisher(for: .xfinderAbout)) { note in
+            if note.object as? WorkspaceModel === model { about = true }
         }
-        ToolbarItemGroup {
-            Button { model.current.view = "icon" } label: { Image(systemName: "square.grid.2x2") }
-                .help("图标")
-            Button { model.current.view = "list" } label: { Image(systemName: "list.bullet") }
-                .help("列表")
-            Slider(value: $model.iconSize, in: 14...40) { Text("图标大小") }
-                .frame(width: 90)
-                .help("图标大小")
+        .onReceive(NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.didMountNotification)) { _ in
+            model.refreshPlaces()
         }
-        ToolbarItemGroup(placement: .primaryAction) {
-            Button("复制路径") { model.copyPaths() }
-            Button("复制到另一栏") { model.sendToOther(.copy) }
-            Button("移动到另一栏") { model.sendToOther(.move) }
-            Button { model.create(folder: true) } label: { Image(systemName: "folder.badge.plus") }
-                .help("新建文件夹")
-            Button { model.create(folder: false) } label: { Image(systemName: "plus") }
-                .help("新建文件")
+        .onReceive(NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.didUnmountNotification)) { _ in
+            model.reloadAll()
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .xfinderFilesChanged)) { note in
+            if let folders = note.userInfo?["folders"] as? [URL] { model.reloadAffected(folders) }
         }
     }
 
-    private func installKeys() {
-        guard !KeyMonitor.installed else { return }
-        KeyMonitor.installed = true
-        NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
-            if event.keyCode == 53 {
-                model.cut = []
-                model.current.editingPath = false
-                model.current.renaming = nil
-                return nil
-            }
-            if NSApp.keyWindow?.firstResponder is NSTextView { return event }
-            if event.modifierFlags.contains(.command) { return event }
-            switch event.keyCode {
-            case 49:
-                let urls = model.current.selectedEntries.map(\.url)
-                if !urls.isEmpty { QuickLookBridge.shared.show(urls) }
-                return nil
-            case 120:
-                if let entry = model.current.selectedEntries.first {
-                    model.current.renaming = entry.url
-                    model.current.renameText = entry.name
+    private var directoryPanes: some View {
+        GeometryReader { geometry in
+            let minimum = CGFloat(model.paneCount * 265 + max(0, model.paneCount - 1))
+            ScrollViewReader { scroll in
+                ScrollView(.horizontal) {
+                    HSplitView {
+                        ForEach(Array(model.visiblePanes.enumerated()), id: \.element.id) { index, pane in
+                            PaneView(pane: pane, index: index)
+                                .frame(minWidth: 265, idealWidth: 390, maxWidth: .infinity, maxHeight: .infinity)
+                        }
+                    }
+                    .frame(width: max(minimum, geometry.size.width), height: geometry.size.height)
+                    .overlay {
+                        if minimum > geometry.size.width {
+                            HStack(spacing: 1) {
+                                ForEach(model.panes) { pane in
+                                    Color.clear.frame(width: 265).id(pane.id)
+                                }
+                            }
+                            .allowsHitTesting(false)
+                            .accessibilityHidden(true)
+                        }
+                    }
                 }
-                return nil
-            case 36, 76:
-                if model.current.selectedEntries.count == 1 {
-                    model.openSelected()
+                .onChange(of: model.current.id) { id in
+                    if minimum > geometry.size.width { scroll.scrollTo(id) }
                 }
-                return nil
-            case 125, 126:
-                model.moveCursor(event.keyCode == 125 ? 1 : -1, extend: event.modifierFlags.contains(.shift))
-                return nil
-            default:
-                return event
             }
         }
+    }
+
+    private func handleKey(_ event: NSEvent) -> NSEvent? {
+        guard model.conflict == nil, model.transferTarget == nil, model.comparison == nil, model.tagEdit == nil, !model.showPaths, !model.showViewOptions else { return event }
+        let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+        let editing = NSApp.keyWindow?.firstResponder is NSTextView
+        if event.keyCode == 53 {
+            model.cancelCut()
+            if editing { return event }
+            model.current.editingPath = false
+            model.current.renaming = nil
+            if model.current.searchHits != nil { model.current.clearSearch() }
+            else { model.current.filter = "" }
+            return nil
+        }
+        guard !editing else { return event }
+        if flags.contains(.command), !flags.contains(.option), !flags.contains(.control), !flags.contains(.shift) {
+            switch event.charactersIgnoringModifiers?.lowercased() {
+            case "x": model.cutSelection(); return nil
+            case "c": model.copySelection(); return nil
+            case "v": model.paste(); return nil
+            case "a": model.current.selection = Set(model.current.visible.map(\.url)); return nil
+            default: break
+            }
+            if event.keyCode == 125 { model.openSelected(); return nil }
+        }
+        if flags.contains(.command) { return event }
+        switch event.keyCode {
+        case 49:
+            let urls = model.current.selectedEntries.map(\.url)
+            guard !urls.isEmpty else { return event }
+            model.preview(urls)
+        case 36, 76, 120:
+            let pane = model.current
+            guard pane.selectedEntries.count == 1, let entry = pane.selectedEntries.first else { return event }
+            pane.renameText = entry.name
+            pane.renaming = entry.url
+        case 51, 117:
+            model.trashSelection()
+        default:
+            return event
+        }
+        return nil
+    }
+}
+
+@MainActor
+private struct WindowKeys: NSViewRepresentable {
+    let handler: (NSEvent) -> NSEvent?
+    let onResign: () -> Void
+
+    func makeNSView(context: Context) -> EventView { EventView() }
+
+    func updateNSView(_ view: EventView, context: Context) {
+        view.handler = handler
+        view.onResign = onResign
+    }
+
+    final class EventView: NSView {
+        var handler: ((NSEvent) -> NSEvent?)?
+        var onResign: (() -> Void)?
+        private var monitor: Any?
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            if let monitor { NSEvent.removeMonitor(monitor); self.monitor = nil }
+            NotificationCenter.default.removeObserver(self)
+            guard let window else { return }
+            monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+                guard let self, event.window === self.window, let handler = self.handler else { return event }
+                return handler(event)
+            }
+            NotificationCenter.default.addObserver(self, selector: #selector(rememberLayout(_:)), name: NSWindow.didResignKeyNotification, object: window)
+            NotificationCenter.default.addObserver(self, selector: #selector(rememberAtQuit(_:)), name: NSApplication.willTerminateNotification, object: nil)
+        }
+
+        @objc private func rememberLayout(_ notification: Notification) { onResign?() }
+        @objc private func rememberAtQuit(_ notification: Notification) { if window?.isKeyWindow == true { onResign?() } }
     }
 }
 
 extension Notification.Name {
     static let xfinderAbout = Notification.Name("xfinderAbout")
+    static let xfinderFilesChanged = Notification.Name("xfinderFilesChanged")
 }
 
+@MainActor
 struct SidebarView: View {
     @EnvironmentObject private var model: WorkspaceModel
 
@@ -143,36 +206,78 @@ struct SidebarView: View {
                 }
             }
             Section("位置") {
+                Button { model.openPlace(URL(fileURLWithPath: "/"), inOther: NSEvent.modifierFlags.contains(.command)) } label: {
+                    Label("电脑", systemImage: "desktopcomputer")
+                }
+                .buttonStyle(.plain)
                 ForEach(model.volumes) { volume in
-                    Button {
-                        model.openPlace(volume.url, inOther: NSEvent.modifierFlags.contains(.command))
-                    } label: {
-                        HStack {
+                    HStack(spacing: 4) {
+                        Button {
+                            model.openPlace(volume.url, inOther: NSEvent.modifierFlags.contains(.command))
+                        } label: {
                             Label(volume.name, systemImage: "internaldrive")
-                            Spacer()
-                            Text(FileService.formatBytes(volume.free))
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
+                                .lineLimit(1)
+                        }
+                        .buttonStyle(.plain)
+                        .help(volume.url.path)
+                        Spacer(minLength: 2)
+                        Text(FileService.formatBytes(volume.free))
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                            .help("可用空间")
+                        if volume.ejectable {
+                            Button {
+                                Task {
+                                    do {
+                                        try await Task.detached(priority: .utility) {
+                                            try NSWorkspace.shared.unmountAndEjectDevice(at: volume.url)
+                                        }.value
+                                        model.refreshPlaces()
+                                        model.reloadAffected([volume.url])
+                                    } catch {
+                                        model.show(error.localizedDescription)
+                                    }
+                                }
+                            } label: {
+                                Image(systemName: "eject").imageScale(.small)
+                            }
+                            .buttonStyle(.borderless)
+                            .help("推出 " + volume.name)
                         }
                     }
-                    .buttonStyle(.plain)
-                    .help(volume.url.path)
                 }
             }
+
         }
         .listStyle(.sidebar)
     }
 }
 
+@MainActor
 struct PaneView: View {
     @ObservedObject var pane: PaneModel
     let index: Int
     @EnvironmentObject private var model: WorkspaceModel
     @State private var dropTarget = false
+    @FocusState private var filterFocused: Bool
 
     var body: some View {
         VStack(spacing: 0) {
-            if model.showPathBar { PathBar(pane: pane, index: index) }
+            if model.showPathBar || pane.editingPath { PathBar(pane: pane, index: index) }
+            HStack(spacing: 6) {
+                TextField("筛选此目录", text: $pane.filter)
+                    .textFieldStyle(.roundedBorder)
+                    .focused($filterFocused)
+                    .onChange(of: pane.filterFocus) { _ in filterFocused = true }
+                    .onChange(of: filterFocused) { focused in
+                        if focused { model.focus(index) }
+                    }
+                    .onChange(of: pane.filter) { _ in pane.clearSearch() }
+                Button("搜索") { model.focus(index); model.searchCurrent() }
+                if pane.searchHits != nil { Button("清除搜索") { pane.clearSearch() } }
+            }
+            .padding(.horizontal, 8)
+            .padding(.vertical, 5)
             Group {
                 if let error = pane.error {
                     VStack(spacing: 8) {
@@ -182,12 +287,14 @@ struct PaneView: View {
                         HStack {
                             Button("返回上一级") { pane.goUp() }
                             Button("编辑路径") {
-                                pane.editingPath = true
-                                pane.editText = pane.url.path
+                                model.editPath(in: pane)
                             }
                         }
                     }
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
+                } else if pane.loading && pane.visible.isEmpty {
+                    ProgressView("正在读取目录").controlSize(.small)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
                 } else if pane.visible.isEmpty {
                     VStack(spacing: 6) {
                         Text(pane.filter.isEmpty ? "此文件夹是空的" : "没有符合筛选的项目")
@@ -196,7 +303,7 @@ struct PaneView: View {
                             .foregroundStyle(.secondary)
                     }
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
-                } else if pane.view == "icon" {
+                } else if pane.view == "icon" && pane.searchHits == nil {
                     iconGrid
                 } else {
                     listBody
@@ -204,11 +311,6 @@ struct PaneView: View {
             }
         }
         .background(model.active == index ? Color.accentColor.opacity(0.04) : Color(nsColor: .controlBackgroundColor))
-        .overlay(alignment: .leading) {
-            Rectangle()
-                .fill(model.active == index ? Color.accentColor : .clear)
-                .frame(width: 3)
-        }
         .overlay {
             if dropTarget {
                 RoundedRectangle(cornerRadius: 8)
@@ -216,9 +318,9 @@ struct PaneView: View {
                     .padding(4)
             }
         }
-        .onTapGesture { model.focus(index) }
-        .onDrop(of: [UTType.fileURL, UTType.plainText], isTargeted: $dropTarget) { providers in
-            model.acceptDrop(providers, dest: pane.url)
+        .simultaneousGesture(TapGesture().onEnded { model.focus(index) })
+        .onDrop(of: [.fileURL, WorkspaceModel.directoryProxy, WorkspaceModel.fileDrag], isTargeted: $dropTarget) { providers in
+            model.acceptDrop(providers, pane: pane)
             return true
         }
     }
@@ -227,24 +329,24 @@ struct PaneView: View {
         VStack(spacing: 0) {
             HStack(spacing: 8) {
                 sortButton("名称", "name").frame(maxWidth: .infinity, alignment: .leading)
-                sortButton("修改日期", "mtime").frame(width: 128, alignment: .leading)
-                sortButton("大小", "size").frame(width: 72, alignment: .trailing)
-                sortButton("种类", "kind").frame(width: 110, alignment: .leading)
+                if pane.searchHits != nil {
+                    Text("路径").frame(maxWidth: .infinity, alignment: .leading)
+                } else {
+                    sortButton("修改日期", "mtime").frame(width: 92, alignment: .leading)
+                    sortButton("大小", "size").frame(width: 55, alignment: .trailing)
+                }
             }
             .font(.caption.weight(.semibold))
             .foregroundStyle(.secondary)
-            .padding(.horizontal, 10)
+            .padding(.horizontal, 12)
             .frame(height: 26)
             Divider()
             List(selection: $pane.selection) {
                 ForEach(pane.visible) { entry in
-                    FileRow(entry: entry, pane: pane, iconSize: model.iconSize)
+                    FileRow(entry: entry, pane: pane, iconSize: pane.iconSize)
                         .tag(entry.url)
                         .opacity(model.cut.contains(entry.url) ? 0.4 : 1)
-                        .onDrag {
-                            model.dragURLs = pane.selection.contains(entry.url) ? Array(pane.selection) : [entry.url]
-                            return NSItemProvider(object: entry.url as NSURL)
-                        }
+                        .onDrag { model.fileProvider(for: entry, in: pane) }
                 }
             }
             .listStyle(.inset(alternatesRowBackgrounds: true))
@@ -253,23 +355,54 @@ struct PaneView: View {
 
     private var iconGrid: some View {
         ScrollView {
-            LazyVGrid(columns: [GridItem(.adaptive(minimum: max(72, model.iconSize * 3.2)))], spacing: 12) {
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: max(80, pane.iconSize + 34)))], spacing: 12) {
                 ForEach(pane.visible) { entry in
                     VStack(spacing: 6) {
-                        Image(nsImage: NSWorkspace.shared.icon(forFile: entry.url.path))
+                        Image(nsImage: fileIcon(for: entry))
                             .resizable()
-                            .frame(width: model.iconSize * 1.8, height: model.iconSize * 1.8)
-                        Text(entry.name)
-                            .font(.caption)
-                            .lineLimit(2)
-                            .multilineTextAlignment(.center)
+                            .frame(width: pane.iconSize, height: pane.iconSize)
+                        if pane.renaming == entry.url {
+                            let length = (entry.name as NSString).length
+                            let ext = (entry.name as NSString).pathExtension
+                            let suffix = entry.isDirectory || ext.isEmpty ? 0 : (ext as NSString).length + 1
+                            EditableField(text: $pane.renameText, selectLength: length - suffix, onSubmit: {
+                                model.focus(pane)
+                                model.commitRename()
+                            }, onCancel: { pane.renaming = nil })
+                                .frame(height: 22)
+                        } else {
+                            Text(entry.name)
+                                .font(.caption)
+                                .lineLimit(2)
+                                .multilineTextAlignment(.center)
+                        }
                     }
                     .frame(maxWidth: .infinity)
                     .padding(6)
                     .background(pane.selection.contains(entry.url) ? Color.accentColor.opacity(0.18) : Color.clear, in: RoundedRectangle(cornerRadius: 8))
                     .opacity(model.cut.contains(entry.url) ? 0.4 : 1)
-                    .onTapGesture { model.focus(index); pane.selection = [entry.url] }
-                    .onTapGesture(count: 2) { model.open(entry) }
+                    .onTapGesture(count: 2) { model.focus(index); model.open(entry, in: pane) }
+                    .onTapGesture {
+                        model.focus(index)
+                        if NSEvent.modifierFlags.contains(.command) {
+                            if pane.selection.contains(entry.url) { pane.selection.remove(entry.url) }
+                            else { pane.selection.insert(entry.url) }
+                        } else {
+                            pane.selection = [entry.url]
+                        }
+                    }
+                    .onDrag { model.fileProvider(for: entry, in: pane) }
+                    .contextMenu {
+                        Button("打开") { model.open(entry, in: pane) }
+                        Button("复制路径") { model.copyPaths([entry.url]) }
+                        Button("快速查看") { model.preview([entry.url]) }
+                        Button("重新命名") {
+                            model.focus(pane)
+                            pane.selection = [entry.url]
+                            pane.renameText = entry.name
+                            pane.renaming = entry.url
+                        }
+                    }
                 }
             }
             .padding(12)
@@ -287,250 +420,530 @@ struct PaneView: View {
     }
 }
 
+@MainActor
 struct FileRow: View {
     let entry: FileEntry
     @ObservedObject var pane: PaneModel
     let iconSize: Double
     @EnvironmentObject private var model: WorkspaceModel
+    @State private var hovered = false
 
     var body: some View {
-        HStack(spacing: 8) {
-            Image(nsImage: NSWorkspace.shared.icon(forFile: entry.url.path))
+        HStack(spacing: 7) {
+            Image(nsImage: fileIcon(for: entry))
                 .resizable()
+                .aspectRatio(contentMode: .fit)
                 .frame(width: iconSize, height: iconSize)
             if pane.renaming == entry.url {
-                TextField("名称", text: $pane.renameText)
-                    .onSubmit { model.commitRename() }
-                    .textFieldStyle(.roundedBorder)
+                let length = (entry.name as NSString).length
+                let ext = (entry.name as NSString).pathExtension
+                let suffix = entry.isDirectory || ext.isEmpty ? 0 : (ext as NSString).length + 1
+                EditableField(text: $pane.renameText, selectLength: length - suffix, onSubmit: {
+                    model.focus(pane)
+                    model.commitRename()
+                }, onCancel: { pane.renaming = nil })
+                    .frame(height: 23)
             } else {
                 Text(entry.name)
                     .lineLimit(1)
-                    .onTapGesture(count: 2) { model.open(entry) }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .help(entry.url.path)
+                    .onTapGesture(count: 2) { model.open(entry, in: pane) }
             }
-            Spacer(minLength: 8)
-            Text(entry.modified, format: .relative(presentation: .named))
-                .frame(width: 120, alignment: .leading)
-                .foregroundStyle(.secondary)
-            Text(entry.isDirectory && !entry.isSymlink ? "目录" : FileService.formatBytes(entry.size))
-                .frame(width: 64, alignment: .trailing)
-                .foregroundStyle(.secondary)
-                .monospacedDigit()
-            Text(entry.kind)
-                .frame(width: 110, alignment: .leading)
-                .foregroundStyle(.secondary)
+            Button { model.copyPaths([entry.url]) } label: {
+                Image(systemName: "doc.on.doc").imageScale(.small)
+            }
+            .buttonStyle(.borderless)
+            .help("复制此项路径")
+            .opacity(hovered ? 1 : 0)
+            .allowsHitTesting(hovered)
+            .accessibilityHidden(!hovered)
+            if pane.searchHits != nil {
+                Button(entry.url.path) {
+                    model.focus(pane)
+                    model.reveal(entry.url)
+                }
+                .buttonStyle(.plain)
+                .foregroundStyle(Color.accentColor)
+                .font(.system(size: 11, design: .monospaced))
                 .lineLimit(1)
+                .truncationMode(.middle)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .help(entry.url.path)
+            } else {
+                Text(entry.modified.formatted(date: .abbreviated, time: .omitted))
+                    .frame(width: 85, alignment: .leading)
+                    .foregroundStyle(.secondary)
+                Text(entry.isDirectory && entry.targetPath == nil ? "目录" : FileService.formatBytes(entry.size))
+                    .frame(width: 52, alignment: .trailing)
+                    .foregroundStyle(.secondary)
+                    .monospacedDigit()
+            }
         }
+        .font(.system(size: 13))
+        .padding(.vertical, pane.compactRows ? 0 : 3)
+        .onHover { hovered = $0 }
         .contextMenu {
-            Button("打开") { model.open(entry) }
-            Button("复制路径") {
-                NSPasteboard.general.clearContents()
-                NSPasteboard.general.setString(entry.url.path, forType: .string)
-                model.show("已复制路径")
+            Button("打开") { model.open(entry, in: pane) }
+            Button("复制路径") { model.copyPaths([entry.url]) }
+            Button("复制为 URL") { model.copyPaths([entry.url], asURL: true) }
+            if model.paneCount > 1 {
+                Button("复制到另一栏") { select(); model.sendToOther(.copy) }
+                Button("移动到另一栏") { select(); model.sendToOther(.move) }
             }
-            Button("复制到另一栏") { pane.selection = [entry.url]; model.sendToOther(.copy) }
-            Button("移动到另一栏") { pane.selection = [entry.url]; model.sendToOther(.move) }
             Divider()
-            Button("重新命名") {
-                pane.selection = [entry.url]
-                pane.renaming = entry.url
-                pane.renameText = entry.name
-            }
+            Button("快速查看") { model.preview([entry.url]) }
+            Button("重新命名") { select(); pane.renameText = entry.name; pane.renaming = entry.url }
+            Button("新建文件") { model.focus(pane); model.create(folder: false) }
             Button("在终端中打开") { model.openTerminal(at: entry.isDirectory ? entry.url : entry.url.deletingLastPathComponent()) }
-            Button("移到废纸篓") {
-                pane.selection = [entry.url]
-                model.trashSelection()
-            }
+            Button("移到废纸篓") { select(); model.trashSelection() }
         }
+    }
+
+    private func select() {
+        model.focus(pane)
+        if !pane.selection.contains(entry.url) { pane.selection = [entry.url] }
     }
 }
 
-struct SiblingMenu: View {
+private func fileIcon(for entry: FileEntry) -> NSImage {
+    if entry.isDirectory { return NSWorkspace.shared.icon(for: .folder) }
+    return NSWorkspace.shared.icon(for: UTType(filenameExtension: entry.url.pathExtension) ?? .data)
+}
+
+@MainActor
+private struct SiblingMenu: View {
     let url: URL
     let navigate: (URL) -> Void
-    @State private var items: [FileEntry] = []
+    @State private var items: [Place]?
+    @State private var showing = false
 
     var body: some View {
-        Menu {
-            if items.isEmpty {
-                Button("没有同级文件夹") {}.disabled(true)
-            } else {
-                ForEach(items) { item in
-                    Button(item.name) { navigate(item.url) }
+        Button { showing.toggle() } label: {
+            Image(systemName: "chevron.right").font(.system(size: 9, weight: .semibold))
+                .foregroundStyle(.secondary)
+                .frame(width: 16, height: 20)
+        }
+        .buttonStyle(.plain)
+        .help("显示同级文件夹")
+        .popover(isPresented: $showing, arrowEdge: .bottom) {
+            Group {
+                if let items, !items.isEmpty {
+                    ScrollView {
+                        LazyVStack(alignment: .leading, spacing: 4) {
+                            ForEach(items) { item in
+                                Button(item.name) { showing = false; navigate(item.url) }
+                                    .help(item.url.path)
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                            }
+                        }.padding(10)
+                    }.frame(width: 240, height: min(270, CGFloat(items.count * 28 + 16)))
+                } else if items == nil {
+                    ProgressView().controlSize(.small).padding()
+                } else {
+                    Text("没有可用的同级文件夹").foregroundStyle(.secondary).padding()
                 }
             }
-        } label: {
-            Image(systemName: "chevron.right")
-                .font(.caption2)
-                .foregroundStyle(.secondary)
-        }
-        .menuStyle(.borderlessButton)
-        .frame(width: 18)
-        .onHover { hovering in
-            if hovering && items.isEmpty {
-                items = FileService.siblings(of: url)
+            .task(id: url) {
+                let target = url
+                let task = Task.detached(priority: .userInitiated) { FileService.siblings(of: target) }
+                let result = await withTaskCancellationHandler(operation: { await task.value }, onCancel: { task.cancel() })
+                if !Task.isCancelled { items = result }
             }
         }
     }
 }
 
+@MainActor
 struct PathBar: View {
     @ObservedObject var pane: PaneModel
     let index: Int
     @EnvironmentObject private var model: WorkspaceModel
+    @State private var suggestions: [URL] = []
 
     var body: some View {
+        let picks = pane.selectedEntries
         VStack(alignment: .leading, spacing: 4) {
-            HStack(spacing: 4) {
+            HStack(spacing: 3) {
                 Image(systemName: "folder.fill")
-                    .foregroundStyle(Color.accentColor)
-                    .onDrag {
-                        model.dragNavigate = pane.url
-                        return NSItemProvider(object: pane.url as NSURL)
+                    .foregroundStyle(model.active == index ? Color.accentColor : Color.secondary)
+                    .onDrag { model.proxyProvider(for: pane.url) }
+                    .help(pane.url.path)
+                crumbTrail
+                Spacer(minLength: 4)
+                if model.paneCount > 1 {
+                    Button { model.focus(pane); model.closePane() } label: {
+                        Image(systemName: "xmark").imageScale(.small)
                     }
-                if model.colliding(index), !pane.parentName.isEmpty {
-                    Text("\(pane.parentName) / \(pane.leafName)")
-                        .font(.caption.weight(.semibold))
-                        .padding(.horizontal, 6)
-                        .padding(.vertical, 2)
-                        .background(Color.accentColor.opacity(0.16), in: Capsule())
-                }
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 0) {
-                        let segs = FileService.breadcrumb(for: pane.url)
-                        ForEach(Array(segs.enumerated()), id: \.offset) { offset, seg in
-                            Button(seg.name) { model.focus(index); pane.navigate(seg.url) }
-                                .buttonStyle(.plain)
-                                .font(offset == segs.count - 1 ? .body.weight(.semibold) : .body)
-                            if offset < segs.count - 1 {
-                                SiblingMenu(url: seg.url) { pane.navigate($0) }
-                            }
-                        }
-                    }
-                }
-                if FileService.isReadOnly(pane.url) {
-                    Text("只读")
-                        .font(.caption2)
-                        .foregroundStyle(.red)
-                }
-                Button("复制路径") { model.focus(index); model.copyPaths() }
                     .buttonStyle(.borderless)
-            }
-            if pane.editingPath {
-                TextField("完整路径", text: $pane.editText)
-                    .textFieldStyle(.roundedBorder)
-                    .font(.system(.body, design: .monospaced))
-                    .onSubmit { model.go(raw: pane.editText, pane: pane) }
-                    .onAppear { pane.suggestions = FileService.complete(prefix: pane.editText, base: pane.url) }
-                    .onChange(of: pane.editText) { text in
-                        pane.suggestions = FileService.complete(prefix: text, base: pane.url)
-                    }
-                if !pane.suggestions.isEmpty {
-                    VStack(alignment: .leading, spacing: 0) {
-                        ForEach(pane.suggestions, id: \.path) { url in
-                            Button(url.path) { model.go(raw: url.path, pane: pane) }
-                                .buttonStyle(.plain)
-                                .font(.system(.caption, design: .monospaced))
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                                .padding(.vertical, 3)
-                        }
-                    }
-                    .padding(6)
-                    .background(.background, in: RoundedRectangle(cornerRadius: 8))
-                    .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color.secondary.opacity(0.3)))
+                    .help("关闭此目录栏")
                 }
-            } else {
-                Button(pane.url.path) {
-                    pane.editingPath = true
-                    pane.editText = pane.url.path
-                }
-                .buttonStyle(.plain)
-                .font(.system(.caption, design: .monospaced))
-                .lineLimit(1)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .help("点击编辑完整路径")
             }
-            if pane.selectedEntries.count == 1, let entry = pane.selectedEntries.first {
-                HStack(spacing: 6) {
-                    Image(systemName: entry.isDirectory ? "folder" : "doc")
-                    Text(entry.name).fontWeight(.semibold).lineLimit(1)
-                    Text(entry.url.path)
-                        .font(.system(.caption, design: .monospaced))
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
-                    if let target = entry.targetPath {
-                        Text("→ \(target)")
-                            .font(.caption)
-                            .foregroundStyle(Color.accentColor)
+            HStack(spacing: 6) {
+                if pane.editingPath {
+                    EditableField(text: $pane.editText, onSubmit: {
+                        model.go(raw: pane.editText, pane: pane)
+                    }, onCancel: { pane.editingPath = false }, onComplete: {
+                        guard let first = suggestions.first else { return false }
+                        pane.editText = first.path
+                        return true
+                    })
+                    .frame(height: 23)
+                } else {
+                    Button { model.editPath(in: pane) } label: {
+                        Text(pane.url.path)
+                            .font(.system(size: 12, design: .monospaced))
                             .lineLimit(1)
+                            .truncationMode(.middle)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .contentShape(Rectangle())
                     }
-                    Spacer(minLength: 4)
-                    Button("复制") {
-                        NSPasteboard.general.clearContents()
-                        NSPasteboard.general.setString(entry.url.path, forType: .string)
-                        model.show("已复制路径")
-                    }
-                    .buttonStyle(.borderless)
+                    .buttonStyle(.plain)
+                    .help("编辑路径，⌘L · " + pane.url.path)
                 }
-            } else if pane.selectedEntries.count > 1 {
-                HStack {
-                    Text("\(pane.selectedEntries.count) 项")
-                    Spacer()
-                    Button("复制全部路径") { model.copyPaths() }.buttonStyle(.borderless)
+                Button("复制路径") { model.copyPaths([pane.url]) }
+                    .buttonStyle(.borderless)
+                    .fixedSize()
+                    .help("复制当前目录的完整 POSIX 路径")
+            }
+            if pane.editingPath && !suggestions.isEmpty {
+                VStack(alignment: .leading, spacing: 3) {
+                    ForEach(suggestions.prefix(5), id: \.self) { url in
+                        Button {
+                            pane.editText = url.path
+                            model.go(raw: url.path, pane: pane)
+                        } label: {
+                            Text(url.path).lineLimit(1).truncationMode(.middle)
+                        }
+                        .buttonStyle(.plain)
+                        .help(url.path)
+                    }
+                }
+                .font(.system(size: 11, design: .monospaced))
+                .padding(6)
+                .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 5))
+            }
+            if let entry = picks.first {
+                VStack(alignment: .leading, spacing: 3) {
+                    HStack(spacing: 6) {
+                        Image(systemName: picks.count > 1 ? "doc.on.doc" : (entry.isDirectory ? "folder" : "doc"))
+                        Text(picks.count == 1 ? entry.name : "\(picks.count) 项")
+                            .lineLimit(1).fontWeight(.medium)
+                        Spacer(minLength: 2)
+                        if picks.count > 1 {
+                            Button("查看路径") { model.focus(pane); model.showPaths = true }.buttonStyle(.borderless)
+                        }
+                        Button(picks.count == 1 ? "复制" : "复制全部路径") { model.copyPaths(picks.map(\.url)) }
+                            .buttonStyle(.borderless)
+                    }
+                    if picks.count == 1 {
+                        FullPath(text: entry.url.path)
+                        if let target = entry.targetPath {
+                            FullPath(text: "→ " + target)
+                                .foregroundStyle(Color.accentColor)
+                                .help("链接目标 · " + target)
+                        }
+                    }
                 }
                 .font(.caption)
-            }
-            HStack {
-                Text("筛选")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                TextField("当前文件夹", text: $pane.filter)
-                    .textFieldStyle(.roundedBorder)
-                Button("搜索") { model.focus(index); model.searchCurrent() }
-                if pane.searchHits != nil {
-                    Button("清除") { pane.searchHits = nil }
-                }
+                .padding(6)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(Color(nsColor: .controlBackgroundColor).opacity(0.78), in: RoundedRectangle(cornerRadius: 5))
             }
         }
-        .padding(.horizontal, 10)
-        .padding(.vertical, 8)
-        .background(model.active == index ? Color.accentColor.opacity(0.06) : Color.clear)
+        .padding(.horizontal, 9)
+        .padding(.vertical, 6)
+        .background(model.active == index ? Color.accentColor.opacity(0.08) : Color(nsColor: .windowBackgroundColor))
+        .overlay(alignment: .leading) {
+            Rectangle().fill(model.active == index ? Color.accentColor : .clear).frame(width: 2)
+        }
+        .overlay(alignment: .bottom) { Divider() }
+        .task(id: pane.editingPath ? pane.editText : nil) {
+            suggestions = []
+            guard pane.editingPath, pane.editText != pane.url.path else { return }
+            do { try await Task.sleep(nanoseconds: 150_000_000) } catch { return }
+            let text = pane.editText
+            let base = pane.url
+            let task = Task.detached(priority: .utility) { FileService.complete(prefix: text, base: base) }
+            let result = await withTaskCancellationHandler(operation: { await task.value }, onCancel: { task.cancel() })
+            if !Task.isCancelled, pane.editingPath, pane.editText == text { suggestions = result }
+        }
+    }
+
+    private var crumbTrail: some View {
+        let crumbs = pane.breadcrumb.isEmpty ? [Place(name: pane.leafName, url: pane.url)] : pane.breadcrumb
+        return ViewThatFits(in: .horizontal) {
+            if crumbs.count <= 4 { crumbLine(crumbs) }
+            if crumbs.count > 2 {
+                HStack(spacing: 3) {
+                    Menu("…") {
+                        ForEach(Array(crumbs.dropLast(2)), id: \.url) { place in
+                            Button(place.name) { open(place.url) }.help(place.url.path)
+                        }
+                    }
+                    .menuStyle(.borderlessButton)
+                    .fixedSize()
+                    crumbLine(Array(crumbs.suffix(2)))
+                }
+            }
+            HStack(spacing: 3) {
+                if crumbs.count > 1 {
+                    Menu("…") {
+                        ForEach(Array(crumbs.dropLast()), id: \.url) { place in
+                            Button(place.name) { open(place.url) }.help(place.url.path)
+                        }
+                    }
+                    .menuStyle(.borderlessButton)
+                    .fixedSize()
+                }
+                if model.colliding(index), !pane.parentName.isEmpty {
+                    Text(pane.parentName).foregroundStyle(.secondary).lineLimit(1)
+                    Text("›").foregroundStyle(.secondary)
+                }
+                crumbButton(Place(name: pane.leafName, url: pane.url), last: true)
+            }
+        }
+    }
+
+    private func crumbLine(_ crumbs: [Place]) -> some View {
+        HStack(spacing: 2) {
+            ForEach(crumbs) { place in
+                crumbButton(place, last: place.id == crumbs.last?.id)
+            }
+        }
+    }
+
+    private func crumbButton(_ place: Place, last: Bool) -> some View {
+        HStack(spacing: 1) {
+            Button { open(place.url) } label: {
+                Text(place.name)
+                    .font(.system(size: 13, weight: last ? .semibold : .regular))
+                    .foregroundStyle(last ? Color.primary : Color.secondary)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+            }
+            .buttonStyle(.plain)
+            .help(place.url.path)
+            if place.url.path != "/" {
+                SiblingMenu(url: place.url, navigate: open)
+            }
+        }
+    }
+
+    private func open(_ url: URL) {
+        model.focus(pane)
+        if url.path != pane.url.path { pane.navigate(url) }
+        else { model.editPath(in: pane) }
     }
 }
 
+@MainActor
+private struct EditableField: NSViewRepresentable {
+    @Binding var text: String
+    var selectLength: Int? = nil
+    let onSubmit: () -> Void
+    let onCancel: () -> Void
+    var onComplete: () -> Bool = { false }
+
+    func makeCoordinator() -> Coordinator { Coordinator(self) }
+    func makeNSView(context: Context) -> NSTextField {
+        let field = NSTextField(string: text)
+        field.font = .monospacedSystemFont(ofSize: 12, weight: .regular)
+        field.usesSingleLineMode = true
+        field.cell?.isScrollable = true
+        field.delegate = context.coordinator
+        field.setAccessibilityLabel(selectLength == nil ? "编辑完整路径" : "重新命名")
+        let length = selectLength
+        DispatchQueue.main.async { [weak field] in
+            guard let field, let window = field.window else { return }
+            window.makeFirstResponder(field)
+            field.selectText(nil)
+            if let length, let editor = field.currentEditor() {
+                editor.selectedRange = NSRange(location: 0, length: length)
+            }
+        }
+        return field
+    }
+
+    func updateNSView(_ field: NSTextField, context: Context) {
+        context.coordinator.owner = self
+        if field.stringValue != text {
+            field.stringValue = text
+            if let editor = field.currentEditor() {
+                editor.string = text
+                editor.selectedRange = NSRange(location: (text as NSString).length, length: 0)
+            }
+        }
+    }
+
+    final class Coordinator: NSObject, NSTextFieldDelegate {
+        var owner: EditableField
+        init(_ owner: EditableField) { self.owner = owner }
+
+        func controlTextDidChange(_ notification: Notification) {
+            if let field = notification.object as? NSTextField { owner.text = field.stringValue }
+        }
+
+        func control(_ control: NSControl, textView: NSTextView, doCommandBy command: Selector) -> Bool {
+            if command == #selector(NSResponder.insertNewline(_:)) {
+                owner.text = textView.string
+                owner.onSubmit()
+                return true
+            }
+            if command == #selector(NSResponder.cancelOperation(_:)) {
+                owner.onCancel()
+                return true
+            }
+            if command == #selector(NSResponder.insertTab(_:)) { return owner.onComplete() }
+            return false
+        }
+    }
+}
+
+@MainActor
+private struct FullPath: View {
+    let text: String
+
+    var body: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            Text(text)
+                .font(.system(size: 11, design: .monospaced))
+                .textSelection(.enabled)
+                .fixedSize(horizontal: true, vertical: false)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .frame(height: 17)
+        .help(text)
+    }
+}
+
+@MainActor
 struct StatusBar: View {
+    @ObservedObject var pane: PaneModel
     @EnvironmentObject private var model: WorkspaceModel
 
     var body: some View {
-        let pane = model.current
         let picked = pane.selectedEntries
-        let path = picked.count == 1 ? picked[0].url.path : pane.url.path
+        let bytes = picked.reduce(Int64(0)) { $0 + ($1.isDirectory ? 0 : $1.size) }
         HStack(spacing: 10) {
             Text("\(pane.visible.count) 项")
             if !picked.isEmpty {
-                Text("\(picked.count) 项已选")
+                Text("\(picked.count) 项已选 · \(FileService.formatBytes(bytes))")
             }
             if !model.cut.isEmpty {
-                Text("待移动 \(model.cut.count) 项 · Esc 取消")
-                    .foregroundStyle(Color.accentColor)
+                Text("待移动 \(model.cut.count) 项 · Esc 取消").foregroundStyle(Color.accentColor)
             }
-            Text(path)
-                .font(.system(.caption, design: .monospaced))
-                .lineLimit(1)
-                .frame(maxWidth: .infinity, alignment: .leading)
-            Button("复制路径") { model.copyPaths() }
-                .buttonStyle(.borderless)
-            Text("可用 \(FileService.formatBytes(FileService.freeSpace(at: pane.url)))")
-                .font(.caption)
-                .foregroundStyle(.secondary)
+            if picked.count > 1 {
+                Button("查看全部路径") { model.showPaths = true }.buttonStyle(.borderless)
+            }
+            FullPath(text: picked.count == 1 ? picked[0].url.path : pane.url.path)
+            Button("复制路径") {
+                model.copyPaths(picked.isEmpty ? [pane.url] : picked.map(\.url))
+            }
+            .buttonStyle(.borderless)
+            if let freeSpace = pane.freeSpace {
+                Text("可用 \(FileService.formatBytes(freeSpace))").foregroundStyle(.secondary)
+            }
         }
         .font(.caption)
+        .lineLimit(1)
         .padding(.horizontal, 10)
-        .frame(height: 28)
+        .frame(height: 30)
         .background(Color(nsColor: .windowBackgroundColor))
         .overlay(alignment: .top) { Divider() }
     }
 }
 
+@MainActor
+private struct PathsSheet: View {
+    @ObservedObject var pane: PaneModel
+    @EnvironmentObject private var model: WorkspaceModel
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        let urls = pane.selectedEntries.map(\.url)
+        VStack(alignment: .leading, spacing: 12) {
+            Text("已选项目的路径").font(.headline)
+            List(urls, id: \.self) { url in FullPath(text: url.path) }
+            HStack {
+                Button("复制全部路径") { model.copyPaths(urls) }.disabled(urls.isEmpty)
+                Spacer()
+                Button("完成") { dismiss() }.keyboardShortcut(.defaultAction)
+            }
+        }.padding(16).frame(minWidth: 510, minHeight: 240)
+    }
+}
+
+@MainActor
+private struct InspectorView: View {
+    @ObservedObject var pane: PaneModel
+    @EnvironmentObject private var model: WorkspaceModel
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 9) {
+            Text("检查器").font(.headline)
+            if let entry = pane.selectedEntries.first {
+                Text(entry.name).font(.body.weight(.semibold)).textSelection(.enabled)
+                Divider()
+                Text("位置").foregroundStyle(.secondary)
+                FullPath(text: entry.url.path)
+                Button("复制路径") { model.copyPaths([entry.url]) }.buttonStyle(.borderless)
+                if let target = entry.targetPath {
+                    Text("目标").foregroundStyle(.secondary)
+                    FullPath(text: target)
+                }
+                if !entry.isDirectory { Text("大小  " + FileService.formatBytes(entry.size)) }
+                Text("种类  " + entry.kind)
+                Text("修改  " + entry.modified.formatted(date: .abbreviated, time: .shortened))
+                Button("快速查看") { model.preview([entry.url]) }
+            } else {
+                Text("选择一个文件或文件夹，查看它的完整位置和属性。").foregroundStyle(.secondary)
+            }
+            Spacer()
+        }
+        .font(.callout)
+        .padding(12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Color(nsColor: .windowBackgroundColor))
+    }
+}
+
+@MainActor
+private struct TransferTargetSheet: View {
+    let request: TransferTarget
+    @EnvironmentObject private var model: WorkspaceModel
+    @Environment(\.dismiss) private var dismiss
+    @State private var target: UUID?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text(request.op == .copy ? "复制到目录栏" : "移动到目录栏").font(.headline)
+            Picker("目标", selection: $target) {
+                ForEach(Array(model.panes.enumerated()), id: \.element.id) { index, pane in
+                    if index != model.active {
+                        Text("第 \(index + 1) 栏 · \(pane.url.path)").tag(Optional(pane.id))
+                    }
+                }
+            }
+            HStack {
+                Spacer()
+                Button("取消") { dismiss() }.keyboardShortcut(.cancelAction)
+                Button(request.op == .copy ? "复制" : "移动") {
+                    guard let destination = model.panes.first(where: { $0.id == target }) else { return }
+                    model.transferTarget = nil
+                    model.transfer(op: request.op, sources: request.sources, dest: destination.url)
+                }
+                .keyboardShortcut(.defaultAction)
+                .disabled(target == nil)
+            }
+        }
+        .padding(16)
+        .frame(minWidth: 420)
+        .onAppear { target = request.defaultPane }
+    }
+}
+
+@MainActor
 struct ConflictSheet: View {
     let request: ConflictRequest
     @EnvironmentObject private var model: WorkspaceModel
@@ -550,7 +963,7 @@ struct ConflictSheet: View {
                 Button("替换") { apply(.replace) }
                 Button("跳过") { apply(.skip) }
                 Button("保留两者") { apply(.keep) }
-                Button("合并文件夹") { apply(.merge) }
+                Button("合并文件夹") { apply(.merge) }.disabled(!request.items.allSatisfy(\.isDirectory))
                 Button("取消") { dismiss() }
             }
         }
@@ -559,114 +972,119 @@ struct ConflictSheet: View {
     }
 
     private func apply(_ policy: ConflictPolicy) {
-        dismiss()
+        model.conflict = nil
         model.transfer(op: request.op, sources: request.sources, dest: request.dest, policy: policy)
     }
 }
 
 extension WorkspaceModel {
-    func open(_ entry: FileEntry) {
-        focusPane(of: entry)
+    static let directoryProxy = UTType(exportedAs: "app.xfinder.directory-proxy")
+    static let fileDrag = UTType(exportedAs: "app.xfinder.file-drag")
+
+    func open(_ entry: FileEntry, in pane: PaneModel) {
+        focus(pane)
+        let url = entry.targetPath.map { URL(fileURLWithPath: $0) } ?? entry.url
         if entry.isDirectory {
-            let dest = entry.isSymlink ? URL(fileURLWithPath: entry.targetPath ?? entry.url.path) : entry.url
-            current.navigate(dest)
+            pane.navigate(url)
         } else {
-            NSWorkspace.shared.open(entry.url)
+            NSWorkspace.shared.open(url)
         }
     }
 
     func openSelected() {
         guard let entry = current.selectedEntries.first else { return }
-        open(entry)
-    }
-
-    func moveCursor(_ step: Int, extend: Bool) {
-        let rows = current.visible
-        guard !rows.isEmpty else { return }
-        let currentIndex = rows.firstIndex { current.selection.contains($0.url) } ?? 0
-        let next = min(rows.count - 1, max(0, currentIndex + step))
-        if extend {
-            current.selection.insert(rows[next].url)
-        } else {
-            current.selection = [rows[next].url]
-        }
+        open(entry, in: current)
     }
 
     func openTerminal(at url: URL) {
         let quoted = "'" + url.path.replacingOccurrences(of: "'", with: "'\\''") + "'"
-        let source = "tell application \"Terminal\" to do script \"cd \(quoted)\""
+        let cmd = "cd " + quoted
+        let escaped = cmd.replacingOccurrences(of: "\\", with: "\\\\")
+            .replacingOccurrences(of: "\"", with: "\\\"")
+        let source = "tell application \"Terminal\" to do script \"\(escaped)\""
         var error: NSDictionary?
         NSAppleScript(source: source)?.executeAndReturnError(&error)
         if error != nil {
+            cancelCut()
             NSPasteboard.general.clearContents()
-            NSPasteboard.general.setString("cd \(quoted)", forType: .string)
-            show("终端没有打开，已复制 cd 命令")
+            NSPasteboard.general.setString(cmd, forType: .string)
+            show("已复制 cd 命令")
         }
     }
 
-    func acceptDrop(_ providers: [NSItemProvider], dest: URL) {
-        let copy = NSEvent.modifierFlags.contains(.option)
-        if let navigate = dragNavigate {
-            dragNavigate = nil
-            if let pane = visiblePanes.first(where: { $0.url == dest }) ?? visiblePanes.first {
-                pane.navigate(navigate)
-            }
-            return
-        }
-        if !dragURLs.isEmpty {
-            let urls = dragURLs
-            dragURLs = []
-            transfer(op: copy ? .copy : .move, sources: urls, dest: dest)
-            return
-        }
-        Task {
-            var urls: [URL] = []
-            for provider in providers {
-                if let url = await loadURL(provider) { urls.append(url) }
-            }
-            await MainActor.run {
-                self.transfer(op: copy ? .copy : .move, sources: urls, dest: dest)
-            }
-        }
+    func fileProvider(for entry: FileEntry, in pane: PaneModel) -> NSItemProvider {
+        let urls = pane.selection.contains(entry.url) ? pane.selectedEntries.map(\.url) : [entry.url]
+        return dragProvider(urls, type: Self.fileDrag)
     }
 
-    private func focusPane(of entry: FileEntry) {
-        if let index = visiblePanes.firstIndex(where: { $0.selection.contains(entry.url) || $0.url == entry.url.deletingLastPathComponent() }) {
-            focus(index)
-        }
+    func proxyProvider(for url: URL) -> NSItemProvider {
+        dragProvider([url], type: Self.directoryProxy)
     }
 
-    private func loadURL(_ provider: NSItemProvider) async -> URL? {
-        await withCheckedContinuation { continuation in
-            if provider.canLoadObject(ofClass: URL.self) {
-                _ = provider.loadObject(ofClass: URL.self) { url, _ in
-                    continuation.resume(returning: url)
+    private func dragProvider(_ urls: [URL], type: UTType) -> NSItemProvider {
+        guard let first = urls.first else { return NSItemProvider() }
+        let provider = NSItemProvider(object: first as NSURL)
+        if let data = try? JSONEncoder().encode(urls) {
+            provider.registerDataRepresentation(forTypeIdentifier: type.identifier, visibility: .ownProcess) { completion in
+                completion(data, nil)
+                return nil
+            }
+        }
+        return provider
+    }
+
+    func acceptDrop(_ providers: [NSItemProvider], pane: PaneModel) {
+        guard let provider = providers.first else { return }
+        let isProxy = provider.hasItemConformingToTypeIdentifier(Self.directoryProxy.identifier)
+        let isInternal = provider.hasItemConformingToTypeIdentifier(Self.fileDrag.identifier)
+        let dest = pane.url
+        if isProxy || isInternal {
+            let type = isProxy ? Self.directoryProxy : Self.fileDrag
+            let op: TransferOp = NSEvent.modifierFlags.contains(.option) ? .copy : .move
+            provider.loadDataRepresentation(forTypeIdentifier: type.identifier) { [weak self, weak pane] data, _ in
+                guard let data, let urls = try? JSONDecoder().decode([URL].self, from: data) else { return }
+                Task { @MainActor in
+                    guard let self, let pane, self.panes.contains(where: { $0.id == pane.id }) else { return }
+                    if isProxy, let first = urls.first {
+                        self.focus(pane)
+                        pane.navigate(first)
+                    } else {
+                        self.transfer(op: op, sources: urls, dest: dest)
+                    }
                 }
-            } else {
-                continuation.resume(returning: nil)
             }
+            return
+        }
+
+        let group = DispatchGroup()
+        let results = DroppedURLs()
+        for provider in providers where provider.hasItemConformingToTypeIdentifier(UTType.fileURL.identifier) {
+            group.enter()
+            provider.loadDataRepresentation(forTypeIdentifier: UTType.fileURL.identifier) { data, _ in
+                defer { group.leave() }
+                guard let data, let url = URL(dataRepresentation: data, relativeTo: nil), url.isFileURL else { return }
+                results.append(url)
+            }
+        }
+        group.notify(queue: .main) { [weak self] in
+            self?.transfer(op: .copy, sources: results.urls, dest: dest)
         }
     }
 }
 
-private extension WorkspaceModel {
-    var dragStore: DragStore { DragStore.shared }
-    var dragURLs: [URL] {
-        get { dragStore.urls }
-        set { dragStore.urls = newValue }
-    }
-    var dragNavigate: URL? {
-        get { dragStore.navigate }
-        set { dragStore.navigate = newValue }
-    }
-}
+private final class DroppedURLs: @unchecked Sendable {
+    private let lock = NSLock()
+    private var values: [URL] = []
 
-private enum KeyMonitor {
-    static var installed = false
-}
+    func append(_ url: URL) {
+        lock.lock()
+        defer { lock.unlock() }
+        values.append(url)
+    }
 
-private final class DragStore {
-    static let shared = DragStore()
-    var urls: [URL] = []
-    var navigate: URL?
+    var urls: [URL] {
+        lock.lock()
+        defer { lock.unlock() }
+        return values
+    }
 }

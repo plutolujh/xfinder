@@ -1,10 +1,13 @@
 import AppKit
+import Combine
 import Foundation
 
 struct SavedPane: Codable {
     var path: String
     var showHidden: Bool
     var view: String
+    var iconSize: Double?
+    var compactRows: Bool?
 }
 
 struct SavedWorkspace: Codable {
@@ -15,120 +18,236 @@ struct SavedWorkspace: Codable {
     var showSidebar: Bool
     var showPathBar: Bool
     var showStatus: Bool
+    var showToolbar: Bool?
+    var showInspector: Bool?
 }
 
 @MainActor
 final class PaneModel: ObservableObject, Identifiable {
     let id = UUID()
     @Published var url: URL
-    @Published var entries: [FileEntry] = []
+    @Published private(set) var entries: [FileEntry] = [] { didSet { sortEntries() } }
     @Published var selection: Set<URL> = []
-    @Published var filter = ""
-    @Published var searchHits: [FileEntry]?
-    @Published var showHidden = false
-    @Published var sortKey = "name"
-    @Published var sortAscending = true
-    @Published var view = "list"
+    @Published var filterFocus = 0
+    @Published var filter = "" { didSet { filterEntries() } }
+    @Published var searchHits: [FileEntry]? { didSet { sortEntries() } }
+    @Published var showHidden = false { didSet { filterEntries(); onLocationChange?() } }
+    @Published var sortKey = "name" { didSet { sortEntries() } }
+    @Published var sortAscending = true { didSet { sortEntries() } }
+    @Published var view: String {
+        didSet {
+            if oldValue != view { iconSize = Self.defaultSize(for: view) }
+            onLocationChange?()
+        }
+    }
+    @Published var iconSize: Double { didSet { onLocationChange?() } }
+    @Published var compactRows: Bool { didSet { onLocationChange?() } }
     @Published var error: String?
     @Published var loading = false
     @Published var editingPath = false
     @Published var editText = ""
-    @Published var suggestions: [URL] = []
     @Published var renaming: URL?
     @Published var renameText = ""
-    @Published var pathExpanded = false
+    @Published private(set) var visible: [FileEntry] = []
+    @Published private(set) var freeSpace: Int64?
+    @Published private(set) var breadcrumb: [Place] = []
+
+    var onLocationChange: (() -> Void)?
+    private var sorted: [FileEntry] = []
+    private var rowIndices: [URL: Int] = [:]
+    private var readTask: Task<DirectoryContents, Error>?
+    private var searchTask: Task<[FileEntry], Never>?
+    private var sortTask: Task<([FileEntry], [URL: Int]), Never>?
 
     private var history: [URL]
     private var hist = 0
-    private var token = 0
+
 
     init(url: URL) {
         self.url = url.standardizedFileURL
-        history = [self.url]
+        history = [url.standardizedFileURL]
+        let view = UserDefaults.standard.string(forKey: "xfinder.defaultView") ?? "list"
+        self.view = view
+        iconSize = Self.defaultSize(for: view)
+        compactRows = UserDefaults.standard.bool(forKey: "xfinder.defaultCompactRows")
+    }
+
+    private static func defaultSize(for view: String) -> Double {
+        let value = UserDefaults.standard.double(forKey: "xfinder.defaultIconSize." + view)
+        return value > 0 ? value : (view == "icon" ? 48 : 18)
     }
 
     var canBack: Bool { hist > 0 }
     var canForward: Bool { hist < history.count - 1 }
     var parentName: String {
-        let segs = FileService.breadcrumb(for: url)
-        return segs.count >= 2 ? segs[segs.count - 2].name : ""
+        let parent = url.deletingLastPathComponent()
+        return breadcrumb.dropLast().last?.name ?? (parent.path == "/" ? "电脑" : parent.lastPathComponent)
     }
     var leafName: String {
-        url.path == "/" ? "电脑" : url.lastPathComponent
+        breadcrumb.last?.name ?? (url.path == "/" ? "电脑" : url.lastPathComponent)
     }
 
-    var visible: [FileEntry] {
+    private func sortEntries() {
+        sortTask?.cancel()
+        sortTask = nil
         let source = searchHits ?? entries
-        let shown = source.filter { showHidden || !$0.hidden }
-        let q = filter.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        let filtered = (q.isEmpty || searchHits != nil) ? shown : shown.filter { $0.name.lowercased().contains(q) }
-        return filtered.sorted { a, b in
-            if searchHits == nil && a.isDirectory != b.isDirectory { return a.isDirectory }
+        let foldersFirst = searchHits == nil
+        let key = sortKey
+        let ascending = sortAscending
+        if source.count < 2_000 {
+            (sorted, rowIndices) = Self.ordered(source, foldersFirst: foldersFirst, key: key, ascending: ascending)
+            filterEntries()
+            return
+        }
+        let task = Task.detached(priority: .userInitiated) {
+            Self.ordered(source, foldersFirst: foldersFirst, key: key, ascending: ascending)
+        }
+        sortTask = task
+        Task { [weak self] in
+            let result = await task.value
+            guard let self, !task.isCancelled else { return }
+            (self.sorted, self.rowIndices) = result
+            self.sortTask = nil
+            self.filterEntries()
+        }
+    }
+
+    nonisolated private static func ordered(_ source: [FileEntry], foldersFirst: Bool, key: String, ascending: Bool) -> ([FileEntry], [URL: Int]) {
+        let rows = source.sorted { a, b in
+            if foldersFirst && a.isDirectory != b.isDirectory { return a.isDirectory }
             let order: ComparisonResult
-            switch sortKey {
-            case "size": order = compare(a.size, b.size)
+            switch key {
+            case "size":
+                order = a.size == b.size ? .orderedSame : (a.size < b.size ? .orderedAscending : .orderedDescending)
             case "mtime": order = a.modified.compare(b.modified)
             case "kind": order = a.kind.localizedStandardCompare(b.kind)
             default: order = a.name.localizedStandardCompare(b.name)
             }
-            return sortAscending ? order == .orderedAscending : order == .orderedDescending
+            return ascending ? order == .orderedAscending : order == .orderedDescending
         }
+        var index: [URL: Int] = [:]
+        index.reserveCapacity(rows.count)
+        for (offset, row) in rows.enumerated() { index[row.url] = offset }
+        return (rows, index)
     }
 
-    var selectedEntries: [FileEntry] {
-        visible.filter { selection.contains($0.url) }
-    }
-
-    func reload() {
-        token += 1
-        let current = token
-        let target = url
-        loading = true
-        error = nil
-        Task.detached {
-            let result = Result { try FileService.list(target) }
-            await MainActor.run {
-                guard current == self.token else { return }
-                self.loading = false
-                switch result {
-                case .success(let rows):
-                    self.entries = rows
-                    self.error = nil
-                    self.url = target
-                case .failure(let err):
-                    self.entries = []
-                    self.error = err.localizedDescription
-                }
+    private func filterEntries() {
+        let query = filter.trimmingCharacters(in: .whitespacesAndNewlines)
+        if showHidden && (query.isEmpty || searchHits != nil) {
+            visible = sorted
+        } else {
+            visible = sorted.filter {
+                (showHidden || !$0.hidden) &&
+                (query.isEmpty || searchHits != nil || $0.name.localizedCaseInsensitiveContains(query))
             }
         }
     }
 
+    var selectedEntries: [FileEntry] {
+        guard !selection.isEmpty else { return [] }
+        return selection.compactMap { rowIndices[$0] }.sorted().map { sorted[$0] }
+    }
+
+    func reload() {
+        readTask?.cancel()
+        let target = url
+        loading = true
+        error = nil
+        let task = Task.detached(priority: .userInitiated) {
+            let entries = try FileService.list(target)
+            try Task.checkCancellation()
+            return DirectoryContents(entries: entries, freeSpace: FileService.freeSpace(at: target), breadcrumb: FileService.breadcrumb(for: target))
+        }
+        readTask = task
+        Task { [weak self] in
+            let result = await task.result
+            guard let self, !task.isCancelled else { return }
+            self.readTask = nil
+            self.loading = false
+            switch result {
+            case .success(let contents):
+                self.entries = contents.entries
+                self.freeSpace = contents.freeSpace
+                self.breadcrumb = contents.breadcrumb
+                if self.searchHits == nil, !self.selection.isEmpty {
+                    self.selection.formIntersection(contents.entries.map(\.url))
+                }
+            case .failure(let error):
+                self.entries = []
+                self.freeSpace = nil
+                self.selection = []
+                self.error = error.localizedDescription
+            }
+        }
+    }
+
+    func search() {
+        searchTask?.cancel()
+        let root = url
+        let query = filter
+        let task = Task.detached(priority: .utility) { FileService.search(root: root, query: query) }
+        searchTask = task
+        Task { [weak self] in
+            let hits = await task.value
+            guard let self, !task.isCancelled, self.filter == query else { return }
+            self.searchHits = hits
+            self.selection = []
+        }
+    }
+
+    func clearSearch() {
+        searchTask?.cancel()
+        searchTask = nil
+        if searchHits != nil { searchHits = nil }
+    }
+
+    deinit {
+        readTask?.cancel()
+        searchTask?.cancel()
+        sortTask?.cancel()
+    }
+
     func navigate(_ next: URL, push: Bool = true) {
         let next = next.standardizedFileURL
-        searchHits = nil
+        clearSearch()
         filter = ""
         editingPath = false
         renaming = nil
         selection = []
+        if next.path != url.path {
+            freeSpace = nil
+            breadcrumb = []
+            entries = []
+        }
         if push && next != url {
             history = Array(history.prefix(hist + 1))
             history.append(next)
             hist = history.count - 1
         }
         url = next
+        onLocationChange?()
         reload()
+    }
+
+    func historyItems(backward: Bool) -> [(Int, URL)] {
+        let indices = backward ? Array((0..<hist).reversed()) : Array((hist + 1)..<history.count)
+        return indices.map { ($0, history[$0]) }
+    }
+
+    func goHistory(_ index: Int) {
+        guard history.indices.contains(index) else { return }
+        hist = index
+        navigate(history[hist], push: false)
     }
 
     func back() {
         guard canBack else { return }
-        hist -= 1
-        navigate(history[hist], push: false)
+        goHistory(hist - 1)
     }
 
     func forward() {
         guard canForward else { return }
-        hist += 1
-        navigate(history[hist], push: false)
+        goHistory(hist + 1)
     }
 
     func goUp() {
@@ -136,71 +255,106 @@ final class PaneModel: ObservableObject, Identifiable {
         if parent.path != url.path { navigate(parent) }
     }
 
-    private func compare(_ a: Int64, _ b: Int64) -> ComparisonResult {
-        if a == b { return .orderedSame }
-        return a < b ? .orderedAscending : .orderedDescending
-    }
+
 }
 
 @MainActor
 final class WorkspaceModel: ObservableObject {
-    @Published var panes: [PaneModel]
-    @Published var paneCount = 2
+    @Published private(set) var panes: [PaneModel] = []
+    var paneCount: Int { panes.count }
+    @Published private(set) var layoutData: Data?
+    @Published var showPaths = false
+    @Published var previewItem: URL?
+    @Published private(set) var previewURLs: [URL] = []
+    @Published var showInspector = false
+    @Published var showToolbar = true
+    @Published private(set) var transferLabel: String?
+    @Published var transferTarget: TransferTarget?
+    @Published var comparison: ComparisonRequest?
     @Published var active = 0
-    @Published var lastOther = 1
+    private var lastOther: UUID?
+    private var initialized = false
+    private static var didOpenFirstWindow = false
+    private var placesTask: Task<Void, Never>?
     @Published var showSidebar = true
     @Published var showPathBar = true
     @Published var showStatus = true
-    @Published var iconSize: Double = 18
+    var iconSize: Double {
+        get { current.iconSize }
+        set { current.iconSize = newValue }
+    }
+    @Published var showViewOptions = false
+    @Published var tagEdit: TagEdit?
     @Published var cut: [URL] = []
-    @Published var clip: (TransferOp, [URL])?
+    private static weak var cutOwner: WorkspaceModel?
+    private var clipboardChange = -1
     @Published var conflict: ConflictRequest?
     @Published var toast: String?
     @Published var favorites: [Place] = []
     @Published var volumes: [VolumeInfo] = []
-    @Published var pendingSelect: URL?
+
 
     init() {
-        let home = FileService.home
-        let downloads = home.appendingPathComponent("Downloads")
-        let left = FileManager.default.fileExists(atPath: downloads.path) ? downloads : home
-        let saved = Self.load()
-        if let saved, !saved.panes.isEmpty {
-            panes = saved.panes.map { PaneModel(url: URL(fileURLWithPath: $0.path)) }
-            paneCount = min(3, max(1, saved.paneCount))
-            active = min(saved.active, max(0, paneCount - 1))
-            iconSize = saved.iconSize
+        attach(PaneModel(url: FileService.home))
+    }
+
+    func start(restoring data: Data?) {
+        guard !initialized else { return }
+        initialized = true
+        let firstWindow = !Self.didOpenFirstWindow
+        Self.didOpenFirstWindow = true
+        let restored = data ?? (firstWindow ? UserDefaults.standard.data(forKey: "xfinder.workspace") : nil)
+        if let restored, let saved = try? JSONDecoder().decode(SavedWorkspace.self, from: restored),
+           !saved.panes.isEmpty {
+            panes = []
+            for item in saved.panes.prefix(max(1, saved.paneCount)) {
+                let pane = PaneModel(url: URL(fileURLWithPath: item.path))
+                pane.showHidden = item.showHidden
+                pane.view = item.view
+                pane.iconSize = item.iconSize ?? (item.view == "icon" ? max(20, saved.iconSize) : saved.iconSize)
+                pane.compactRows = item.compactRows ?? false
+                attach(pane)
+            }
+            active = min(max(0, saved.active), paneCount - 1)
             showSidebar = saved.showSidebar
             showPathBar = saved.showPathBar
             showStatus = saved.showStatus
-            for (item, pane) in zip(saved.panes, panes) {
-                pane.showHidden = item.showHidden
-                pane.view = item.view
-            }
-        } else {
-            panes = [PaneModel(url: left), PaneModel(url: home)]
-        }
-        while panes.count < 3 {
-            panes.append(PaneModel(url: home))
+            showToolbar = saved.showToolbar ?? true
+            showInspector = saved.showInspector ?? false
         }
         refreshPlaces()
-        visiblePanes.forEach { $0.reload() }
+        panes.forEach { $0.reload() }
+        save()
     }
 
-    var visiblePanes: [PaneModel] { Array(panes.prefix(paneCount)) }
-    var current: PaneModel { panes[min(active, panes.count - 1)] }
+    private func attach(_ pane: PaneModel) {
+        pane.onLocationChange = { [weak self] in
+            self?.objectWillChange.send()
+            self?.save()
+        }
+        panes.append(pane)
+    }
+
+    var visiblePanes: [PaneModel] { panes }
+    var current: PaneModel { panes[active] }
 
     func otherIndex() -> Int? {
         guard paneCount >= 2 else { return nil }
-        if paneCount == 2 { return active == 0 ? 1 : 0 }
-        if lastOther != active && lastOther < paneCount { return lastOther }
-        return (active + 1) % paneCount
+        if let lastOther, let index = panes.firstIndex(where: { $0.id == lastOther }), index != active {
+            return index
+        }
+        return active == paneCount - 1 ? active - 1 : active + 1
     }
 
     func focus(_ index: Int) {
-        guard index >= 0, index < paneCount else { return }
-        if index != active { lastOther = active }
+        guard panes.indices.contains(index), active != index else { return }
+        lastOther = current.id
         active = index
+        save()
+    }
+
+    func focus(_ pane: PaneModel) {
+        if let index = panes.firstIndex(where: { $0.id == pane.id }) { focus(index) }
     }
 
     func colliding(_ index: Int) -> Bool {
@@ -209,6 +363,7 @@ final class WorkspaceModel: ObservableObject {
     }
 
     func openPlace(_ url: URL, inOther: Bool = false) {
+        if inOther && paneCount == 1 { addPane(at: url); return }
         let index = inOther ? (otherIndex() ?? active) : active
         panes[index].navigate(url)
         focus(index)
@@ -216,82 +371,145 @@ final class WorkspaceModel: ObservableObject {
     }
 
     func go(raw: String, pane: PaneModel) {
-        do {
-            let dest = try FileService.resolveInput(raw, base: pane.url)
-            if let file = FileService.selectedFileIfAny(raw, base: pane.url) {
-                pendingSelect = file
+        let base = pane.url
+        Task {
+            do {
+                let location = try await Task.detached(priority: .userInitiated) {
+                    try FileService.resolveInput(raw, base: base)
+                }.value
+                guard pane.url == base, pane.editingPath, pane.editText == raw else { return }
+                pane.navigate(location.directory)
+                if let selected = location.selected { pane.selection = [selected] }
+            } catch {
+                guard pane.url == base, pane.editingPath, pane.editText == raw else { return }
+                show(error.localizedDescription)
             }
-            pane.navigate(dest)
-            if let pending = pendingSelect {
-                pane.selection = [pending]
-                pendingSelect = nil
-            }
-            save()
-        } catch {
-            show(error.localizedDescription)
         }
     }
 
     func transfer(op: TransferOp, sources: [URL], dest: URL, policy: ConflictPolicy = .ask) {
-        let sources = sources.filter { FileManager.default.fileExists(atPath: $0.path) }
-        guard !sources.isEmpty else {
-            show("先选择文件")
-            return
-        }
-        do {
-            try FileService.transfer(op: op, sources: sources, dest: dest, policy: policy)
-            if op == .move { cut = [] }
-            clip = nil
-            show(op == .move ? "已移动" : "已复制")
-            reloadAll()
-        } catch let FileError.conflict(items) {
-            conflict = ConflictRequest(op: op, sources: sources, dest: dest, items: items)
-        } catch {
-            show(error.localizedDescription)
+        guard !sources.isEmpty else { show("先选择文件"); return }
+        guard transferLabel == nil else { show("此窗口已有传输任务"); return }
+        let label = op == .move ? "移动" : "复制"
+        transferLabel = "\(label) \(sources.count) 项到 \(dest.path)"
+        Task {
+            defer { transferLabel = nil }
+            do {
+                try await FileService.transferInBackground(op: op, sources: sources, dest: dest, policy: policy)
+                if op == .move, let owner = Self.cutOwner, owner.cut == sources { owner.cancelCut() }
+                show("已\(label)")
+            } catch FileError.conflict(let items) {
+                conflict = ConflictRequest(op: op, sources: sources, dest: dest, items: items)
+                return
+            } catch {
+                show(error.localizedDescription)
+            }
+            let folders = [dest] + sources.map { $0.deletingLastPathComponent() }
+            notifyDirectories(folders)
         }
     }
 
     func sendToOther(_ op: TransferOp) {
-        guard let other = otherIndex() else {
-            show("先打开两栏")
-            return
+        let sources = current.selectedEntries.map(\.url)
+        guard !sources.isEmpty else { show("先选择文件"); return }
+        guard let other = otherIndex() else { show("请先添加一个目录栏"); return }
+        if paneCount == 2 {
+            transfer(op: op, sources: sources, dest: panes[other].url)
+        } else {
+            transferTarget = TransferTarget(op: op, sources: sources, defaultPane: panes[other].id)
         }
-        transfer(op: op, sources: current.selectedEntries.map(\.url), dest: panes[other].url)
+    }
+
+    private func notifyDirectories(_ folders: [URL]) {
+        NotificationCenter.default.post(name: .xfinderFilesChanged, object: nil, userInfo: ["folders": folders])
+    }
+
+    func reloadAffected(_ folders: [URL]) {
+        let paths = Set(folders.map(\.path))
+        for pane in panes where paths.contains(pane.url.path) {
+            pane.reload()
+            if pane.searchHits != nil { pane.search() }
+        }
     }
 
     func cutSelection() {
         let urls = current.selectedEntries.map(\.url)
         guard !urls.isEmpty else { show("先选择文件"); return }
+        Self.cutOwner?.cancelCut()
+        NSPasteboard.general.clearContents()
+        clipboardChange = NSPasteboard.general.changeCount
         cut = urls
-        clip = (.move, urls)
+        Self.cutOwner = self
         show("待移动 \(urls.count) 项")
     }
 
     func copySelection() {
         let urls = current.selectedEntries.map(\.url)
         guard !urls.isEmpty else { show("先选择文件"); return }
-        cut = []
-        clip = (.copy, urls)
+        cancelCut()
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.writeObjects(urls.map { $0 as NSURL })
         show("已拷贝 \(urls.count) 项")
     }
 
-    func paste() {
-        guard let clip else { show("剪贴板里没有文件"); return }
-        transfer(op: clip.0, sources: clip.1, dest: current.url)
+    func cancelCut() {
+        if let owner = Self.cutOwner {
+            owner.cut = []
+            Self.cutOwner = nil
+        }
     }
 
-    func copyPaths() {
+    func paste() {
+        if let owner = Self.cutOwner {
+            if owner.clipboardChange == NSPasteboard.general.changeCount {
+                transfer(op: .move, sources: owner.cut, dest: current.url)
+                return
+            }
+            cancelCut()
+        }
+        let urls = NSPasteboard.general.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true])?
+            .compactMap { ($0 as? NSURL).map { $0 as URL } } ?? []
+        guard !urls.isEmpty else { show("剪贴板里没有文件"); return }
+        transfer(op: .copy, sources: urls, dest: current.url)
+    }
+
+    func copyPaths(asURL: Bool = false) {
         let urls = current.selectedEntries.map(\.url)
-        let text = (urls.isEmpty ? [current.url] : urls).map(\.path).joined(separator: "\n")
+        copyPaths(urls.isEmpty ? [current.url] : urls, asURL: asURL)
+    }
+
+    func copyPaths(_ urls: [URL], asURL: Bool = false) {
+        let text = urls.map { asURL ? $0.absoluteString : $0.path }.joined(separator: "\n")
+        cancelCut()
         NSPasteboard.general.clearContents()
         NSPasteboard.general.setString(text, forType: .string)
         show("已复制路径")
     }
 
+    func preview(_ urls: [URL]) {
+        guard let first = urls.first else { return }
+        previewURLs = urls
+        previewItem = first
+    }
+
+    func editPath(in pane: PaneModel? = nil) {
+        let pane = pane ?? current
+        focus(pane)
+        pane.editText = pane.url.path
+        pane.editingPath = true
+    }
+
+    func followTarget() {
+        guard let target = current.selectedEntries.first?.targetPath else { return }
+        let url = URL(fileURLWithPath: target).standardizedFileURL
+        current.navigate(url.deletingLastPathComponent())
+        current.selection = [url]
+    }
+
     func create(folder: Bool) {
         do {
             let url = try folder ? FileService.createFolder(in: current.url) : FileService.createFile(in: current.url)
-            current.reload()
+            notifyDirectories([url.deletingLastPathComponent()])
             current.selection = [url]
             current.renaming = url
             current.renameText = url.lastPathComponent
@@ -306,7 +524,7 @@ final class WorkspaceModel: ObservableObject {
         current.renaming = nil
         do {
             let dest = try FileService.rename(url, to: name)
-            current.reload()
+            notifyDirectories([dest.deletingLastPathComponent()])
             current.selection = [dest]
         } catch {
             show(error.localizedDescription)
@@ -319,7 +537,7 @@ final class WorkspaceModel: ObservableObject {
         do {
             try FileService.trash(urls)
             current.selection = []
-            reloadAll()
+            notifyDirectories(urls.map { $0.deletingLastPathComponent() })
         } catch {
             show(error.localizedDescription)
         }
@@ -328,14 +546,7 @@ final class WorkspaceModel: ObservableObject {
     func searchCurrent() {
         let q = current.filter.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !q.isEmpty else { show("先在筛选框输入名字"); return }
-        let root = current.url
-        Task.detached {
-            let hits = FileService.search(root: root, query: q)
-            await MainActor.run {
-                self.current.searchHits = hits
-                self.current.selection = []
-            }
-        }
+        current.search()
     }
 
     func reveal(_ url: URL) {
@@ -344,37 +555,72 @@ final class WorkspaceModel: ObservableObject {
     }
 
     func reloadAll() {
-        visiblePanes.forEach { $0.reload() }
+        panes.forEach { $0.reload() }
         refreshPlaces()
-        save()
     }
 
     func refreshPlaces() {
-        favorites = FileService.favorites()
-        volumes = FileService.volumes()
+        guard placesTask == nil else { return }
+        placesTask = Task { [weak self] in
+            let (favorites, volumes) = await Task.detached(priority: .utility) {
+                (FileService.favorites(), FileService.volumes())
+            }.value
+            self?.favorites = favorites
+            self?.volumes = volumes
+            self?.placesTask = nil
+        }
     }
 
-    func setPaneCount(_ count: Int) {
-        paneCount = min(3, max(1, count))
-        if active >= paneCount { focus(paneCount - 1) }
+    func addPane(at url: URL? = nil) {
+        let pane = PaneModel(url: url ?? current.url)
+        pane.view = current.view
+        pane.iconSize = current.iconSize
+        pane.compactRows = current.compactRows
+        pane.showHidden = current.showHidden
+        attach(pane)
+        focus(paneCount - 1)
+        pane.reload()
+    }
+
+    func closePane() {
+        guard paneCount > 1 else { return }
+        let previous = active
+        active = min(previous, paneCount - 2)
+        panes.remove(at: previous)
         save()
     }
 
     func swap() {
-        guard paneCount >= 2 else { return }
-        panes.swapAt(0, 1)
-        objectWillChange.send()
+        guard let other = otherIndex() else { return }
+        let previous = active
+        panes.swapAt(previous, other)
+        active = other
+        lastOther = panes[previous].id
         save()
     }
 
-    func resetSession() {
-        let home = FileService.home
-        let downloads = home.appendingPathComponent("Downloads")
-        panes[0].navigate(FileManager.default.fileExists(atPath: downloads.path) ? downloads : home)
-        panes[1].navigate(home)
-        paneCount = 2
-        focus(0)
-        save()
+    func syncOther() {
+        guard let other = otherIndex() else { return }
+        panes[other].navigate(current.url)
+    }
+
+    func editTags() {
+        let urls = current.selectedEntries.map(\.url)
+        guard !urls.isEmpty else { show("先选择文件"); return }
+        Task {
+            let tags = await Task.detached(priority: .utility) {
+                let first = urls[0]
+                return (try? first.resourceValues(forKeys: [.tagNamesKey]).tagNames) ?? []
+            }.value
+            self.tagEdit = TagEdit(urls: urls, tags: urls.count == 1 ? tags : [])
+        }
+    }
+
+    func compareOther() {
+        guard let other = otherIndex() else { return }
+        let left = panes[min(active, other)]
+        let right = panes[max(active, other)]
+        comparison = ComparisonRequest(left: left.url, right: right.url, includeHidden: left.showHidden || right.showHidden)
     }
 
     func show(_ text: String) {
@@ -386,24 +632,39 @@ final class WorkspaceModel: ObservableObject {
     }
 
     func save() {
+        guard initialized else { return }
         let data = SavedWorkspace(
-            panes: panes.prefix(3).map { SavedPane(path: $0.url.path, showHidden: $0.showHidden, view: $0.view) },
+            panes: panes.map { SavedPane(path: $0.url.path, showHidden: $0.showHidden, view: $0.view, iconSize: $0.iconSize, compactRows: $0.compactRows) },
             paneCount: paneCount,
             active: active,
             iconSize: iconSize,
             showSidebar: showSidebar,
             showPathBar: showPathBar,
-            showStatus: showStatus
+            showStatus: showStatus,
+            showToolbar: showToolbar,
+            showInspector: showInspector
         )
-        if let encoded = try? JSONEncoder().encode(data) {
-            UserDefaults.standard.set(encoded, forKey: "xfinder.workspace")
-        }
+        guard let encoded = try? JSONEncoder.sorted.encode(data), encoded != layoutData else { return }
+        layoutData = encoded
     }
 
-    static func load() -> SavedWorkspace? {
-        guard let data = UserDefaults.standard.data(forKey: "xfinder.workspace") else { return nil }
-        return try? JSONDecoder().decode(SavedWorkspace.self, from: data)
+    func rememberLastWindow() {
+        guard let layoutData else { return }
+        UserDefaults.standard.set(layoutData, forKey: "xfinder.workspace")
     }
+}
+
+struct TransferTarget: Identifiable {
+    let id = UUID()
+    let op: TransferOp
+    let sources: [URL]
+    let defaultPane: UUID
+}
+
+struct DirectoryContents: Sendable {
+    let entries: [FileEntry]
+    let freeSpace: Int64?
+    let breadcrumb: [Place]
 }
 
 struct ConflictRequest: Identifiable {
@@ -412,4 +673,12 @@ struct ConflictRequest: Identifiable {
     let sources: [URL]
     let dest: URL
     let items: [NameConflict]
+}
+
+private extension JSONEncoder {
+    static var sorted: JSONEncoder {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys]
+        return encoder
+    }
 }

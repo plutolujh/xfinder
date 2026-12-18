@@ -3,6 +3,11 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
+if [[ "$(uname -s)" != Darwin ]]; then
+  echo "需要在装有 Xcode 或 Command Line Tools 的 Mac 上构建。"
+  exit 1
+fi
+
 if ! command -v swift >/dev/null 2>&1; then
   echo "这台电脑没有 Swift。请先安装 Xcode 或 Command Line Tools：xcode-select --install"
   exit 1
@@ -16,6 +21,7 @@ rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 cp "$BIN" "$APP/Contents/MacOS/xfinder"
 cp Info.plist "$APP/Contents/Info.plist"
+cp Resources/AppIcon.icns "$APP/Contents/Resources/AppIcon.icns"
 chmod +x "$APP/Contents/MacOS/xfinder"
 
 if command -v codesign >/dev/null 2>&1; then

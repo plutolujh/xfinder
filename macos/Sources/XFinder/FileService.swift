@@ -1,4 +1,5 @@
 import Foundation
+import Dispatch
 
 enum TransferOp: String, Codable {
     case copy
@@ -33,6 +34,7 @@ struct VolumeInfo: Identifiable, Hashable, Sendable {
     let free: Int64
     let total: Int64
     let readOnly: Bool
+    let ejectable: Bool
     var id: URL { url }
 }
 
@@ -93,7 +95,7 @@ enum FileService {
 
     static func volumes() -> [VolumeInfo] {
         let keys: [URLResourceKey] = [
-            .volumeNameKey, .volumeAvailableCapacityKey, .volumeTotalCapacityKey, .volumeIsReadOnlyKey,
+            .volumeNameKey, .volumeAvailableCapacityKey, .volumeTotalCapacityKey, .volumeIsReadOnlyKey, .volumeIsEjectableKey, .volumeIsRemovableKey,
         ]
         let urls = fm.mountedVolumeURLs(includingResourceValuesForKeys: keys, options: [.skipHiddenVolumes]) ?? []
         return urls.compactMap { url in
@@ -103,58 +105,65 @@ enum FileService {
                 name: values?.volumeName ?? url.lastPathComponent,
                 free: Int64(values?.volumeAvailableCapacity ?? 0),
                 total: Int64(values?.volumeTotalCapacity ?? 0),
-                readOnly: values?.volumeIsReadOnly ?? false
+                readOnly: values?.volumeIsReadOnly ?? false,
+                ejectable: values?.volumeIsEjectable == true || values?.volumeIsRemovable == true
             )
         }
     }
 
-    static func list(_ url: URL) throws -> [FileEntry] {
-        let url = url.standardizedFileURL
-        var isDir: ObjCBool = false
-        guard fm.fileExists(atPath: url.path, isDirectory: &isDir) else {
-            throw FileError.missing(url.lastPathComponent)
-        }
-        if !isDir.boolValue {
-            throw FileError.notDirectory(url.path)
-        }
-        let names: [String]
-        do {
-            names = try fm.contentsOfDirectory(atPath: url.path)
-        } catch {
-            throw FileError.unreadable(url.lastPathComponent)
-        }
-        return names.compactMap { entry(named: $0, in: url) }
-    }
+    private static let entryKeys: Set<URLResourceKey> = [
+        .isDirectoryKey, .isSymbolicLinkKey, .isAliasFileKey, .fileSizeKey,
+        .contentModificationDateKey, .localizedTypeDescriptionKey, .isHiddenKey,
+    ]
+    private static let ioQueue = DispatchQueue(label: "app.xfinder.file-operations", qos: .userInitiated)
 
-    static func entry(named name: String, in parent: URL) -> FileEntry? {
-        let url = parent.appendingPathComponent(name)
-        return entry(at: url)
+    static func list(_ url: URL) throws -> [FileEntry] {
+        var isDirectory: ObjCBool = false
+        guard fm.fileExists(atPath: url.path, isDirectory: &isDirectory) else {
+            throw FileError.missing(url.path)
+        }
+        guard isDirectory.boolValue else { throw FileError.notDirectory(url.path) }
+        let urls: [URL]
+        do {
+            urls = try fm.contentsOfDirectory(at: url, includingPropertiesForKeys: Array(entryKeys))
+        } catch {
+            throw FileError.unreadable(url.path)
+        }
+        var entries: [FileEntry] = []
+        entries.reserveCapacity(urls.count)
+        for item in urls {
+            try Task.checkCancellation()
+            if let entry = entry(at: item) { entries.append(entry) }
+        }
+        return entries
     }
 
     static func entry(at url: URL) -> FileEntry? {
-        let values = try? url.resourceValues(forKeys: [
-            .isDirectoryKey, .isSymbolicLinkKey, .fileSizeKey, .contentModificationDateKey,
-            .localizedTypeDescriptionKey,
-        ])
-        let isLink = values?.isSymbolicLink ?? false
-        var target: String?
-        if isLink {
-            target = try? fm.destinationOfSymbolicLink(atPath: url.path)
-            if let target, !target.hasPrefix("/") {
-                target = url.deletingLastPathComponent().appendingPathComponent(target).standardizedFileURL.path
-            }
+        guard let values = try? url.resourceValues(forKeys: entryKeys) else { return nil }
+        let isLink = values.isSymbolicLink ?? false
+        let isAlias = values.isAliasFile ?? false
+        var target: URL?
+        if isLink, let path = try? fm.destinationOfSymbolicLink(atPath: url.path) {
+            target = path.hasPrefix("/") ? URL(fileURLWithPath: path) : url.deletingLastPathComponent().appendingPathComponent(path)
+        } else if isAlias {
+            target = try? URL(resolvingAliasFileAt: url, options: [.withoutUI, .withoutMounting])
         }
-        let isDirectory = (try? url.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) ?? false
+        var directory = values.isDirectory ?? false
+        if let target {
+            var resolvedDirectory: ObjCBool = false
+            fm.fileExists(atPath: target.path, isDirectory: &resolvedDirectory)
+            directory = resolvedDirectory.boolValue
+        }
         return FileEntry(
             url: url.standardizedFileURL,
             name: url.lastPathComponent,
-            isDirectory: isDirectory,
+            isDirectory: directory,
             isSymlink: isLink,
-            targetPath: target,
-            size: Int64(values?.fileSize ?? 0),
-            modified: values?.contentModificationDate ?? .distantPast,
-            kind: kindLabel(name: url.lastPathComponent, isDirectory: isDirectory, isLink: isLink, system: values?.localizedTypeDescription),
-            hidden: url.lastPathComponent.hasPrefix(".")
+            targetPath: target?.standardizedFileURL.path,
+            size: Int64(values.fileSize ?? 0),
+            modified: values.contentModificationDate ?? .distantPast,
+            kind: isAlias ? "替身" : kindLabel(name: url.lastPathComponent, isDirectory: directory, isLink: isLink, system: values.localizedTypeDescription),
+            hidden: values.isHidden == true || url.lastPathComponent.hasPrefix(".")
         )
     }
 
@@ -166,165 +175,166 @@ enum FileService {
         return "文件"
     }
 
-    static func resolveInput(_ raw: String, base: URL) throws -> URL {
+    private static func pathInput(_ raw: String) -> String {
         var text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-        if text.hasPrefix("file://") {
-            text = String(text.dropFirst("file://".count)).removingPercentEncoding ?? text
-        }
         if text.count >= 2, let first = text.first, first == text.last, first == "\"" || first == "'" {
             text = String(text.dropFirst().dropLast())
         }
+        if let url = URL(string: text), url.isFileURL,
+           url.host == nil || url.host == "" || url.host == "localhost" {
+            return url.path
+        }
         text = text.replacingOccurrences(of: "\\ ", with: " ")
-        if text.isEmpty { return base }
-        if text.hasPrefix("~") {
-            text = (text as NSString).expandingTildeInPath
-        }
-        let url: URL
-        if text.hasPrefix("/") {
-            url = URL(fileURLWithPath: text).standardizedFileURL
-        } else {
-            url = base.appendingPathComponent(text).standardizedFileURL
-        }
-        var isDir: ObjCBool = false
-        guard fm.fileExists(atPath: url.path, isDirectory: &isDir) else {
-            throw FileError.missing(url.lastPathComponent)
-        }
-        if isDir.boolValue { return url }
-        return url.deletingLastPathComponent()
+        return text.hasPrefix("~") ? (text as NSString).expandingTildeInPath : text
     }
 
-    static func selectedFileIfAny(_ raw: String, base: URL) -> URL? {
-        var text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-        if text.hasPrefix("~") { text = (text as NSString).expandingTildeInPath }
-        let url = text.hasPrefix("/") ? URL(fileURLWithPath: text) : base.appendingPathComponent(text)
-        var isDir: ObjCBool = false
-        guard fm.fileExists(atPath: url.path, isDirectory: &isDir), !isDir.boolValue else { return nil }
-        return url.standardizedFileURL
+    static func resolveInput(_ raw: String, base: URL) throws -> (directory: URL, selected: URL?) {
+        let text = pathInput(raw)
+        if text.isEmpty { return (base, nil) }
+        let input = text.hasPrefix("/") ? URL(fileURLWithPath: text) : base.appendingPathComponent(text)
+        let url = input.standardizedFileURL
+        var directory: ObjCBool = false
+        guard fm.fileExists(atPath: url.path, isDirectory: &directory) else {
+            throw FileError.missing(url.path)
+        }
+        if directory.boolValue {
+            return (url.resolvingSymlinksInPath(), nil)
+        }
+        if let values = try? url.resourceValues(forKeys: [.isAliasFileKey]), values.isAliasFile == true,
+           let target = try? URL(resolvingAliasFileAt: url, options: [.withoutUI, .withoutMounting]),
+           fm.fileExists(atPath: target.path, isDirectory: &directory), directory.boolValue {
+            return (target.standardizedFileURL, nil)
+        }
+        return (url.deletingLastPathComponent(), url)
     }
 
-    static func breadcrumb(for url: URL) -> [(name: String, url: URL)] {
-        let std = url.standardizedFileURL
-        let home = self.home.standardizedFileURL
-        let specials: [(URL, String)] = [
-            (home.appendingPathComponent("Downloads"), "下载"),
-            (home.appendingPathComponent("Documents"), "文稿"),
-            (home.appendingPathComponent("Desktop"), "桌面"),
-            (home, "家目录"),
-        ]
-        if let hit = specials.first(where: { std.path == $0.0.path || std.path.hasPrefix($0.0.path + "/") }) {
-            var segs: [(String, URL)] = [(hit.1, hit.0)]
-            let suffix = std.path.dropFirst(hit.0.path.count).trimmingCharacters(in: CharacterSet(charactersIn: "/"))
-            var current = hit.0
-            if !suffix.isEmpty {
-                for part in suffix.split(separator: "/") {
-                    current = current.appendingPathComponent(String(part))
-                    segs.append((String(part), current))
-                }
-            }
-            return segs
-        }
-        var chain: [URL] = []
-        var current = std
-        while true {
-            chain.append(current)
+    static func displayName(for url: URL) -> String {
+        if url.path == "/" { return "电脑" }
+        if url.path == home.path { return "个人" }
+        if url.lastPathComponent == "com~apple~CloudDocs" { return "iCloud 云盘" }
+        return fm.displayName(atPath: url.path)
+    }
+
+    static func breadcrumb(for url: URL) -> [Place] {
+        var chain: [URL] = [url.standardizedFileURL]
+        while let current = chain.last, current.path != "/" && current.path != home.path {
             let parent = current.deletingLastPathComponent()
-            if parent.path == current.path { break }
-            current = parent
+            guard parent.path != current.path else { break }
+            chain.append(parent)
         }
-        return chain.reversed().map { item in
-            (item.path == "/" ? "电脑" : item.lastPathComponent, item)
-        }
+        return chain.reversed().map { Place(name: displayName(for: $0), url: $0) }
     }
 
-    static func siblings(of url: URL) -> [FileEntry] {
+    static func siblings(of url: URL) -> [Place] {
         let parent = url.deletingLastPathComponent()
-        guard let entries = try? list(parent) else { return [] }
-        return entries.filter(\.isDirectory).sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+        let keys = Set([URLResourceKey.isDirectoryKey, .localizedNameKey])
+        guard let urls = try? fm.contentsOfDirectory(at: parent, includingPropertiesForKeys: Array(keys), options: [.skipsHiddenFiles]) else {
+            return []
+        }
+        return urls.compactMap { child -> Place? in
+            guard !Task.isCancelled,
+                  let values = try? child.resourceValues(forKeys: keys), values.isDirectory == true else { return nil }
+            return Place(name: values.localizedName ?? child.lastPathComponent, url: child)
+        }.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
     }
 
     static func complete(prefix raw: String, base: URL) -> [URL] {
-        var text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-        if text.hasPrefix("~") { text = (text as NSString).expandingTildeInPath }
-        let expanded = text.hasPrefix("/") ? text : base.appendingPathComponent(text).path
-        let dir: String
-        let prefix: String
-        if expanded.hasSuffix("/") {
-            dir = expanded
-            prefix = ""
-        } else {
-            dir = (expanded as NSString).deletingLastPathComponent
-            prefix = (expanded as NSString).lastPathComponent
-        }
+        let text = pathInput(raw)
+        guard !text.isEmpty else { return [] }
+        let expanded = text.hasPrefix("/") ? text : base.path + "/" + text
+        let dir = expanded.hasSuffix("/") ? expanded : (expanded as NSString).deletingLastPathComponent
+        let prefix = expanded.hasSuffix("/") ? "" : (expanded as NSString).lastPathComponent.lowercased()
         guard let names = try? fm.contentsOfDirectory(atPath: dir) else { return [] }
-        return names
-            .filter { prefix.isEmpty || $0.lowercased().hasPrefix(prefix.lowercased()) }
-            .filter { prefix.hasPrefix(".") || !$0.hasPrefix(".") }
-            .sorted { $0.localizedStandardCompare($1) == .orderedAscending }
+        return names.lazy
+            .filter { $0.lowercased().hasPrefix(prefix) && (prefix.hasPrefix(".") || !$0.hasPrefix(".")) }
             .prefix(12)
+            .sorted { $0.localizedStandardCompare($1) == .orderedAscending }
             .map { URL(fileURLWithPath: dir).appendingPathComponent($0) }
     }
 
-    static func conflicts(sources: [URL], dest: URL) -> [NameConflict] {
-        sources.compactMap { source in
-            let target = dest.appendingPathComponent(source.lastPathComponent)
-            guard fm.fileExists(atPath: target.path) else { return nil }
-            var isDir: ObjCBool = false
-            fm.fileExists(atPath: source.path, isDirectory: &isDir)
-            return NameConflict(source: source, destination: target, isDirectory: isDir.boolValue)
+    static func transferInBackground(op: TransferOp, sources: [URL], dest: URL, policy: ConflictPolicy) async throws {
+        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
+            ioQueue.async {
+                continuation.resume(with: Result { try transfer(op: op, sources: sources, dest: dest, policy: policy) })
+            }
         }
     }
 
+    private static func exists(_ url: URL) -> Bool {
+        fm.fileExists(atPath: url.path) || (try? fm.destinationOfSymbolicLink(atPath: url.path)) != nil
+    }
+
+    private static func isRegularDirectory(_ url: URL) -> Bool {
+        guard let values = try? url.resourceValues(forKeys: [.isDirectoryKey, .isSymbolicLinkKey]) else { return false }
+        return values.isDirectory == true && values.isSymbolicLink != true
+    }
+
+    private static func relationship(of directory: URL, to item: URL) -> FileManager.URLRelationship {
+        var relationship = FileManager.URLRelationship.other
+        try? fm.getRelationship(&relationship, ofDirectoryAt: directory, toItemAt: item)
+        return relationship
+    }
+
     static func transfer(op: TransferOp, sources: [URL], dest: URL, policy: ConflictPolicy) throws {
-        let dest = dest.standardizedFileURL
-        var isDir: ObjCBool = false
-        guard fm.fileExists(atPath: dest.path, isDirectory: &isDir), isDir.boolValue else {
+        let dest = dest.resolvingSymlinksInPath()
+        var directory: ObjCBool = false
+        guard fm.fileExists(atPath: dest.path, isDirectory: &directory), directory.boolValue else {
             throw FileError.notDirectory(dest.path)
         }
-        for source in sources where isInside(dest, of: source) {
-            throw FileError.insideItself
+        let sources = sources.filter { op != .move || !sameDirectory($0.deletingLastPathComponent(), dest) }
+        let caseSensitive = (try? dest.resourceValues(forKeys: [.volumeSupportsCaseSensitiveNamesKey]).volumeSupportsCaseSensitiveNames) ?? false
+        var names: Set<String> = []
+        var collisions: [NameConflict] = []
+        for source in sources {
+            guard exists(source) else { throw FileError.missing(source.path) }
+            if isRegularDirectory(source) {
+                let sourceDirectory = source.resolvingSymlinksInPath()
+                let relation = relationship(of: sourceDirectory, to: dest)
+                if relation != .other || isInside(dest, of: sourceDirectory) { throw FileError.insideItself }
+            }
+            let name = source.lastPathComponent
+            let target = dest.appendingPathComponent(name)
+            if !names.insert(caseSensitive ? name : name.lowercased()).inserted || exists(target) {
+                collisions.append(NameConflict(source: source, destination: target, isDirectory: isRegularDirectory(source) && isRegularDirectory(target)))
+            }
         }
-        let found = conflicts(sources: sources, dest: dest)
-        if !found.isEmpty && policy == .ask {
-            throw FileError.conflict(found)
-        }
+        if policy == .ask, !collisions.isEmpty { throw FileError.conflict(collisions) }
+
         for source in sources {
             let name = source.lastPathComponent
             var target = dest.appendingPathComponent(name)
-            if op == .move && source.deletingLastPathComponent().standardizedFileURL == dest {
-                continue
-            }
-            if fm.fileExists(atPath: target.path) {
+            if exists(target) {
                 switch policy {
                 case .ask:
-                    throw FileError.conflict(found)
+                    throw FileError.conflict([NameConflict(source: source, destination: target, isDirectory: isRegularDirectory(source) && isRegularDirectory(target))])
                 case .skip:
                     continue
                 case .keep:
                     target = dest.appendingPathComponent(uniqueName(in: dest, name: name))
                 case .merge:
-                    var sourceIsDir: ObjCBool = false
-                    var destIsDir: ObjCBool = false
-                    fm.fileExists(atPath: source.path, isDirectory: &sourceIsDir)
-                    fm.fileExists(atPath: target.path, isDirectory: &destIsDir)
-                    if sourceIsDir.boolValue && destIsDir.boolValue {
-                        let children = (try? fm.contentsOfDirectory(atPath: source.path)) ?? []
-                        let childURLs = children.map { source.appendingPathComponent($0) }
-                        try transfer(op: .copy, sources: childURLs, dest: target, policy: .keep)
-                        if op == .move { try? fm.removeItem(at: source) }
+                    guard isRegularDirectory(source), isRegularDirectory(target),
+                          !sameDirectory(source, target) else {
                         continue
                     }
-                    try? fm.removeItem(at: target)
+                    let children = try fm.contentsOfDirectory(at: source, includingPropertiesForKeys: nil)
+                    try transfer(op: op, sources: children, dest: target, policy: .keep)
+                    if op == .move { try fm.removeItem(at: source) }
+                    continue
                 case .replace:
-                    try fm.removeItem(at: target)
+                    guard !sameDirectory(source.deletingLastPathComponent(), dest) else {
+                        throw FileError.failed("不能用文件替换自身。可选择保留两者。")
+                    }
+                    let staging = try fm.url(for: .itemReplacementDirectory, in: .userDomainMask, appropriateFor: target, create: true)
+                    let replacement = staging.appendingPathComponent(name)
+                    defer { try? fm.removeItem(at: staging) }
+                    try fm.copyItem(at: source, to: replacement)
+                    _ = try fm.replaceItemAt(target, withItemAt: replacement, backupItemName: nil, options: [])
+                    if op == .move { try fm.removeItem(at: source) }
+                    continue
                 }
             }
             if op == .move {
-                do {
-                    try fm.moveItem(at: source, to: target)
-                } catch {
-                    try fm.copyItem(at: source, to: target)
-                    try fm.removeItem(at: source)
-                }
+                try fm.moveItem(at: source, to: target)
             } else {
                 try fm.copyItem(at: source, to: target)
             }
@@ -341,7 +351,7 @@ enum FileService {
     static func createFile(in parent: URL) throws -> URL {
         let name = uniqueName(in: parent, name: "未命名.txt")
         let url = parent.appendingPathComponent(name)
-        fm.createFile(atPath: url.path, contents: Data())
+        try Data().write(to: url, options: [.withoutOverwriting])
         return url
     }
 
@@ -375,7 +385,7 @@ enum FileService {
         var visited = 0
         while let item = walker.nextObject() as? URL {
             visited += 1
-            if visited > 4000 || hits.count >= 200 { break }
+            if Task.isCancelled || visited > 4000 || hits.count >= 200 { break }
             let depth = item.path.dropFirst(root.path.count).split(separator: "/").count
             if depth > 4 {
                 walker.skipDescendants()
@@ -392,9 +402,10 @@ enum FileService {
         return hits
     }
 
-    static func freeSpace(at url: URL) -> Int64 {
+    static func freeSpace(at url: URL) -> Int64? {
         let values = try? url.resourceValues(forKeys: [.volumeAvailableCapacityKey])
-        return Int64(values?.volumeAvailableCapacity ?? 0)
+        guard let capacity = values?.volumeAvailableCapacity else { return nil }
+        return Int64(capacity)
     }
 
     static func isReadOnly(_ url: URL) -> Bool {
@@ -406,19 +417,24 @@ enum FileService {
         let ns = name as NSString
         let ext = ns.pathExtension
         let base = ns.deletingPathExtension
-        guard fm.fileExists(atPath: dir.appendingPathComponent(name).path) else { return name }
+        guard exists(dir.appendingPathComponent(name)) else { return name }
         var number = 2
         while true {
             let candidate = ext.isEmpty ? "\(base) \(number)" : "\(base) \(number).\(ext)"
-            if !fm.fileExists(atPath: dir.appendingPathComponent(candidate).path) { return candidate }
+            if !exists(dir.appendingPathComponent(candidate)) { return candidate }
             number += 1
         }
+    }
+
+    private static func sameDirectory(_ first: URL, _ second: URL) -> Bool {
+        first.resolvingSymlinksInPath().path == second.resolvingSymlinksInPath().path ||
+        relationship(of: first, to: second) == .same
     }
 
     static func isInside(_ child: URL, of parent: URL) -> Bool {
         let c = child.standardizedFileURL.path
         let p = parent.standardizedFileURL.path
-        return c == p || c.hasPrefix(p + "/")
+        return c == p || c.hasPrefix(p == "/" ? "/" : p + "/")
     }
 
     static func formatBytes(_ value: Int64) -> String {
