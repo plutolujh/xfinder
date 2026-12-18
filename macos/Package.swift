@@ -2,11 +2,11 @@
 import PackageDescription
 
 let package = Package(
-    name: "Alongside",
+    name: "XFinder",
     platforms: [.macOS(.v13)],
     targets: [
         .executableTarget(
-            name: "Alongside",
+            name: "XFinder",
             linkerSettings: [
                 .linkedFramework("AppKit"),
                 .linkedFramework("SwiftUI"),

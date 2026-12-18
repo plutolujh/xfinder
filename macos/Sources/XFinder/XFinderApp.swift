@@ -3,7 +3,7 @@ import QuickLookUI
 import SwiftUI
 
 @main
-struct AlongsideApp: App {
+struct XFinderApp: App {
     @StateObject private var model = WorkspaceModel()
 
     var body: some Scene {
@@ -12,18 +12,18 @@ struct AlongsideApp: App {
                 .environmentObject(model)
                 .frame(minWidth: 960, minHeight: 580)
         }
-        .commands { AlongsideCommands(model: model) }
+        .commands { XFinderCommands(model: model) }
         .defaultSize(width: 1180, height: 720)
     }
 }
 
-struct AlongsideCommands: Commands {
+struct XFinderCommands: Commands {
     @ObservedObject var model: WorkspaceModel
 
     var body: some Commands {
         CommandGroup(replacing: .appInfo) {
-            Button("关于 Alongside") {
-                NotificationCenter.default.post(name: .alongsideAbout, object: nil)
+            Button("关于 xfinder") {
+                NotificationCenter.default.post(name: .xfinderAbout, object: nil)
             }
         }
         CommandGroup(replacing: .newItem) {
@@ -85,7 +85,7 @@ struct AlongsideCommands: Commands {
         }
         CommandMenu("帮助") {
             Button("快捷键") {
-                NotificationCenter.default.post(name: .alongsideAbout, object: nil)
+                NotificationCenter.default.post(name: .xfinderAbout, object: nil)
             }
         }
         CommandMenu("窗口") {

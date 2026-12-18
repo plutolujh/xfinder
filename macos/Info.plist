@@ -3,13 +3,13 @@
 <plist version="1.0">
 <dict>
   <key>CFBundleExecutable</key>
-  <string>Alongside</string>
+  <string>xfinder</string>
   <key>CFBundleIdentifier</key>
-  <string>app.alongside.files</string>
+  <string>app.xfinder.files</string>
   <key>CFBundleName</key>
-  <string>Alongside</string>
+  <string>xfinder</string>
   <key>CFBundleDisplayName</key>
-  <string>Alongside</string>
+  <string>xfinder</string>
   <key>CFBundlePackageType</key>
   <string>APPL</string>
   <key>CFBundleShortVersionString</key>

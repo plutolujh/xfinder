@@ -396,12 +396,12 @@ final class WorkspaceModel: ObservableObject {
             showStatus: showStatus
         )
         if let encoded = try? JSONEncoder().encode(data) {
-            UserDefaults.standard.set(encoded, forKey: "alongside.workspace")
+            UserDefaults.standard.set(encoded, forKey: "xfinder.workspace")
         }
     }
 
     static func load() -> SavedWorkspace? {
-        guard let data = UserDefaults.standard.data(forKey: "alongside.workspace") else { return nil }
+        guard let data = UserDefaults.standard.data(forKey: "xfinder.workspace") else { return nil }
         return try? JSONDecoder().decode(SavedWorkspace.self, from: data)
     }
 }

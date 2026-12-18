@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Alongside file workspace. Reads $PORT, binds 0.0.0.0."""
+"""xfinder file workspace. Reads $PORT, binds 0.0.0.0."""
 
 import json
 import os
@@ -13,7 +13,7 @@ from urllib.parse import parse_qs, unquote, urlparse
 PORT = int(os.environ["PORT"])
 ROOT = os.path.dirname(os.path.abspath(__file__))
 HOME = os.path.expanduser("~")
-DEMO = "/tmp/alongside-files"
+DEMO = "/tmp/xfinder-files"
 WRITE_ROOTS = ("/workspace", "/tmp", "/home/asteam")
 BLOCKED_PREFIXES = ("/proc", "/sys", "/dev", "/asteam", "/run", "/var/run")
 SKIP_WALK = {".git", "node_modules", "__pycache__", ".venv", "vendor"}
@@ -247,7 +247,7 @@ def ensure_places():
     for folder in (src_a, src_b, deep, downloads, disk, os.path.join(DEMO, "家目录", "文稿")):
         os.makedirs(folder, exist_ok=True)
     files = {
-        os.path.join(src_a, "main.swift"): "import Foundation\n\nprint(\"Alongside\")\n",
+        os.path.join(src_a, "main.swift"): "import Foundation\n\nprint(\"xfinder\")\n",
         os.path.join(src_a, "util.swift"): "func greet() -> String { \"你好\" }\n",
         os.path.join(src_b, "readme.txt"): "项目B 的说明。可以把左栏的文件移动到这里。\n",
         os.path.join(downloads, "notes.txt"): "示例下载。路径在每栏顶部。\n",
@@ -306,8 +306,8 @@ def bootstrap():
     return {
         "home": HOME,
         "demo": DEMO,
-        "left": os.path.join(DEMO, "家目录", "项目A", "src"),
-        "right": os.path.join(DEMO, "家目录", "项目B", "src"),
+        "left": os.path.join(DEMO, "下载"),
+        "right": os.path.join(DEMO, "家目录"),
         "deep": deep,
         "favorites": favorites(),
         "locations": volumes(),

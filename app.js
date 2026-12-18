@@ -1,10 +1,10 @@
-/* Alongside file workspace. Web prototype of the path-first dual pane. */
+/* xfinder file workspace. Web prototype of the path-first dual pane. */
 
 const $ = (sel) => document.querySelector(sel);
 const app = () => document.getElementById("app");
 
-const TOOL_IDS = ["back", "forward", "up", "refresh", "view", "iconSize", "copyPath", "copyTo", "moveTo", "newFolder", "newFile", "hidden", "inspector"];
-const DEFAULT_TOOLS = ["back", "forward", "up", "refresh", "sep", "view", "iconSize", "flex", "copyPath", "copyTo", "moveTo", "newFolder", "newFile", "hidden", "inspector"];
+const TOOL_IDS = ["back", "forward", "up", "refresh", "view", "iconSize", "share", "tags", "actions", "search", "copyPath", "copyTo", "moveTo", "newFolder", "newFile", "hidden", "inspector"];
+const DEFAULT_TOOLS = ["back", "forward", "up", "refresh", "sep", "view", "iconSize", "flex", "share", "tags", "actions", "search", "copyPath", "copyTo", "moveTo", "newFolder", "newFile", "hidden", "inspector"];
 
 const state = {
   boot: null,
@@ -54,6 +54,9 @@ function icon(name) {
     forward: '<path d="M6 3.2 10.8 8 6 12.8"/>',
     up: '<path d="M8 12.5V3.8M4.6 6.8 8 3.4l3.4 3.4"/>',
     refresh: '<path d="M13 8a5 5 0 1 1-1.4-3.4"/><path d="M13 2.8V6H9.8"/>',
+    share: '<circle cx="4" cy="8" r="1.5"/><circle cx="11.5" cy="4" r="1.5"/><circle cx="11.5" cy="12" r="1.5"/><path d="m5.3 7.2 4.9-2.5M5.3 8.8l4.9 2.5"/>',
+    tag: '<path d="M2.6 3.2h5.1l5.7 5.7-4.5 4.5-5.7-5.7V3.2z"/><circle cx="5.2" cy="5.8" r=".8"/>',
+    gear: '<circle cx="8" cy="8" r="2.3"/><path d="M8 2.5v1.2M8 12.3v1.2M2.5 8h1.2M12.3 8h1.2M4.1 4.1l.8.8M11.1 11.1l.8.8M11.9 4.1l-.8.8M4.9 11.1l-.8.8"/>',
     copy: '<rect x="5.2" y="5.2" width="7.2" height="7.2" rx="1.2"/><path d="M3.6 10.6V3.8h6.8"/>',
     move: '<path d="M3 8h10M9.2 4.8 12.4 8 9.2 11.2"/>',
     plus: '<path d="M8 3.2v9.6M3.2 8h9.6"/>',
@@ -190,6 +193,7 @@ function saveWorkspace() {
     pathColumn: state.pathColumn,
     toolbarItems: state.toolbarItems,
     toolbarMode: state.toolbarMode,
+    toolbarOn: state.toolbarOn,
     theme: state.theme,
     sidebar: state.sidebar,
     pathBar: state.pathBar,
@@ -474,6 +478,10 @@ function renderToolbar() {
     if (id === "forward") return toolButton(id, "前进", "forward", "forward", { disabled: !pane || pane.hist >= pane.history.length - 1 });
     if (id === "up") return toolButton(id, "上一级", "up", "up");
     if (id === "refresh") return toolButton(id, "刷新", "refresh", "refresh");
+    if (id === "share") return toolButton(id, "共享", "share", "share");
+    if (id === "tags") return toolButton(id, "标签", "tag", "tags");
+    if (id === "actions") return toolButton(id, "动作", "gear", "actions");
+    if (id === "search") return toolButton(id, "搜索", "search", "focus-filter");
     if (id === "copyPath") return toolButton(id, "复制路径", "copy", "copy-path");
     if (id === "copyTo") return toolButton(id, "复制到另一栏", "copy", "copy-to");
     if (id === "moveTo") return toolButton(id, "移动到另一栏", "move", "move-to");
@@ -512,6 +520,7 @@ function renderCustomize() {
 function toolName(id) {
   return {
     back: "后退", forward: "前进", up: "上一级", refresh: "刷新", view: "视图", iconSize: "图标大小",
+    share: "共享", tags: "标签", actions: "动作", search: "搜索",
     copyPath: "复制路径", copyTo: "复制到另一栏", moveTo: "移动到另一栏", newFolder: "新建文件夹",
     newFile: "新建文件", hidden: "隐藏文件", inspector: "检查器",
   }[id] || id;
@@ -530,7 +539,9 @@ function renderSidebar() {
   const cls = state.drawer ? "sidebar is-drawer" : "sidebar";
   if (!state.sidebar && !state.drawer && !state.narrow) return "";
   if (state.narrow && !state.drawer) return "";
-  return `<aside class="${cls}" aria-label="边栏">${group("个人收藏", fav)}${group("位置", locs)}</aside>`;
+  const icloud = [{ name: "iCloud 云盘", path: state.boot.demo + "/家目录", icon: "drive" }];
+  const tags = [{ name: "红色标签", path: state.boot.demo + "/下载", icon: "tag" }, { name: "蓝色标签", path: state.boot.demo + "/家目录", icon: "tag" }];
+  return `<aside class="${cls}" aria-label="边栏">${group("个人收藏", fav)}${group("iCloud", icloud)}${group("位置", locs)}${group("标签", tags)}</aside>`;
 }
 
 function renderChips() {
@@ -678,7 +689,7 @@ function menuItems(id) {
   const pane = activePane();
   const items = {
     app: [
-      ["关于 Alongside", "about"],
+      ["关于 xfinder", "about"],
       "sep",
       ["跟随系统外观", "theme", "system"],
       ["浅色", "theme", "light"],
@@ -814,8 +825,8 @@ function renderDialog() {
   }
   if (dialog.type === "about") {
     return `<div class="scrim" data-act="scrim"><div class="dialog-card" data-popup="1" role="dialog">
-      <h2>Alongside</h2>
-      <p>这是网页原型，不是系统访达。它用来看清完整路径，并在同一窗口里并排处理两个目录。</p>
+      <h2>xfinder</h2>
+      <p>这是交互原型，不是系统访达替换件。它用来看清完整路径，并在同一窗口里并排处理两个目录。</p>
       <p>写入限于工作区、临时目录和家目录。其它位置可以查看。</p>
       <div class="dialog-actions"><button type="button" class="primary" data-act="close-dialog">知道了</button></div>
     </div></div>`;
@@ -887,10 +898,10 @@ function view() {
   if (!state.boot) {
     return `<div class="boot">${state.bootError ? esc(state.bootError) : "正在打开工作台"}</div>`;
   }
-  const note = state.note ? `<div class="note"><span><strong>网页原型。</strong> 不是系统访达。写入限于工作区、临时目录和家目录。</span><button type="button" data-act="dismiss-note">关闭</button></div>` : "";
+  const note = state.note ? `<div class="note"><span><strong>交互原型，不是系统访达替换件。</strong> 写入限于工作区、临时目录和家目录。</span><button type="button" data-act="dismiss-note">关闭</button></div>` : "";
   const menus = ["app", "file", "edit", "view", "go", "window", "help"];
-  const names = { app: "Alongside", file: "文件", edit: "编辑", view: "显示", go: "前往", window: "窗口", help: "帮助" };
-  const menuBar = menus.map((id) => `<button type="button" class="menu-btn${id === "app" ? " app-name" : ""}${state.menu && state.menu.id === id ? " is-open" : ""}" data-act="open-menu" data-menu="${id}">${names[id]}</button>`).join("");
+  const names = { app: "xfinder", file: "文件", edit: "编辑", view: "显示", go: "前往", window: "窗口", help: "帮助" };
+  const menuBar = menus.map((id) => `<button type="button" class="menu-btn${id === "app" ? " app-name" : ""}${state.menu && state.menu.id === id ? " is-open" : ""}" data-act="open-menu" data-menu="${id}">${id === "app" ? `<img class="app-mark" src="icon.svg" alt="">` : ""}${names[id]}</button>`).join("");
   return `<div class="app">
     ${note}
     <header class="menubar">
@@ -1116,6 +1127,10 @@ function applyMenu(act, arg) {
   else if (act === "reset-demo") resetDemo();
   else if (act === "open-selected") openSelected();
   else if (act === "terminal") copyTerminal();
+  else if (act === "share") shareCurrent();
+  else if (act === "tags") toast("标签已准备好，原型使用本地彩色标签");
+  else if (act === "actions") { state.context = { x: 96, y: 76 }; }
+  else if (act === "focus-filter") state.focus = { id: "filter-" + index };
   scheduleRender();
   saveWorkspace();
 }
@@ -1133,6 +1148,16 @@ function sendToOther(op) {
   }
   const sources = selectedPaths(state.active);
   transfer(op, sources, state.panes[destPane].path);
+}
+
+function shareCurrent() {
+  const paths = selectedPaths(state.active);
+  const text = paths.length ? paths.join("\n") : activePane().path;
+  if (navigator.share) {
+    navigator.share({ title: "xfinder", text }).catch(() => {});
+    return;
+  }
+  copyText(text).then(() => toast("已复制共享内容"));
 }
 
 function cutSelection() {
@@ -1642,12 +1667,16 @@ async function boot() {
   }
   state.boot = data;
   const prefs = loadPrefs();
+  const migratePath = (path) => path && data.demo && path.startsWith("/tmp/alongside-files")
+    ? data.demo + path.slice("/tmp/alongside-files".length)
+    : path;
   if (prefs) {
     state.theme = prefs.theme || "system";
     state.iconSize = prefs.iconSize || 18;
     state.textSize = prefs.textSize || 13;
     state.pathColumn = !!prefs.pathColumn;
     state.toolbarMode = prefs.toolbarMode || "icon";
+    state.toolbarOn = prefs.toolbarOn !== false;
     state.toolbarItems = Array.isArray(prefs.toolbarItems) && prefs.toolbarItems.length ? prefs.toolbarItems : DEFAULT_TOOLS.slice();
     state.sidebar = prefs.sidebar !== false;
     state.pathBar = prefs.pathBar !== false;
@@ -1656,10 +1685,10 @@ async function boot() {
     if (!state.narrow && prefs.selectionMode) state.selectionMode = true;
   }
   const saved = prefs && Array.isArray(prefs.panes) ? prefs.panes : [];
-  const left = (saved[0] && saved[0].path) || data.left;
-  const right = (saved[1] && saved[1].path) || data.right;
+  const left = migratePath((saved[0] && saved[0].path)) || data.left;
+  const right = migratePath((saved[1] && saved[1].path)) || data.right;
   state.panes = [makePane(left), makePane(right)];
-  if ((saved[2] && saved[2].path) || state.paneCount > 2) state.panes.push(makePane((saved[2] && saved[2].path) || data.right));
+  if ((saved[2] && saved[2].path) || state.paneCount > 2) state.panes.push(makePane(migratePath((saved[2] && saved[2].path)) || data.right));
   saved.forEach((item, i) => {
     if (!state.panes[i] || !item) return;
     state.panes[i].view = item.view || "list";

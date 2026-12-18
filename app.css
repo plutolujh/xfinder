@@ -736,3 +736,11 @@ button:focus-visible, input:focus-visible, .row:focus-visible {
 @media (min-width: 861px) {
   .pane-switch { display: none; }
 }
+.app-mark {
+  width: 18px;
+  height: 18px;
+  border-radius: 5px;
+  margin-right: 6px;
+  vertical-align: -4px;
+  box-shadow: 0 1px 2px rgba(0,0,0,.14);
+}

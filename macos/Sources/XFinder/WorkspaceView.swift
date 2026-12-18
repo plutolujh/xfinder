@@ -41,13 +41,13 @@ struct WorkspaceView: View {
         .sheet(item: $model.conflict) { request in
             ConflictSheet(request: request)
         }
-        .alert("Alongside", isPresented: $about) {
+        .alert("xfinder", isPresented: $about) {
             Button("知道了", role: .cancel) {}
         } message: {
             Text("每栏顶部都有完整路径，两个目录可以并排复制和移动。⌘L 编辑路径，⇧⌘C 复制路径，⇧⌘→ 复制到另一栏，空格预览，F2 重命名。")
         }
         .onAppear { installKeys() }
-        .onReceive(NotificationCenter.default.publisher(for: .alongsideAbout)) { _ in about = true }
+        .onReceive(NotificationCenter.default.publisher(for: .xfinderAbout)) { _ in about = true }
     }
 
     @ToolbarContentBuilder
@@ -123,7 +123,7 @@ struct WorkspaceView: View {
 }
 
 extension Notification.Name {
-    static let alongsideAbout = Notification.Name("alongsideAbout")
+    static let xfinderAbout = Notification.Name("xfinderAbout")
 }
 
 struct SidebarView: View {
