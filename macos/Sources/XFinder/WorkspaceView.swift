@@ -204,6 +204,23 @@ struct SidebarView: View {
                     .help(place.url.path)
                 }
             }
+            Section("最近使用") {
+                if model.recents.isEmpty {
+                    Text("无最近访问")
+                        .foregroundStyle(.secondary)
+                        .font(.caption)
+                } else {
+                    ForEach(model.recents) { place in
+                        Button {
+                            model.openPlace(place.url, inOther: NSEvent.modifierFlags.contains(.command))
+                        } label: {
+                            Label(place.name, systemImage: "clock")
+                        }
+                        .buttonStyle(.plain)
+                        .help(place.url.path)
+                    }
+                }
+            }
             Section("位置") {
                 Button { model.openPlace(URL(fileURLWithPath: "/"), inOther: NSEvent.modifierFlags.contains(.command)) } label: {
                     Label("电脑", systemImage: "desktopcomputer")
@@ -246,9 +263,44 @@ struct SidebarView: View {
                     }
                 }
             }
+            Section("标签") {
+                if model.tagGroups.isEmpty {
+                    Text("无标签")
+                        .foregroundStyle(.secondary)
+                        .font(.caption)
+                } else {
+                    ForEach(model.tagGroups) { tag in
+                        Button {
+                            model.openPlace(URL(fileURLWithPath: "/"), inOther: NSEvent.modifierFlags.contains(.command))
+                        } label: {
+                            HStack(spacing: 6) {
+                                Circle()
+                                    .fill(tagColor(tag.color))
+                                    .frame(width: 10, height: 10)
+                                Text(tag.name)
+                                Spacer(minLength: 0)
+                            }
+                        }
+                        .buttonStyle(.plain)
+                        .help("按标签 " + tag.name + " 筛选")
+                    }
+                }
+            }
 
         }
         .listStyle(.sidebar)
+    }
+}
+
+private func tagColor(_ color: TagColor) -> Color {
+    switch color {
+    case .red: return .red
+    case .orange: return .orange
+    case .yellow: return .yellow
+    case .green: return .green
+    case .blue: return .blue
+    case .purple: return .purple
+    case .gray: return .gray
     }
 }
 
@@ -291,9 +343,11 @@ struct PaneView: View {
                         }
                     }
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .contentShape(Rectangle())
                 } else if pane.loading && pane.visible.isEmpty {
                     ProgressView("正在读取目录").controlSize(.small)
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .contentShape(Rectangle())
                 } else if pane.visible.isEmpty {
                     VStack(spacing: 6) {
                         Text(pane.filter.isEmpty ? "此文件夹是空的" : "没有符合筛选的项目")
@@ -302,14 +356,22 @@ struct PaneView: View {
                             .foregroundStyle(.secondary)
                     }
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .contentShape(Rectangle())
                 } else if pane.view == "icon" && pane.searchHits == nil {
                     iconGrid
+                        .contentShape(Rectangle())
                 } else {
                     listBody
+                        .contentShape(Rectangle())
                 }
             }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .contentShape(Rectangle())
         }
-        .background(model.active == index ? Color.accentColor.opacity(0.04) : Color(nsColor: .controlBackgroundColor))
+        .background(
+            (model.active == index ? Color.accentColor.opacity(0.04) : Color(nsColor: .controlBackgroundColor))
+                .contentShape(Rectangle())
+        )
         .overlay {
             if dropTarget {
                 RoundedRectangle(cornerRadius: 8)
@@ -326,18 +388,41 @@ struct PaneView: View {
 
     private var listBody: some View {
         VStack(spacing: 0) {
-            HStack(spacing: 8) {
-                sortButton("名称", "name").frame(maxWidth: .infinity, alignment: .leading)
+            HStack(spacing: 0) {
+                sortButton("名称", "name")
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 8)
                 if pane.searchHits != nil {
-                    Text("路径").frame(maxWidth: .infinity, alignment: .leading)
+                    Text("路径")
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.horizontal, 8)
                 } else {
-                    sortButton("修改日期", "mtime").frame(width: 92, alignment: .leading)
-                    sortButton("大小", "size").frame(width: 55, alignment: .trailing)
+                    ResizableColumnDivider(width: $pane.dateColumnWidth, minWidth: 70, maxWidth: 200, reversed: true)
+                    ResizableColumnHeader(
+                        title: "修改日期",
+                        width: $pane.dateColumnWidth,
+                        minWidth: 70,
+                        maxWidth: 200,
+                        trailingAlignment: false,
+                        isSorted: pane.sortKey == "mtime",
+                        ascending: pane.sortAscending,
+                        onSort: { sort("mtime") }
+                    )
+                    ResizableColumnHeader(
+                        title: "大小",
+                        width: $pane.sizeColumnWidth,
+                        minWidth: 45,
+                        maxWidth: 100,
+                        trailingAlignment: true,
+                        isSorted: pane.sortKey == "size",
+                        ascending: pane.sortAscending,
+                        onSort: { sort("size") }
+                    )
                 }
             }
             .font(.caption.weight(.semibold))
             .foregroundStyle(.secondary)
-            .padding(.horizontal, 12)
+            .padding(.horizontal, 4)
             .frame(height: 26)
             Divider()
             List(selection: $pane.selection) {
@@ -380,9 +465,12 @@ struct PaneView: View {
                     .padding(6)
                     .background(pane.selection.contains(entry.url) ? Color.accentColor.opacity(0.18) : Color.clear, in: RoundedRectangle(cornerRadius: 8))
                     .opacity(model.cut.contains(entry.url) ? 0.4 : 1)
-                    .onTapGesture(count: 2) { model.focus(index); model.open(entry, in: pane) }
                     .onTapGesture {
                         model.focus(index)
+                        if pane.isDoubleClick(on: entry.url) {
+                            model.open(entry, in: pane)
+                            return
+                        }
                         if NSEvent.modifierFlags.contains(.command) {
                             if pane.selection.contains(entry.url) { pane.selection.remove(entry.url) }
                             else { pane.selection.insert(entry.url) }
@@ -409,13 +497,98 @@ struct PaneView: View {
     }
 
     private func sortButton(_ title: String, _ key: String) -> some View {
-        Button(title) {
-            if pane.sortKey == key { pane.sortAscending.toggle() } else {
-                pane.sortKey = key
-                pane.sortAscending = true
+        Button {
+            sort(key)
+        } label: {
+            HStack(spacing: 4) {
+                Text(title)
+                if pane.sortKey == key {
+                    Image(systemName: pane.sortAscending ? "arrow.up" : "arrow.down")
+                        .font(.system(size: 9, weight: .semibold))
+                }
             }
         }
         .buttonStyle(.plain)
+    }
+
+    private func sort(_ key: String) {
+        if pane.sortKey == key {
+            pane.sortAscending.toggle()
+        } else {
+            pane.sortKey = key
+            pane.sortAscending = true
+        }
+    }
+}
+
+@MainActor
+private struct ResizableColumnHeader: View {
+    let title: String
+    @Binding var width: Double
+    let minWidth: Double
+    let maxWidth: Double
+    let trailingAlignment: Bool
+    let isSorted: Bool
+    let ascending: Bool
+    let onSort: () -> Void
+
+    var body: some View {
+        HStack(spacing: 0) {
+            Button(action: onSort) {
+                HStack(spacing: 4) {
+                    if trailingAlignment { Spacer(minLength: 0) }
+                    Text(title)
+                    if isSorted {
+                        Image(systemName: ascending ? "arrow.up" : "arrow.down")
+                            .font(.system(size: 9, weight: .semibold))
+                    }
+                }
+                .padding(.horizontal, 8)
+                .frame(width: width, alignment: trailingAlignment ? .trailing : .leading)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            ResizableColumnDivider(width: $width, minWidth: minWidth, maxWidth: maxWidth)
+        }
+        .frame(height: 26)
+        .help("点击排序，拖动分隔符调整列宽")
+    }
+}
+
+@MainActor
+private struct ResizableColumnDivider: View {
+    @Binding var width: Double
+    let minWidth: Double
+    let maxWidth: Double
+    var reversed = false
+    @State private var isDragging = false
+    @State private var dragStartX: CGFloat = 0
+    @State private var startWidth: Double = 0
+
+    var body: some View {
+        Text("|")
+            .font(.caption)
+            .foregroundStyle(.tertiary)
+            .frame(width: 12, height: 26)
+            .contentShape(Rectangle())
+            .onHover { inside in
+                if inside { NSCursor.resizeLeftRight.push() } else { NSCursor.pop() }
+            }
+            .gesture(
+                DragGesture(minimumDistance: 0)
+                    .onChanged { value in
+                        if !isDragging {
+                            isDragging = true
+                            dragStartX = value.startLocation.x
+                            startWidth = width
+                        }
+                        let delta = value.location.x - dragStartX
+                        let adjustment = reversed ? -delta : delta
+                        width = max(minWidth, min(maxWidth, startWidth + adjustment))
+                    }
+                    .onEnded { _ in isDragging = false }
+            )
+            .background(isDragging ? Color.accentColor.opacity(0.1) : Color.clear)
     }
 }
 
@@ -447,7 +620,6 @@ struct FileRow: View {
                     .lineLimit(1)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .help(entry.url.path)
-                    .onTapGesture(count: 2) { model.open(entry, in: pane) }
             }
             Button { model.copyPaths([entry.url]) } label: {
                 Image(systemName: "doc.on.doc").imageScale(.small)
@@ -471,16 +643,30 @@ struct FileRow: View {
                 .help(entry.url.path)
             } else {
                 Text(entry.modified.formatted(date: .abbreviated, time: .omitted))
-                    .frame(width: 85, alignment: .leading)
+                    .frame(width: pane.dateColumnWidth, alignment: .leading)
                     .foregroundStyle(.secondary)
                 Text(entry.isDirectory && entry.targetPath == nil ? "目录" : FileService.formatBytes(entry.size))
-                    .frame(width: 52, alignment: .trailing)
+                    .frame(width: pane.sizeColumnWidth, alignment: .trailing)
                     .foregroundStyle(.secondary)
                     .monospacedDigit()
             }
         }
         .font(.system(size: 13))
         .padding(.vertical, pane.compactRows ? 0 : 3)
+        .contentShape(Rectangle())
+        .onTapGesture {
+            model.focus(pane)
+            if pane.isDoubleClick(on: entry.url) {
+                model.open(entry, in: pane)
+                return
+            }
+            if NSEvent.modifierFlags.contains(.command) {
+                if pane.selection.contains(entry.url) { pane.selection.remove(entry.url) }
+                else { pane.selection.insert(entry.url) }
+            } else {
+                pane.selection = [entry.url]
+            }
+        }
         .onHover { hovered = $0 }
         .contextMenu {
             Button("打开") { model.open(entry, in: pane) }
@@ -505,9 +691,27 @@ struct FileRow: View {
     }
 }
 
+@MainActor
+private enum FileIconCache {
+    static let images = NSCache<NSString, NSImage>()
+}
+
+@MainActor
 private func fileIcon(for entry: FileEntry) -> NSImage {
-    if entry.isDirectory { return NSWorkspace.shared.icon(for: .folder) }
-    return NSWorkspace.shared.icon(for: UTType(filenameExtension: entry.url.pathExtension) ?? .data)
+    if entry.isDirectory {
+        let key = "folder" as NSString
+        if let image = FileIconCache.images.object(forKey: key) { return image }
+        let image = NSWorkspace.shared.icon(for: .folder)
+        FileIconCache.images.setObject(image, forKey: key)
+        return image
+    }
+
+    let type = UTType(filenameExtension: entry.url.pathExtension) ?? .data
+    let key = type.identifier as NSString
+    if let image = FileIconCache.images.object(forKey: key) { return image }
+    let image = NSWorkspace.shared.icon(for: type)
+    FileIconCache.images.setObject(image, forKey: key)
+    return image
 }
 
 @MainActor

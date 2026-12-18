@@ -77,12 +77,12 @@ struct WindowToolbar: NSViewRepresentable {
                 item = NSToolbarItem(itemIdentifier: identifier)
                 let slider = NSSlider(value: model?.iconSize ?? 18, minValue: 14, maxValue: 48,
                                       target: self, action: #selector(changeIconSize(_:)))
-                slider.frame.size.width = 82
                 slider.controlSize = .small
                 slider.setAccessibilityLabel(label)
+                // 使用 constraints 代替废弃的 minSize/maxSize
+                slider.translatesAutoresizingMaskIntoConstraints = false
+                slider.widthAnchor.constraint(equalToConstant: 82).isActive = true
                 item.view = slider
-                item.minSize = NSSize(width: 82, height: 24)
-                item.maxSize = item.minSize
                 item.menuFormRepresentation = makeMenuItem("视图选项", action: #selector(viewOptions))
             default:
                 item = NSToolbarItem(itemIdentifier: identifier)

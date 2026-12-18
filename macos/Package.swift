@@ -11,6 +11,11 @@ let package = Package(
                 .linkedFramework("AppKit"),
                 .linkedFramework("SwiftUI"),
             ]
+        ),
+        .testTarget(
+            name: "XFinderTests",
+            dependencies: ["XFinder"],
+            path: "Tests"
         )
     ]
 )

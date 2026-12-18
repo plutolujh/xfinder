@@ -8,6 +8,8 @@ struct SavedPane: Codable {
     var view: String
     var iconSize: Double?
     var compactRows: Bool?
+    var dateColumnWidth: Double?
+    var sizeColumnWidth: Double?
 }
 
 struct SavedWorkspace: Codable {
@@ -42,6 +44,9 @@ final class PaneModel: ObservableObject, Identifiable {
     }
     @Published var iconSize: Double { didSet { onLocationChange?() } }
     @Published var compactRows: Bool { didSet { onLocationChange?() } }
+    /// 列表视图列宽（可拖拽调整）
+    @Published var dateColumnWidth: Double = 85 { didSet { onLocationChange?() } }
+    @Published var sizeColumnWidth: Double = 52 { didSet { onLocationChange?() } }
     @Published var error: String?
     @Published var loading = false
     @Published var editingPath = false
@@ -58,6 +63,9 @@ final class PaneModel: ObservableObject, Identifiable {
     private var readTask: Task<DirectoryContents, Error>?
     private var searchTask: Task<[FileEntry], Never>?
     private var sortTask: Task<([FileEntry], [URL: Int]), Never>?
+    private var filterTask: Task<[FileEntry], Never>?
+    private var lastClickedURL: URL?
+    private var lastClickTime: TimeInterval = 0
 
     private var history: [URL]
     private var hist = 0
@@ -79,6 +87,19 @@ final class PaneModel: ObservableObject, Identifiable {
 
     var canBack: Bool { hist > 0 }
     var canForward: Bool { hist < history.count - 1 }
+    func isDoubleClick(
+        on url: URL,
+        at time: TimeInterval = ProcessInfo.processInfo.systemUptime,
+        interval: TimeInterval = NSEvent.doubleClickInterval
+    ) -> Bool {
+        let isDoubleClick = lastClickedURL == url &&
+            time >= lastClickTime &&
+            time - lastClickTime <= interval
+        lastClickedURL = isDoubleClick ? nil : url
+        lastClickTime = time
+        return isDoubleClick
+    }
+
     var parentName: String {
         let parent = url.deletingLastPathComponent()
         return breadcrumb.dropLast().last?.name ?? (parent.path == "/" ? "电脑" : parent.lastPathComponent)
@@ -94,7 +115,8 @@ final class PaneModel: ObservableObject, Identifiable {
         let foldersFirst = searchHits == nil
         let key = sortKey
         let ascending = sortAscending
-        if source.count < 2_000 {
+        // 降到 500 项就异步排序，避免主线程卡顿
+        if source.count < 500 {
             (sorted, rowIndices) = Self.ordered(source, foldersFirst: foldersFirst, key: key, ascending: ascending)
             filterEntries()
             return
@@ -132,15 +154,48 @@ final class PaneModel: ObservableObject, Identifiable {
     }
 
     private func filterEntries() {
+        filterTask?.cancel()
+        filterTask = nil
         let query = filter.trimmingCharacters(in: .whitespacesAndNewlines)
-        if showHidden && (query.isEmpty || searchHits != nil) {
+        let showHidden = self.showHidden
+        let isSearch = searchHits != nil
+        if showHidden && (query.isEmpty || isSearch) {
             visible = sorted
-        } else {
-            visible = sorted.filter {
-                (showHidden || !$0.hidden) &&
-                (query.isEmpty || searchHits != nil || $0.name.localizedCaseInsensitiveContains(query))
+            return
+        }
+        let source = sorted
+        if source.count < 500 {
+            visible = Self.filtered(source, query: query, showHidden: showHidden, isSearch: isSearch)
+            return
+        }
+        let task = Task.detached(priority: .userInitiated) {
+            Self.filtered(source, query: query, showHidden: showHidden, isSearch: isSearch)
+        }
+        filterTask = task
+        Task { [weak self] in
+            let result = await task.value
+            guard let self, !task.isCancelled else { return }
+            self.visible = result
+            self.filterTask = nil
+        }
+    }
+
+    nonisolated private static func filtered(
+        _ source: [FileEntry],
+        query: String,
+        showHidden: Bool,
+        isSearch: Bool
+    ) -> [FileEntry] {
+        var result: [FileEntry] = []
+        result.reserveCapacity(source.count)
+        for (index, entry) in source.enumerated() {
+            if index.isMultiple(of: 256), Task.isCancelled { return [] }
+            if (showHidden || !entry.hidden) &&
+                (query.isEmpty || isSearch || entry.name.localizedCaseInsensitiveContains(query)) {
+                result.append(entry)
             }
         }
+        return result
     }
 
     var selectedEntries: [FileEntry] {
@@ -205,6 +260,7 @@ final class PaneModel: ObservableObject, Identifiable {
         readTask?.cancel()
         searchTask?.cancel()
         sortTask?.cancel()
+        filterTask?.cancel()
     }
 
     func navigate(_ next: URL, push: Bool = true) {
@@ -292,6 +348,8 @@ final class WorkspaceModel: ObservableObject {
     @Published var toast: String?
     @Published var favorites: [Place] = []
     @Published var volumes: [VolumeInfo] = []
+    @Published var recents: [Place] = []
+    @Published var tagGroups: [TagGroup] = []
 
 
     init() {
@@ -313,6 +371,8 @@ final class WorkspaceModel: ObservableObject {
                 pane.view = item.view
                 pane.iconSize = item.iconSize ?? (item.view == "icon" ? max(20, saved.iconSize) : saved.iconSize)
                 pane.compactRows = item.compactRows ?? false
+                pane.dateColumnWidth = item.dateColumnWidth ?? pane.dateColumnWidth
+                pane.sizeColumnWidth = item.sizeColumnWidth ?? pane.sizeColumnWidth
                 attach(pane)
             }
             active = min(max(0, saved.active), paneCount - 1)
@@ -563,12 +623,18 @@ final class WorkspaceModel: ObservableObject {
     func refreshPlaces() {
         guard placesTask == nil else { return }
         placesTask = Task { [weak self] in
-            let (favorites, volumes) = await Task.detached(priority: .utility) {
-                (FileService.favorites(), FileService.volumes())
-            }.value
-            self?.favorites = favorites
-            self?.volumes = volumes
-            self?.placesTask = nil
+            let locationsTask = Task.detached(priority: .utility) {
+                (FileService.favorites(), FileService.volumes(), FileService.recents())
+            }
+            let tagsTask = Task.detached(priority: .utility) { FileService.tagGroups() }
+
+            let (favorites, volumes, recents) = await locationsTask.value
+            guard let self else { return }
+            self.favorites = favorites
+            self.volumes = volumes
+            self.recents = recents
+            self.tagGroups = await tagsTask.value
+            self.placesTask = nil
         }
     }
 
@@ -635,7 +701,17 @@ final class WorkspaceModel: ObservableObject {
     func save() {
         guard initialized else { return }
         let data = SavedWorkspace(
-            panes: panes.map { SavedPane(path: $0.url.path, showHidden: $0.showHidden, view: $0.view, iconSize: $0.iconSize, compactRows: $0.compactRows) },
+            panes: panes.map {
+                SavedPane(
+                    path: $0.url.path,
+                    showHidden: $0.showHidden,
+                    view: $0.view,
+                    iconSize: $0.iconSize,
+                    compactRows: $0.compactRows,
+                    dateColumnWidth: $0.dateColumnWidth,
+                    sizeColumnWidth: $0.sizeColumnWidth
+                )
+            },
             paneCount: paneCount,
             active: active,
             iconSize: iconSize,

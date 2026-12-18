@@ -44,6 +44,29 @@ struct Place: Identifiable, Hashable, Sendable {
     var id: URL { url }
 }
 
+/// 侧边栏标签分组（对应 Finder 的「标签」栏）
+struct TagGroup: Identifiable, Hashable, Sendable {
+    let name: String
+    let color: TagColor
+    var id: String { name }
+}
+
+enum TagColor: String, Hashable, Sendable, CaseIterable {
+    case red, orange, yellow, green, blue, purple, gray
+
+    var displayName: String {
+        switch self {
+        case .red: return "红色"
+        case .orange: return "橙色"
+        case .yellow: return "黄色"
+        case .green: return "绿色"
+        case .blue: return "蓝色"
+        case .purple: return "紫色"
+        case .gray: return "灰色"
+        }
+    }
+}
+
 struct NameConflict: Identifiable, Hashable, Sendable {
     let source: URL
     let destination: URL
@@ -117,6 +140,48 @@ enum FileService {
     ]
     private static let ioQueue = DispatchQueue(label: "app.xfinder.file-operations", qos: .userInitiated)
 
+    // MARK: - 侧边栏数据源
+
+    /// 「最近的项目」：读取 Finder 的 FXRecentFolders（书签形式）
+    static func recents() -> [Place] {
+        guard let defaults = UserDefaults(suiteName: "com.apple.finder"),
+              let raw = defaults.array(forKey: "FXRecentFolders") as? [[String: Any]] else { return [] }
+        var seen = Set<String>()
+        var places: [Place] = []
+        for entry in raw {
+            guard let data = entry["file-bookmark"] as? Data else { continue }
+            var stale = false
+            guard let url = try? URL(resolvingBookmarkData: data, options: [], relativeTo: nil, bookmarkDataIsStale: &stale) else { continue }
+            guard fm.fileExists(atPath: url.path) else { continue }
+            let normalized = url.standardizedFileURL
+            guard seen.insert(normalized.path).inserted else { continue }
+            let name = (entry["name"] as? String) ?? displayName(for: normalized)
+            places.append(Place(name: name, url: normalized))
+        }
+        return places
+    }
+
+    /// 「标签」：读取系统已存在的标签（通过扫描常用目录的 tagNames 聚合）
+    static func tagGroups() -> [TagGroup] {
+        var counts: [String: Int] = [:]
+        let roots = [home.appendingPathComponent("Desktop"),
+                     home.appendingPathComponent("Documents"),
+                     home.appendingPathComponent("Downloads")]
+        for root in roots {
+            guard let walker = fm.enumerator(at: root, includingPropertiesForKeys: [.tagNamesKey, .isDirectoryKey],
+                                             options: [.skipsHiddenFiles, .skipsPackageDescendants]) else { continue }
+            var visited = 0
+            while let item = walker.nextObject() as? URL {
+                visited += 1
+                if visited > 1500 { break }
+                guard let values = try? item.resourceValues(forKeys: [.tagNamesKey]),
+                      let names = values.tagNames, !names.isEmpty else { continue }
+                for name in names { counts[name, default: 0] += 1 }
+            }
+        }
+        return counts.keys.sorted().map { TagGroup(name: $0, color: TagColor.gray) }
+    }
+
     static func list(_ url: URL) throws -> [FileEntry] {
         var isDirectory: ObjCBool = false
         guard fm.fileExists(atPath: url.path, isDirectory: &isDirectory) else {
@@ -133,20 +198,46 @@ enum FileService {
         entries.reserveCapacity(urls.count)
         for item in urls {
             try Task.checkCancellation()
-            if let entry = entry(at: item) { entries.append(entry) }
+            // values 已在 contentsOfDirectory 调用时预取，直接用
+            guard let values = try? item.resourceValues(forKeys: entryKeys) else { continue }
+            let isLink = values.isSymbolicLink ?? false
+            let isAlias = values.isAliasFile ?? false
+            var target: URL?
+            if isLink, let path = try? fm.destinationOfSymbolicLink(atPath: item.path) {
+                target = path.hasPrefix("/") ? URL(fileURLWithPath: path) : item.deletingLastPathComponent().appendingPathComponent(path)
+            } else if isAlias {
+                target = try? URL(resolvingAliasFileAt: item, options: [.withoutUI, .withoutMounting])
+            }
+            var directory = values.isDirectory ?? false
+            if let target {
+                var resolvedDirectory: ObjCBool = false
+                fm.fileExists(atPath: target.path, isDirectory: &resolvedDirectory)
+                directory = resolvedDirectory.boolValue
+            }
+            entries.append(FileEntry(
+                url: item.standardizedFileURL,
+                name: item.lastPathComponent,
+                isDirectory: directory,
+                isSymlink: isLink,
+                targetPath: target?.standardizedFileURL.path,
+                size: Int64(values.fileSize ?? 0),
+                modified: values.contentModificationDate ?? .distantPast,
+                kind: isAlias ? "替身" : kindLabel(name: item.lastPathComponent, isDirectory: directory, isLink: isLink, system: values.localizedTypeDescription),
+                hidden: values.isHidden == true || item.lastPathComponent.hasPrefix(".")
+            ))
         }
         return entries
     }
 
-    static func entry(at url: URL) -> FileEntry? {
-        guard let values = try? url.resourceValues(forKeys: entryKeys) else { return nil }
+    // 供 search 等仍需逐项构建的场景复用
+    private static func makeEntry(item: URL, values: URLResourceValues) -> FileEntry? {
         let isLink = values.isSymbolicLink ?? false
         let isAlias = values.isAliasFile ?? false
         var target: URL?
-        if isLink, let path = try? fm.destinationOfSymbolicLink(atPath: url.path) {
-            target = path.hasPrefix("/") ? URL(fileURLWithPath: path) : url.deletingLastPathComponent().appendingPathComponent(path)
+        if isLink, let path = try? fm.destinationOfSymbolicLink(atPath: item.path) {
+            target = path.hasPrefix("/") ? URL(fileURLWithPath: path) : item.deletingLastPathComponent().appendingPathComponent(path)
         } else if isAlias {
-            target = try? URL(resolvingAliasFileAt: url, options: [.withoutUI, .withoutMounting])
+            target = try? URL(resolvingAliasFileAt: item, options: [.withoutUI, .withoutMounting])
         }
         var directory = values.isDirectory ?? false
         if let target {
@@ -155,15 +246,15 @@ enum FileService {
             directory = resolvedDirectory.boolValue
         }
         return FileEntry(
-            url: url.standardizedFileURL,
-            name: url.lastPathComponent,
+            url: item.standardizedFileURL,
+            name: item.lastPathComponent,
             isDirectory: directory,
             isSymlink: isLink,
             targetPath: target?.standardizedFileURL.path,
             size: Int64(values.fileSize ?? 0),
             modified: values.contentModificationDate ?? .distantPast,
-            kind: isAlias ? "替身" : kindLabel(name: url.lastPathComponent, isDirectory: directory, isLink: isLink, system: values.localizedTypeDescription),
-            hidden: values.isHidden == true || url.lastPathComponent.hasPrefix(".")
+            kind: isAlias ? "替身" : kindLabel(name: item.lastPathComponent, isDirectory: directory, isLink: isLink, system: values.localizedTypeDescription),
+            hidden: values.isHidden == true || item.lastPathComponent.hasPrefix(".")
         )
     }
 
@@ -395,7 +486,9 @@ enum FileService {
                 walker.skipDescendants()
                 continue
             }
-            if item.lastPathComponent.lowercased().contains(needle), let entry = entry(at: item) {
+            if item.lastPathComponent.lowercased().contains(needle),
+               let values = try? item.resourceValues(forKeys: entryKeys),
+               let entry = makeEntry(item: item, values: values) {
                 hits.append(entry)
             }
         }
