@@ -357,9 +357,17 @@ button:focus-visible, input:focus-visible, .row:focus-visible {
   border-top: 1px dashed var(--line);
   color: var(--text);
 }
-.sel-name { font-weight: 650; flex: 0 0 auto; max-width: 28%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.sel-full { flex: 1 1 auto; min-width: 0; overflow-x: auto; white-space: nowrap; color: var(--muted); }
-.sel-target { color: var(--accent); flex: 0 1 40%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; }
+.sel-row { flex-wrap: wrap; align-items: center; }
+.sel-name { font-weight: 650; flex: 0 1 auto; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sel-full, .sel-target {
+  flex: 1 1 100%;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.sel-full { color: var(--muted); }
+.sel-target { color: var(--accent); font-size: 12px; }
 .readonly {
   flex: 0 0 auto;
   font-size: 11px;
