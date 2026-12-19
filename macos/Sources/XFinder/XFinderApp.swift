@@ -34,7 +34,7 @@ struct XFinderCommands: Commands {
 
     var body: some Commands {
         CommandGroup(replacing: .appInfo) {
-            Button("关于 xfinder") { NSApp.orderFrontStandardAboutPanel(nil) }
+            Button("关于 xfinder") { showAboutPanel() }
         }
         CommandGroup(after: .newItem) {
             Button("新建文件夹") { model?.create(folder: true) }
@@ -132,5 +132,29 @@ struct XFinderCommands: Commands {
             }
             .disabled(model == nil)
         }
+    }
+
+    private func showAboutPanel() {
+        let info = Bundle.main.infoDictionary ?? [:]
+        let version = info["CFBundleShortVersionString"] as? String ?? "0.2.0"
+        let build = info["CFBundleVersion"] as? String ?? "1"
+        let credits = NSAttributedString(
+            string: """
+            macOS 原生文件工作台
+
+            多目录栏浏览与文件管理，支持目录比较、Finder 标签和 Quick Look 空格预览。
+
+            需要 macOS 13 或更高版本。
+            MIT 许可证
+            """,
+            attributes: [.font: NSFont.systemFont(ofSize: NSFont.smallSystemFontSize)]
+        )
+
+        NSApp.orderFrontStandardAboutPanel(options: [
+            .applicationName: "xfinder",
+            .applicationVersion: version,
+            .version: "Build \(build)",
+            .credits: credits
+        ])
     }
 }
