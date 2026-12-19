@@ -35,6 +35,9 @@ struct XFinderCommands: Commands {
     var body: some Commands {
         CommandGroup(replacing: .appInfo) {
             Button("关于 xfinder") { showAboutPanel() }
+            Button("检查更新…") {
+                Task { await checkForUpdates() }
+            }
         }
         CommandGroup(after: .newItem) {
             Button("新建文件夹") { model?.create(folder: true) }
@@ -138,17 +141,24 @@ struct XFinderCommands: Commands {
         let info = Bundle.main.infoDictionary ?? [:]
         let version = info["CFBundleShortVersionString"] as? String ?? "0.2.0"
         let build = info["CFBundleVersion"] as? String ?? "1"
-        let credits = NSAttributedString(
+        let creditsFont = NSFont.systemFont(ofSize: NSFont.smallSystemFontSize)
+        let credits = NSMutableAttributedString(
             string: """
             macOS 原生文件工作台
 
             多目录栏浏览与文件管理，支持目录比较、Finder 标签和 Quick Look 空格预览。
 
             需要 macOS 13 或更高版本。
-            MIT 许可证
+            项目主页：
             """,
-            attributes: [.font: NSFont.systemFont(ofSize: NSFont.smallSystemFontSize)]
+            attributes: [.font: creditsFont]
         )
+        let repositoryURL = URL(string: "https://github.com/plutolujh/xfinder")!
+        credits.append(NSAttributedString(
+            string: repositoryURL.absoluteString,
+            attributes: [.font: creditsFont, .link: repositoryURL]
+        ))
+        credits.append(NSAttributedString(string: "\nMIT 许可证", attributes: [.font: creditsFont]))
 
         NSApp.orderFrontStandardAboutPanel(options: [
             .applicationName: "xfinder",
@@ -156,5 +166,40 @@ struct XFinderCommands: Commands {
             .version: "Build \(build)",
             .credits: credits
         ])
+    }
+
+    private func checkForUpdates() async {
+        let currentVersion = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0.2.0"
+
+        do {
+            let release = try await UpdateChecker.latestRelease()
+            guard UpdateChecker.isNewerVersion(release.tagName, than: currentVersion) else {
+                showUpdateAlert(
+                    title: "已是最新版本",
+                    message: "当前版本：\(currentVersion)\n最新正式版：\(release.tagName)"
+                )
+                return
+            }
+
+            let alert = NSAlert()
+            alert.messageText = "发现新版本 \(release.tagName)"
+            alert.informativeText = "当前版本：\(currentVersion)\n是否打开 GitHub Release 页面查看更新内容并下载？"
+            alert.addButton(withTitle: "打开 Release 页面")
+            alert.addButton(withTitle: "稍后")
+            if alert.runModal() == .alertFirstButtonReturn,
+               !NSWorkspace.shared.open(release.htmlURL) {
+                showUpdateAlert(title: "无法打开页面", message: release.htmlURL.absoluteString)
+            }
+        } catch {
+            showUpdateAlert(title: "检查更新失败", message: error.localizedDescription)
+        }
+    }
+
+    private func showUpdateAlert(title: String, message: String) {
+        let alert = NSAlert()
+        alert.messageText = title
+        alert.informativeText = message
+        alert.addButton(withTitle: "好")
+        alert.runModal()
     }
 }
