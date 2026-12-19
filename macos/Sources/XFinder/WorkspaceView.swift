@@ -899,7 +899,7 @@ private struct SidebarFavoriteEditor: View {
     }
 }
 
-private func tagColor(_ color: TagColor) -> Color {
+func tagColor(_ color: TagColor) -> Color {
     switch color {
     case .red: return .red
     case .orange: return .orange
@@ -1592,6 +1592,10 @@ private struct EditableField: NSViewRepresentable {
 
         func controlTextDidChange(_ notification: Notification) {
             if let field = notification.object as? NSTextField { owner.text = field.stringValue }
+        }
+
+        func controlTextDidEndEditing(_ notification: Notification) {
+            if owner.selectLength != nil { owner.onCancel() }
         }
 
         func control(_ control: NSControl, textView: NSTextView, doCommandBy command: Selector) -> Bool {

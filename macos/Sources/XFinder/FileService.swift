@@ -625,8 +625,8 @@ enum FileService {
             .map { URL(fileURLWithPath: dir).appendingPathComponent($0) }
     }
 
-    static func transferInBackground(op: TransferOp, sources: [URL], dest: URL, policy: ConflictPolicy) async throws {
-        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
+    static func transferInBackground(op: TransferOp, sources: [URL], dest: URL, policy: ConflictPolicy) async throws -> Bool {
+        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Bool, Error>) in
             ioQueue.async {
                 continuation.resume(with: Result { try transfer(op: op, sources: sources, dest: dest, policy: policy) })
             }
@@ -648,13 +648,15 @@ enum FileService {
         return relationship
     }
 
-    static func transfer(op: TransferOp, sources: [URL], dest: URL, policy: ConflictPolicy) throws {
+    @discardableResult
+    static func transfer(op: TransferOp, sources: [URL], dest: URL, policy: ConflictPolicy) throws -> Bool {
         let dest = dest.resolvingSymlinksInPath()
         var directory: ObjCBool = false
         guard fm.fileExists(atPath: dest.path, isDirectory: &directory), directory.boolValue else {
             throw FileError.notDirectory(dest.path)
         }
         let sources = sources.filter { op != .move || !sameDirectory($0.deletingLastPathComponent(), dest) }
+        guard !sources.isEmpty else { return false }
         let caseSensitive = (try? dest.resourceValues(forKeys: [.volumeSupportsCaseSensitiveNamesKey]).volumeSupportsCaseSensitiveNames) ?? false
         var names: Set<String> = []
         var collisions: [NameConflict] = []
@@ -673,6 +675,7 @@ enum FileService {
         }
         if policy == .ask, !collisions.isEmpty { throw FileError.conflict(collisions) }
 
+        var didTransfer = false
         for source in sources {
             let name = source.lastPathComponent
             var target = dest.appendingPathComponent(name)
@@ -690,8 +693,13 @@ enum FileService {
                         continue
                     }
                     let children = try fm.contentsOfDirectory(at: source, includingPropertiesForKeys: nil)
-                    try transfer(op: op, sources: children, dest: target, policy: .keep)
-                    if op == .move { try fm.removeItem(at: source) }
+                    let mergedChildren = try transfer(op: op, sources: children, dest: target, policy: .keep)
+                    if op == .move {
+                        try fm.removeItem(at: source)
+                        didTransfer = true
+                    } else {
+                        didTransfer = didTransfer || mergedChildren
+                    }
                     continue
                 case .replace:
                     guard !sameDirectory(source.deletingLastPathComponent(), dest) else {
@@ -703,6 +711,7 @@ enum FileService {
                     try fm.copyItem(at: source, to: replacement)
                     _ = try fm.replaceItemAt(target, withItemAt: replacement, backupItemName: nil, options: [])
                     if op == .move { try fm.removeItem(at: source) }
+                    didTransfer = true
                     continue
                 }
             }
@@ -711,7 +720,9 @@ enum FileService {
             } else {
                 try fm.copyItem(at: source, to: target)
             }
+            didTransfer = true
         }
+        return didTransfer
     }
 
     static func createFolder(in parent: URL) throws -> URL {

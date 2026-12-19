@@ -21,4 +21,15 @@ final class ClickTimingTests: XCTestCase {
         XCTAssertTrue(pane.isDoubleClick(on: item, at: 1.1, interval: 0.5))
         XCTAssertFalse(pane.isDoubleClick(on: item, at: 1.2, interval: 0.5))
     }
+
+    func testClearingSelectionCancelsRename() {
+        let pane = PaneModel(url: URL(fileURLWithPath: NSTemporaryDirectory()))
+        let item = URL(fileURLWithPath: "/tmp/item")
+
+        pane.selection = [item]
+        pane.renaming = item
+        pane.selection = []
+
+        XCTAssertNil(pane.renaming)
+    }
 }

@@ -29,7 +29,13 @@ final class PaneModel: ObservableObject, Identifiable {
     let id = UUID()
     @Published var url: URL
     @Published private(set) var entries: [FileEntry] = [] { didSet { sortEntries() } }
-    @Published var selection: Set<URL> = []
+    @Published var selection: Set<URL> = [] {
+        didSet {
+            if let renaming, !selection.contains(renaming) {
+                self.renaming = nil
+            }
+        }
+    }
     @Published var filterFocus = 0
     @Published var filter = "" { didSet { filterEntries() } }
     @Published var searchHits: [FileEntry]? { didSet { sortEntries() } }
@@ -827,7 +833,13 @@ final class WorkspaceModel: ObservableObject {
         Task {
             defer { transferLabel = nil }
             do {
-                try await FileService.transferInBackground(op: op, sources: sources, dest: dest, policy: policy)
+                let didTransfer = try await FileService.transferInBackground(
+                    op: op,
+                    sources: sources,
+                    dest: dest,
+                    policy: policy
+                )
+                guard didTransfer else { return }
                 if op == .move, let owner = Self.cutOwner, owner.cut == sources { owner.cancelCut() }
                 show("已\(label)")
             } catch FileError.conflict(let items) {

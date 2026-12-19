@@ -66,7 +66,13 @@ struct TagsSheet: View {
                 .textFieldStyle(.roundedBorder)
             Picker("新标签颜色", selection: $newTagColor) {
                 ForEach(TagColor.allCases, id: \.self) { color in
-                    Text(color.displayName).tag(color)
+                    HStack(spacing: 7) {
+                        Text(color.displayName)
+                        Circle()
+                            .fill(tagColor(color))
+                            .frame(width: 10, height: 10)
+                    }
+                    .tag(color)
                 }
             }
             if let error { Text(error).foregroundStyle(.red) }
