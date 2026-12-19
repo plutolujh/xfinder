@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.3.0 - 2026-12-19
+
+### Features
+- Add GitHub release checks and a project link in the About panel.
+- Show color indicators alongside Finder tag colors.
+
+### Fixes
+- Avoid reporting same-directory moves as successful.
+- Cancel rename editing when the selection is cleared or editing ends.
+
+### Documentation
+- Add multilingual feature screenshots and Finder reverse-engineering notes.
+
 ## 0.2.0 - 2026-12-19
 
 ### Features
