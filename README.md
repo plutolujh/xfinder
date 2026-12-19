@@ -6,7 +6,7 @@ xfinder is a native macOS file workspace built with SwiftUI and AppKit. Browse m
 
 ## Screenshots
 
-![xfinder multi-pane workspace](assets/xfinder_panel.png)
+![xfinder multi-pane workspace](https://raw.githubusercontent.com/plutolujh/xfinder/main/assets/xfinder_panel.png)
 
 ## Requirements
 

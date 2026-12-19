@@ -6,7 +6,7 @@ xfinder 是使用 SwiftUI 和 AppKit 构建的 macOS 原生文件工作台。可
 
 ## 功能截图
 
-![xfinder 多目录栏工作台](assets/xfinder_panel.png)
+![xfinder 多目录栏工作台](https://raw.githubusercontent.com/plutolujh/xfinder/main/assets/xfinder_panel.png)
 
 ## 系统要求
 
