@@ -1,6 +1,12 @@
 # xfinder for macOS
 
-xfinder is a native macOS file workspace built with SwiftUI and AppKit. It supports multiple directory panes, persistent full paths, file operations, and Quick Look previews.
+[English] · [简体中文](README.zh-CN.md)
+
+xfinder is a native macOS file workspace built with SwiftUI and AppKit. Browse multiple directories side by side, compare folder contents, manage files, and preview documents with Quick Look.
+
+## Screenshots
+
+![xfinder multi-pane workspace](assets/xfinder_panel.png)
 
 ## Requirements
 
