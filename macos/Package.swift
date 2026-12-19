@@ -9,6 +9,7 @@ let package = Package(
             name: "XFinder",
             linkerSettings: [
                 .linkedFramework("AppKit"),
+                .linkedFramework("QuickLookUI"),
                 .linkedFramework("SwiftUI"),
             ]
         ),

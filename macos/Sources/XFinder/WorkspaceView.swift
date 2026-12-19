@@ -1,4 +1,5 @@
 import AppKit
+@preconcurrency import QuickLookUI
 import SwiftUI
 import UniformTypeIdentifiers
 
@@ -33,6 +34,10 @@ struct WorkspaceView: View {
             if model.showStatus { StatusBar(pane: model.current) }
         }
         .background(Color(nsColor: .windowBackgroundColor))
+        .background {
+            QuickLookPreviewHost(item: $model.previewItem, items: model.previewURLs)
+                .frame(width: 0, height: 0)
+        }
         .background(WindowKeys(handler: handleKey, onResign: model.rememberLastWindow).frame(width: 0, height: 0))
         .overlay(alignment: .bottom) {
             if let toast = model.toast {
@@ -144,6 +149,75 @@ struct WorkspaceView: View {
             return event
         }
         return nil
+    }
+}
+
+@MainActor
+private struct QuickLookPreviewHost: NSViewRepresentable {
+    @Binding var item: URL?
+    let items: [URL]
+
+    func makeNSView(context: Context) -> PreviewPanelView {
+        PreviewPanelView()
+    }
+
+    func updateNSView(_ view: PreviewPanelView, context: Context) {
+        let changed = view.items != items || view.presentedItem != item
+        view.items = items
+        view.onClose = { item = nil }
+        guard let item else {
+            view.presentedItem = nil
+            return
+        }
+        view.presentedItem = item
+
+        guard let panel = QLPreviewPanel.shared() else { return }
+        panel.updateController()
+        panel.dataSource = view
+        panel.delegate = view
+        if changed { panel.reloadData() }
+        panel.currentPreviewItemIndex = max(0, view.items.firstIndex(of: item) ?? 0)
+        if !panel.isVisible {
+            panel.makeKeyAndOrderFront(nil)
+        } else if changed {
+            panel.refreshCurrentPreviewItem()
+        }
+    }
+
+    @MainActor
+    final class PreviewPanelView: NSView, @preconcurrency QLPreviewPanelDataSource, QLPreviewPanelDelegate {
+        var items: [URL] = []
+        var presentedItem: URL?
+        var onClose: (() -> Void)?
+
+        override var acceptsFirstResponder: Bool { true }
+
+        override func acceptsPreviewPanelControl(_ panel: QLPreviewPanel!) -> Bool {
+            true
+        }
+
+        override func beginPreviewPanelControl(_ panel: QLPreviewPanel!) {
+            panel.dataSource = self
+            panel.delegate = self
+        }
+
+        override func endPreviewPanelControl(_ panel: QLPreviewPanel!) {
+            panel.dataSource = nil
+            panel.delegate = nil
+        }
+
+        func numberOfPreviewItems(in panel: QLPreviewPanel) -> Int {
+            items.count
+        }
+
+        func previewPanel(_ panel: QLPreviewPanel, previewItemAt index: Int) -> QLPreviewItem {
+            items[index] as NSURL
+        }
+
+        func windowWillClose(_ notification: Notification) {
+            guard notification.object as? QLPreviewPanel != nil else { return }
+            onClose?()
+        }
     }
 }
 

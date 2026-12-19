@@ -1,3 +1,0 @@
-name = "xfinder 文件工作台"
-start = "python3 server.py"
-health = "/"
