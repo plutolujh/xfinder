@@ -55,6 +55,7 @@ struct TagsSheet: View {
     @EnvironmentObject private var model: WorkspaceModel
     @Environment(\.dismiss) private var dismiss
     @State private var text = ""
+    @State private var newTagColor: TagColor = .gray
     @State private var applying = false
     @State private var error: String?
 
@@ -63,6 +64,11 @@ struct TagsSheet: View {
             Text(request.urls.count == 1 ? "编辑 Finder 标签" : "为所选项目设置 Finder 标签").font(.headline)
             TextField("用逗号分隔标签", text: $text)
                 .textFieldStyle(.roundedBorder)
+            Picker("新标签颜色", selection: $newTagColor) {
+                ForEach(TagColor.allCases, id: \.self) { color in
+                    Text(color.displayName).tag(color)
+                }
+            }
             if let error { Text(error).foregroundStyle(.red) }
             HStack {
                 Spacer()
@@ -72,13 +78,22 @@ struct TagsSheet: View {
         }
         .padding(16)
         .frame(width: 390)
-        .onAppear { text = request.tags.joined(separator: "，") }
+        .onAppear {
+            text = request.tags.map { FinderTag(resourceName: $0).name }.joined(separator: "，")
+        }
     }
 
     private func apply() {
-        let tags = text.split(whereSeparator: { $0 == "," || $0 == "，" })
+        let names = text.split(whereSeparator: { $0 == "," || $0 == "，" })
             .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
             .filter { !$0.isEmpty }
+        let oldTags = Dictionary(
+            request.tags.map { (FinderTag(resourceName: $0).name, $0) },
+            uniquingKeysWith: { first, _ in first }
+        )
+        let tags = names.map { name in
+            oldTags[name] ?? FinderTag(name: name, color: newTagColor).resourceName
+        }
         let urls = request.urls
         applying = true
         Task {
@@ -103,6 +118,7 @@ struct TagsSheet: View {
             case .success:
                 dismiss()
                 model.show("已更新 Finder 标签")
+                model.refreshPlaces()
             case .failure(let error):
                 self.error = error.localizedDescription
             }

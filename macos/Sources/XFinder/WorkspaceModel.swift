@@ -316,6 +316,7 @@ final class PaneModel: ObservableObject, Identifiable {
 
 @MainActor
 final class WorkspaceModel: ObservableObject {
+    private static let sidebarDefaultsVersion = 1
     @Published private(set) var panes: [PaneModel] = []
     var paneCount: Int { panes.count }
     @Published private(set) var layoutData: Data?
@@ -347,13 +348,383 @@ final class WorkspaceModel: ObservableObject {
     @Published var conflict: ConflictRequest?
     @Published var toast: String?
     @Published var favorites: [Place] = []
+    @Published private(set) var sidebarFavorites: [SidebarFavorite] = []
+    @Published private(set) var sidebarFavoriteGroups: [String] = []
+    @Published private(set) var sidebarSectionOrder: [SidebarSection] = []
     @Published var volumes: [VolumeInfo] = []
     @Published var recents: [Place] = []
     @Published var tagGroups: [TagGroup] = []
+    private var tagSearchTask: Task<TaggedItems, Never>?
+    private var tagSearchID = UUID()
 
 
     init() {
+        let defaultsKey = "xfinder.sidebar.preferences"
+        if let data = UserDefaults.standard.data(forKey: defaultsKey),
+           let preferences = try? JSONDecoder().decode(SidebarPreferences.self, from: data) {
+            sidebarFavorites = preferences.favorites
+            sidebarFavoriteGroups = preferences.groups
+            let needsDefaultsMigration = preferences.defaultsVersion < Self.sidebarDefaultsVersion
+            if needsDefaultsMigration {
+                if !sidebarFavoriteGroups.contains("个人收藏") {
+                    sidebarFavoriteGroups.insert("个人收藏", at: 0)
+                }
+                let cloudURL = FileService.home
+                    .appendingPathComponent("Library/Mobile Documents/com~apple~CloudDocs")
+                    .standardizedFileURL
+                sidebarFavorites.removeAll { favorite in
+                    (favorite.name == "家目录" &&
+                     favorite.symbol == "house" &&
+                     favorite.groupName == "个人收藏" &&
+                     favorite.url.standardizedFileURL == FileService.home.standardizedFileURL) ||
+                    (favorite.name == "iCloud 云盘" &&
+                     favorite.symbol == "icloud" &&
+                     favorite.groupName == "iCloud 云盘" &&
+                     favorite.url.standardizedFileURL == cloudURL)
+                }
+                if !sidebarFavorites.contains(where: { $0.groupName == "iCloud 云盘" }) {
+                    sidebarFavoriteGroups.removeAll { $0 == "iCloud 云盘" }
+                }
+                for place in FileService.favorites() {
+                    if let index = sidebarFavorites.firstIndex(where: {
+                        $0.url.standardizedFileURL == place.url.standardizedFileURL
+                    }) {
+                        if ["app", "desktopcomputer", "doc", "arrow.down.circle"].contains(sidebarFavorites[index].symbol) {
+                            sidebarFavorites[index].symbol = Self.favoriteSymbol(for: place)
+                        }
+                    } else {
+                        sidebarFavorites.append(
+                            SidebarFavorite(
+                                name: place.name,
+                                url: place.url,
+                                symbol: Self.favoriteSymbol(for: place),
+                                groupName: "个人收藏"
+                            )
+                        )
+                    }
+                }
+                let defaultPlaces = FileService.favorites()
+                let orderedDefaults = defaultPlaces.compactMap { place in
+                    sidebarFavorites.first {
+                        $0.groupName == "个人收藏" &&
+                        $0.url.standardizedFileURL == place.url.standardizedFileURL
+                    }
+                }
+                let defaultURLs = Set(defaultPlaces.map { $0.url.standardizedFileURL })
+                let customPersonalFavorites = sidebarFavorites.filter {
+                    $0.groupName == "个人收藏" && !defaultURLs.contains($0.url.standardizedFileURL)
+                }
+                let otherGroupFavorites = sidebarFavorites.filter { $0.groupName != "个人收藏" }
+                sidebarFavorites = orderedDefaults + customPersonalFavorites + otherGroupFavorites
+            }
+            let fixedSections: [SidebarSection] = [.recents, .locations, .network, .tags]
+            let availableSections = sidebarFavoriteGroups.map(SidebarSection.favoriteGroup) + fixedSections
+            let storedSections = preferences.sectionOrder.filter { availableSections.contains($0) }
+            sidebarSectionOrder = Self.completedSidebarOrder(storedSections, defaults: availableSections)
+            if needsDefaultsMigration {
+                sidebarSectionOrder = Self.completedSidebarOrder(
+                    sidebarSectionOrder,
+                    defaults: sidebarFavoriteGroups.map(SidebarSection.favoriteGroup) + fixedSections
+                )
+                persistSidebarPreferences()
+            }
+        } else {
+            sidebarFavorites = FileService.favorites().map { place in
+                SidebarFavorite(
+                    name: place.name,
+                    url: place.url,
+                    symbol: Self.favoriteSymbol(for: place),
+                    groupName: "个人收藏"
+                )
+            }
+            sidebarFavoriteGroups = ["个人收藏"]
+            sidebarSectionOrder = Self.defaultSidebarSectionOrder(groups: sidebarFavoriteGroups)
+        }
         attach(PaneModel(url: FileService.home))
+    }
+
+    private static func defaultSidebarSectionOrder(groups: [String]) -> [SidebarSection] {
+        groups.map(SidebarSection.favoriteGroup) + [.recents, .locations, .network, .tags]
+    }
+
+    private static func completedSidebarOrder(
+        _ stored: [SidebarSection],
+        defaults: [SidebarSection]
+    ) -> [SidebarSection] {
+        guard !stored.isEmpty else { return defaults }
+        var result = stored
+        for section in defaults where !result.contains(section) {
+            if case .favoriteGroup = section, let recentIndex = result.firstIndex(of: .recents) {
+                result.insert(section, at: recentIndex)
+            } else {
+                result.append(section)
+            }
+        }
+        return result
+    }
+
+    private static func favoriteSymbol(for place: Place) -> String {
+        switch place.name {
+        case "家目录": "finder:SidebarHomeFolder"
+        case "桌面": "finder:SidebarDesktopFolder"
+        case "文稿": "finder:SidebarDocumentsFolder"
+        case "下载": "finder:SidebarDownloadsFolder"
+        case "影片": "finder:SidebarMoviesFolder"
+        case "应用程序": "finder:SidebarApplicationsFolder"
+        case "iCloud 云盘": "finder:SidebariCloud"
+        default: "folder"
+        }
+    }
+
+    private func persistSidebarPreferences() {
+        do {
+            let preferences = SidebarPreferences(
+                favorites: sidebarFavorites,
+                groups: sidebarFavoriteGroups,
+                sectionOrder: sidebarSectionOrder,
+                defaultsVersion: Self.sidebarDefaultsVersion
+            )
+            let data = try JSONEncoder.sorted.encode(preferences)
+            UserDefaults.standard.set(data, forKey: "xfinder.sidebar.preferences")
+        } catch {
+            show("无法保存侧栏收藏：" + error.localizedDescription)
+        }
+    }
+
+    func addSidebarFavorite(_ url: URL, name: String? = nil, groupName: String = "个人收藏") {
+        guard url.isFileURL else {
+            show("侧栏收藏目前只支持本地文件夹")
+            return
+        }
+        let normalized = url.standardizedFileURL
+        guard !sidebarFavorites.contains(where: { $0.url.standardizedFileURL == normalized }) else {
+            show("此位置已在侧栏收藏中")
+            return
+        }
+        let group = groupName.trimmingCharacters(in: .whitespacesAndNewlines)
+        let title = name?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let favorite = SidebarFavorite(
+            name: title.isEmpty ? FileService.displayName(for: normalized) : title,
+            url: normalized,
+            groupName: group.isEmpty ? "个人收藏" : group
+        )
+        sidebarFavorites.append(favorite)
+        if !sidebarFavoriteGroups.contains(favorite.groupName) {
+            addSidebarFavoriteGroup(favorite.groupName)
+        } else {
+            persistSidebarPreferences()
+        }
+    }
+
+    func updateSidebarFavorite(_ favorite: SidebarFavorite) {
+        guard let index = sidebarFavorites.firstIndex(where: { $0.id == favorite.id }) else { return }
+        let name = favorite.name.trimmingCharacters(in: .whitespacesAndNewlines)
+        let group = favorite.groupName.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !name.isEmpty, !group.isEmpty, favorite.url.isFileURL else {
+            show("名称、分组和本地路径不能为空")
+            return
+        }
+        var updated = favorite
+        updated.name = name
+        updated.groupName = group
+        updated.url = updated.url.standardizedFileURL
+        sidebarFavorites[index] = updated
+        if !sidebarFavoriteGroups.contains(group) {
+            addSidebarFavoriteGroup(group)
+        } else {
+            persistSidebarPreferences()
+        }
+    }
+
+    func removeSidebarFavorite(_ id: UUID) {
+        sidebarFavorites.removeAll { $0.id == id }
+        persistSidebarPreferences()
+    }
+
+    func addSidebarFavoriteGroup(_ name: String) {
+        let group = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !group.isEmpty, !sidebarFavoriteGroups.contains(group) else {
+            show("收藏夹组名称不能为空或重复")
+            return
+        }
+        sidebarFavoriteGroups.append(group)
+        insertFavoriteSection(.favoriteGroup(group))
+        persistSidebarPreferences()
+    }
+
+    func renameSidebarFavoriteGroup(_ oldName: String, to newName: String) {
+        let group = newName.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard oldName != "个人收藏", oldName != "iCloud 云盘",
+              !group.isEmpty, !sidebarFavoriteGroups.contains(group) else {
+            show("无法重命名此收藏夹组")
+            return
+        }
+        sidebarFavoriteGroups = sidebarFavoriteGroups.map { $0 == oldName ? group : $0 }
+        sidebarSectionOrder = sidebarSectionOrder.map { section in
+            guard case .favoriteGroup(let name) = section, name == oldName else { return section }
+            return .favoriteGroup(group)
+        }
+        for index in sidebarFavorites.indices where sidebarFavorites[index].groupName == oldName {
+            sidebarFavorites[index].groupName = group
+        }
+        persistSidebarPreferences()
+    }
+
+    func removeSidebarFavoriteGroup(_ group: String) {
+        guard group != "个人收藏", group != "iCloud 云盘" else { return }
+        for index in sidebarFavorites.indices where sidebarFavorites[index].groupName == group {
+            sidebarFavorites[index].groupName = "个人收藏"
+        }
+        sidebarFavoriteGroups.removeAll { $0 == group }
+        sidebarSectionOrder.removeAll { $0 == .favoriteGroup(group) }
+        persistSidebarPreferences()
+    }
+
+    private func insertFavoriteSection(_ section: SidebarSection) {
+        guard !sidebarSectionOrder.contains(section) else { return }
+        if let recentIndex = sidebarSectionOrder.firstIndex(of: .recents) {
+            sidebarSectionOrder.insert(section, at: recentIndex)
+        } else {
+            sidebarSectionOrder.append(section)
+        }
+    }
+
+    func moveSidebarSection(_ section: SidebarSection, before target: SidebarSection?) {
+        guard let sourceIndex = sidebarSectionOrder.firstIndex(of: section), section != target else { return }
+        let moving = sidebarSectionOrder.remove(at: sourceIndex)
+        let destination = target.flatMap { sidebarSectionOrder.firstIndex(of: $0) } ?? sidebarSectionOrder.endIndex
+        sidebarSectionOrder.insert(moving, at: destination)
+        persistSidebarPreferences()
+    }
+
+    func moveSidebarFavorite(
+        _ url: URL,
+        toGroup group: String,
+        before favoriteID: UUID? = nil,
+        after afterFavoriteID: UUID? = nil
+    ) {
+        let normalized = url.standardizedFileURL
+        guard let source = sidebarFavorites.first(where: { $0.url.standardizedFileURL == normalized }) else {
+            addSidebarFavorite(normalized, groupName: group)
+            if let added = sidebarFavorites.first(where: { $0.url.standardizedFileURL == normalized }) {
+                moveSidebarFavorite(added.id, toGroup: group, before: favoriteID, after: afterFavoriteID)
+            }
+            return
+        }
+        moveSidebarFavorite(source.id, toGroup: group, before: favoriteID, after: afterFavoriteID)
+    }
+
+    func moveSidebarFavorite(
+        _ id: UUID,
+        toGroup group: String,
+        before favoriteID: UUID? = nil,
+        after afterFavoriteID: UUID? = nil
+    ) {
+        guard let sourceIndex = sidebarFavorites.firstIndex(where: { $0.id == id }) else { return }
+        if id == favoriteID || id == afterFavoriteID { return }
+        var favorite = sidebarFavorites.remove(at: sourceIndex)
+        favorite.groupName = group
+        let insertion: Int
+        if let favoriteID, let targetIndex = sidebarFavorites.firstIndex(where: { $0.id == favoriteID }) {
+            insertion = targetIndex
+        } else if let afterFavoriteID,
+                  let targetIndex = sidebarFavorites.firstIndex(where: { $0.id == afterFavoriteID }) {
+            insertion = targetIndex + 1
+        } else {
+            insertion = sidebarFavorites.lastIndex(where: { $0.groupName == group }).map { $0 + 1 }
+                ?? sidebarFavorites.endIndex
+        }
+        sidebarFavorites.insert(favorite, at: insertion)
+        persistSidebarPreferences()
+    }
+
+    func moveSidebarFavorites(in group: String, from offsets: IndexSet, to destination: Int) {
+        let groupFavorites = sidebarFavorites.filter { $0.groupName == group }
+        guard !offsets.isEmpty,
+              offsets.allSatisfy(groupFavorites.indices.contains),
+              (0...groupFavorites.count).contains(destination) else { return }
+
+        var reordered = groupFavorites
+        let moving = offsets.map { groupFavorites[$0] }
+        for offset in offsets.sorted(by: >) {
+            reordered.remove(at: offset)
+        }
+        let insertion = destination - offsets.filter { $0 < destination }.count
+        reordered.insert(contentsOf: moving, at: insertion)
+        guard reordered != groupFavorites else { return }
+
+        let groupIndexes = sidebarFavorites.indices.filter { sidebarFavorites[$0].groupName == group }
+        for (index, favorite) in zip(groupIndexes, reordered) {
+            sidebarFavorites[index] = favorite
+        }
+        persistSidebarPreferences()
+    }
+
+    func openTag(_ tag: TagGroup) {
+        tagSearchTask?.cancel()
+        tagSearchID = UUID()
+        let requestID = tagSearchID
+        let pane = current
+        pane.clearSearch()
+        pane.filter = ""
+        let origin = pane.url
+        let task = Task.detached(priority: .userInitiated) {
+            await FileService.taggedItems(tag)
+        }
+        tagSearchTask = task
+        Task { [weak self] in
+            let result = await task.value
+            guard let self, !task.isCancelled, self.tagSearchID == requestID,
+                  pane.url == origin, pane.filter.isEmpty else { return }
+            pane.searchHits = result.entries
+            pane.selection = []
+            var notices = [result.notice].compactMap { $0 }
+            if result.truncated {
+                notices.append("常用位置标签补充扫描已达到每个位置 5,000 项的上限")
+            }
+            if !notices.isEmpty {
+                self.show(notices.joined(separator: "；"))
+            }
+            self.tagSearchTask = nil
+        }
+    }
+
+    func openSidebarFavorite(_ favorite: SidebarFavorite, inOther: Bool = false) {
+        var isDirectory: ObjCBool = false
+        guard FileManager.default.fileExists(atPath: favorite.url.path, isDirectory: &isDirectory) else {
+            show("收藏位置不存在，请编辑收藏并修复路径")
+            return
+        }
+        if isDirectory.boolValue {
+            openPlace(favorite.url, inOther: inOther)
+        } else if inOther {
+            openPlace(favorite.url.deletingLastPathComponent(), inOther: true)
+            current.selection = [favorite.url]
+        } else if !NSWorkspace.shared.open(favorite.url) {
+            show("无法打开 " + favorite.name)
+        }
+    }
+
+    func openSidebarLocation(_ location: SidebarLocation, inOther: Bool = false) {
+        if let applicationName = location.finderApplicationName {
+            let applicationURL = URL(
+                fileURLWithPath: "/System/Library/CoreServices/Finder.app/Contents/Applications"
+            ).appendingPathComponent(applicationName)
+            guard FileManager.default.fileExists(atPath: applicationURL.path) else {
+                show("系统中找不到 \(location.title)")
+                return
+            }
+            guard NSWorkspace.shared.open(applicationURL) else {
+                show("无法打开 \(location.title)")
+                return
+            }
+            return
+        }
+        guard let url = location.url else {
+            show("此侧栏位置没有可打开的路径")
+            return
+        }
+        openPlace(url, inOther: inOther)
     }
 
     func start(restoring data: Data?) {
@@ -626,14 +997,18 @@ final class WorkspaceModel: ObservableObject {
             let locationsTask = Task.detached(priority: .utility) {
                 (FileService.favorites(), FileService.volumes(), FileService.recents())
             }
-            let tagsTask = Task.detached(priority: .utility) { FileService.tagGroups() }
+            let tagsTask = Task { await FileService.tagGroups() }
 
             let (favorites, volumes, recents) = await locationsTask.value
             guard let self else { return }
             self.favorites = favorites
             self.volumes = volumes
             self.recents = recents
-            self.tagGroups = await tagsTask.value
+            let tagResult = await tagsTask.value
+            self.tagGroups = tagResult.groups
+            if let notice = tagResult.notice {
+                self.show(notice)
+            }
             self.placesTask = nil
         }
     }
@@ -677,7 +1052,8 @@ final class WorkspaceModel: ObservableObject {
         Task {
             let tags = await Task.detached(priority: .utility) {
                 let first = urls[0]
-                return (try? first.resourceValues(forKeys: [.tagNamesKey]).tagNames) ?? []
+                let fallback = (try? first.resourceValues(forKeys: [.tagNamesKey]).tagNames) ?? []
+                return FileService.tagResourceNames(for: first, fallback: fallback)
             }.value
             self.tagEdit = TagEdit(urls: urls, tags: urls.count == 1 ? tags : [])
         }

@@ -48,6 +48,26 @@
 				<string>public.data</string>
 			</array>
 		</dict>
+		<dict>
+			<key>UTTypeIdentifier</key>
+			<string>app.xfinder.sidebar-favorite</string>
+			<key>UTTypeDescription</key>
+			<string>xfinder sidebar favorite move</string>
+			<key>UTTypeConformsTo</key>
+			<array>
+				<string>public.data</string>
+			</array>
+		</dict>
+		<dict>
+			<key>UTTypeIdentifier</key>
+			<string>app.xfinder.sidebar-section</string>
+			<key>UTTypeDescription</key>
+			<string>xfinder sidebar section move</string>
+			<key>UTTypeConformsTo</key>
+			<array>
+				<string>public.data</string>
+			</array>
+		</dict>
 	</array>
 </dict>
 </plist>

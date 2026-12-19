@@ -1,5 +1,6 @@
 import Foundation
 import Dispatch
+import Darwin
 
 enum TransferOp: String, Codable {
     case copy
@@ -35,6 +36,7 @@ struct VolumeInfo: Identifiable, Hashable, Sendable {
     let total: Int64
     let readOnly: Bool
     let ejectable: Bool
+    let isNetwork: Bool
     var id: URL { url }
 }
 
@@ -44,15 +46,161 @@ struct Place: Identifiable, Hashable, Sendable {
     var id: URL { url }
 }
 
+struct SidebarFavorite: Codable, Hashable, Identifiable, Sendable {
+    var id: UUID
+    var name: String
+    var url: URL
+    var symbol: String
+    var groupName: String
+
+    init(id: UUID = UUID(), name: String, url: URL, symbol: String = "folder", groupName: String = "个人收藏") {
+        self.id = id
+        self.name = name
+        self.url = url
+        self.symbol = symbol
+        self.groupName = groupName
+    }
+}
+
+enum SidebarSection: Codable, Hashable, Identifiable, Sendable {
+    case favoriteGroup(String)
+    case recents
+    case locations
+    case network
+    case tags
+
+    var id: String {
+        switch self {
+        case .favoriteGroup(let name): "favorite:\(name)"
+        case .recents: "recents"
+        case .locations: "locations"
+        case .network: "network"
+        case .tags: "tags"
+        }
+    }
+}
+
+enum SidebarLocation: String, CaseIterable, Identifiable, Sendable {
+    case iCloudDrive
+    case home
+    case disk
+    case airDrop
+    case network
+    case trash
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .iCloudDrive: "iCloud 云盘"
+        case .home: "家目录"
+        case .disk: "Macintosh HD"
+        case .airDrop: "隔空投送"
+        case .network: "网络"
+        case .trash: "废纸篓"
+        }
+    }
+
+    var url: URL? {
+        let home = FileService.home
+        return switch self {
+        case .iCloudDrive:
+            home.appendingPathComponent("Library/Mobile Documents/com~apple~CloudDocs")
+        case .home:
+            home
+        case .disk:
+            URL(fileURLWithPath: "/")
+        case .airDrop, .network:
+            nil
+        case .trash:
+            home.appendingPathComponent(".Trash")
+        }
+    }
+
+    var finderApplicationName: String? {
+        switch self {
+        case .airDrop: "AirDrop.app"
+        case .network: "Network.app"
+        default: nil
+        }
+    }
+
+    var finderIconName: String {
+        switch self {
+        case .iCloudDrive: "SidebariCloud"
+        case .home: "SidebarHomeFolder"
+        case .disk: "SidebarInternalDisk"
+        case .airDrop: "SidebarAirDrop"
+        case .network: "SidebarNetwork"
+        case .trash: "TrashIcon"
+        }
+    }
+}
+
+struct SidebarPreferences: Codable, Sendable {
+    var favorites: [SidebarFavorite]
+    var groups: [String]
+    var sectionOrder: [SidebarSection]
+    var defaultsVersion: Int
+
+    init(
+        favorites: [SidebarFavorite],
+        groups: [String],
+        sectionOrder: [SidebarSection] = [],
+        defaultsVersion: Int = 1
+    ) {
+        self.favorites = favorites
+        self.groups = groups
+        self.sectionOrder = sectionOrder
+        self.defaultsVersion = defaultsVersion
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case favorites, groups, sectionOrder, defaultsVersion
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        favorites = try container.decode([SidebarFavorite].self, forKey: .favorites)
+        groups = try container.decode([String].self, forKey: .groups)
+        sectionOrder = try container.decodeIfPresent([SidebarSection].self, forKey: .sectionOrder) ?? []
+        defaultsVersion = try container.decodeIfPresent(Int.self, forKey: .defaultsVersion) ?? 0
+    }
+}
+
+struct TaggedItems: Sendable {
+    let entries: [FileEntry]
+    let truncated: Bool
+    let notice: String?
+}
+
+struct TagGroupsResult: Sendable {
+    let groups: [TagGroup]
+    let notice: String?
+}
+
 /// 侧边栏标签分组（对应 Finder 的「标签」栏）
 struct TagGroup: Identifiable, Hashable, Sendable {
     let name: String
     let color: TagColor
-    var id: String { name }
+    let resourceName: String
+    var id: String { resourceName }
 }
 
 enum TagColor: String, Hashable, Sendable, CaseIterable {
     case red, orange, yellow, green, blue, purple, gray
+
+    var finderLabelNumber: Int {
+        switch self {
+        case .gray: return 1
+        case .green: return 2
+        case .purple: return 3
+        case .blue: return 4
+        case .yellow: return 5
+        case .red: return 6
+        case .orange: return 7
+        }
+    }
 
     var displayName: String {
         switch self {
@@ -64,6 +212,42 @@ enum TagColor: String, Hashable, Sendable, CaseIterable {
         case .purple: return "紫色"
         case .gray: return "灰色"
         }
+    }
+}
+
+struct FinderTag: Hashable, Sendable {
+    let name: String
+    let color: TagColor
+
+    init(name: String, color: TagColor) {
+        self.name = name
+        self.color = color
+    }
+
+    init(resourceName: String) {
+        var parts = resourceName.components(separatedBy: "\n")
+        if parts.count > 2, parts.last == "0" {
+            parts.removeLast()
+        }
+        if let number = parts.last.flatMap(Int.init), (1...7).contains(number), parts.count > 1 {
+            name = parts.dropLast().joined(separator: "\n")
+            switch number {
+            case 2: color = .green
+            case 3: color = .purple
+            case 4: color = .blue
+            case 5: color = .yellow
+            case 6: color = .red
+            case 7: color = .orange
+            default: color = .gray
+            }
+        } else {
+            name = resourceName
+            color = .gray
+        }
+    }
+
+    var resourceName: String {
+        "\(name)\n\(color.finderLabelNumber)"
     }
 }
 
@@ -102,23 +286,19 @@ enum FileService {
 
     static func favorites() -> [Place] {
         let pairs: [(String, URL)] = [
-            ("家目录", home),
+            ("应用程序", URL(fileURLWithPath: "/Applications")),
+            ("影片", home.appendingPathComponent("Movies")),
             ("桌面", home.appendingPathComponent("Desktop")),
             ("文稿", home.appendingPathComponent("Documents")),
             ("下载", home.appendingPathComponent("Downloads")),
-            ("应用程序", URL(fileURLWithPath: "/Applications")),
         ]
-        var places = pairs.map { Place(name: $0.0, url: $0.1.standardizedFileURL) }
-        let cloud = home.appendingPathComponent("Library/Mobile Documents/com~apple~CloudDocs")
-        if fm.fileExists(atPath: cloud.path) {
-            places.append(Place(name: "iCloud 云盘", url: cloud.standardizedFileURL))
-        }
-        return places
+        return pairs.map { Place(name: $0.0, url: $0.1.standardizedFileURL) }
     }
 
     static func volumes() -> [VolumeInfo] {
         let keys: [URLResourceKey] = [
-            .volumeNameKey, .volumeAvailableCapacityKey, .volumeTotalCapacityKey, .volumeIsReadOnlyKey, .volumeIsEjectableKey, .volumeIsRemovableKey,
+            .volumeNameKey, .volumeAvailableCapacityKey, .volumeTotalCapacityKey, .volumeIsReadOnlyKey,
+            .volumeIsEjectableKey, .volumeIsRemovableKey, .volumeIsLocalKey,
         ]
         let urls = fm.mountedVolumeURLs(includingResourceValuesForKeys: keys, options: [.skipHiddenVolumes]) ?? []
         return urls.compactMap { url in
@@ -129,7 +309,8 @@ enum FileService {
                 free: Int64(values?.volumeAvailableCapacity ?? 0),
                 total: Int64(values?.volumeTotalCapacity ?? 0),
                 readOnly: values?.volumeIsReadOnly ?? false,
-                ejectable: values?.volumeIsEjectable == true || values?.volumeIsRemovable == true
+                ejectable: values?.volumeIsEjectable == true || values?.volumeIsRemovable == true,
+                isNetwork: values?.volumeIsLocal == false
             )
         }
     }
@@ -161,12 +342,46 @@ enum FileService {
         return places
     }
 
-    /// 「标签」：读取系统已存在的标签（通过扫描常用目录的 tagNames 聚合）
-    static func tagGroups() -> [TagGroup] {
-        var counts: [String: Int] = [:]
+    /// Reads indexed Finder tags and supplements them from common folders.
+    static func tagGroups() async -> TagGroupsResult {
+        let localNames = await Task.detached(priority: .utility) {
+            fallbackTagResources()
+        }.value
+
+        do {
+            let indexedNames = try await SpotlightTagQuery.allTagResources()
+            return TagGroupsResult(groups: tagGroups(from: indexedNames + localNames), notice: nil)
+        } catch is CancellationError {
+            return TagGroupsResult(groups: tagGroups(from: localNames), notice: nil)
+        } catch {
+            return TagGroupsResult(
+                groups: tagGroups(from: localNames),
+                notice: "Spotlight 标签查询失败，仅显示常用位置的标签补充结果：\(error.localizedDescription)"
+            )
+        }
+    }
+
+    static func tagGroups(from resourceNames: [String]) -> [TagGroup] {
+        var groups: [String: TagGroup] = [:]
+        for resourceName in resourceNames {
+            let tag = FinderTag(resourceName: resourceName)
+            groups[resourceName] = TagGroup(name: tag.name, color: tag.color, resourceName: resourceName)
+        }
+        return groups.values.sorted {
+            let comparison = $0.name.localizedStandardCompare($1.name)
+            if comparison == .orderedSame {
+                return $0.resourceName < $1.resourceName
+            }
+            return comparison == .orderedAscending
+        }
+    }
+
+    private static func fallbackTagResources() -> [String] {
+        var resourceNames = Set<String>()
         let roots = [home.appendingPathComponent("Desktop"),
                      home.appendingPathComponent("Documents"),
                      home.appendingPathComponent("Downloads")]
+            + [home.appendingPathComponent("Library/Mobile Documents/com~apple~CloudDocs")]
         for root in roots {
             guard let walker = fm.enumerator(at: root, includingPropertiesForKeys: [.tagNamesKey, .isDirectoryKey],
                                              options: [.skipsHiddenFiles, .skipsPackageDescendants]) else { continue }
@@ -176,10 +391,77 @@ enum FileService {
                 if visited > 1500 { break }
                 guard let values = try? item.resourceValues(forKeys: [.tagNamesKey]),
                       let names = values.tagNames, !names.isEmpty else { continue }
-                for name in names { counts[name, default: 0] += 1 }
+                resourceNames.formUnion(tagResourceNames(for: item, fallback: names))
             }
         }
-        return counts.keys.sorted().map { TagGroup(name: $0, color: TagColor.gray) }
+        return Array(resourceNames)
+    }
+
+    static func tagResourceNames(for url: URL, fallback: [String]) -> [String] {
+        let attribute = "com.apple.metadata:_kMDItemUserTags"
+        let size = getxattr(url.path, attribute, nil, 0, 0, XATTR_NOFOLLOW)
+        guard size > 0 else { return fallback }
+        var data = Data(count: size)
+        let readSize = data.withUnsafeMutableBytes { buffer in
+            getxattr(url.path, attribute, buffer.baseAddress, size, 0, XATTR_NOFOLLOW)
+        }
+        guard readSize == size,
+              let names = try? PropertyListSerialization.propertyList(from: data, format: nil) as? [String] else {
+            return fallback
+        }
+        return names
+    }
+
+    static func taggedItems(_ tag: TagGroup) async -> TaggedItems {
+        let roots = [home.appendingPathComponent("Desktop"),
+                     home.appendingPathComponent("Documents"),
+                     home.appendingPathComponent("Downloads"),
+                     home.appendingPathComponent("Library/Mobile Documents/com~apple~CloudDocs")]
+        let keys = entryKeys.union([.tagNamesKey])
+        var entries: [FileEntry] = []
+        var seen = Set<String>()
+        var truncated = false
+        var notice: String?
+
+        do {
+            let indexedURLs = try await SpotlightTagQuery.taggedURLs(named: tag.name)
+            for item in indexedURLs {
+                if Task.isCancelled { return TaggedItems(entries: entries, truncated: truncated, notice: nil) }
+                guard seen.insert(item.path).inserted,
+                      let values = try? item.resourceValues(forKeys: keys),
+                      let names = values.tagNames,
+                      tagResourceNames(for: item, fallback: names)
+                        .contains(where: { FinderTag(resourceName: $0).name == tag.name }),
+                      let entry = makeEntry(item: item, values: values) else { continue }
+                entries.append(entry)
+            }
+        } catch is CancellationError {
+            return TaggedItems(entries: entries, truncated: truncated, notice: nil)
+        } catch {
+            notice = "Spotlight 标签搜索失败，仅显示常用位置的补充结果：\(error.localizedDescription)"
+        }
+
+        for root in roots {
+            guard !Task.isCancelled,
+                  let walker = fm.enumerator(at: root, includingPropertiesForKeys: Array(keys),
+                                             options: [.skipsHiddenFiles, .skipsPackageDescendants]) else { continue }
+            var visited = 0
+            while let item = walker.nextObject() as? URL {
+                if Task.isCancelled { return TaggedItems(entries: entries, truncated: truncated, notice: notice) }
+                visited += 1
+                if visited > 5_000 {
+                    truncated = true
+                    break
+                }
+                guard let values = try? item.resourceValues(forKeys: keys),
+                      let names = values.tagNames,
+                      names.contains(where: { FinderTag(resourceName: $0).name == tag.name }),
+                      seen.insert(item.standardizedFileURL.path).inserted,
+                      let entry = makeEntry(item: item, values: values) else { continue }
+                entries.append(entry)
+            }
+        }
+        return TaggedItems(entries: entries, truncated: truncated, notice: notice)
     }
 
     static func list(_ url: URL) throws -> [FileEntry] {
