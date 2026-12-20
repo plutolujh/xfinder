@@ -275,7 +275,7 @@ struct ConflictRequest: Identifiable {
 `ConflictSheet` 列出每个冲突项，并提供“替换、跳过、保留两者、合并文件夹、取消”五个按钮：
 
 ```swift
-// macos/Sources/XFinder/WorkspaceView.swift:1761-1791
+// macos/Sources/XFinder/WorkspaceView.swift:1776-1806
 struct ConflictSheet: View {
     let request: ConflictRequest
     @EnvironmentObject private var model: WorkspaceModel

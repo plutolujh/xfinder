@@ -23,7 +23,7 @@
 
 ## 15.1 测试目录结构
 
-`macos/Tests/` 下有 6 个测试文件：
+`macos/Tests/` 下有 7 个测试文件：
 
 | 文件 | 覆盖内容 |
 |---|---|
@@ -33,6 +33,7 @@
 | `RealHierarchyClickTests.swift` | ✅ 有崩溃问题（signal 11），需跳过 |
 | `SidebarTests.swift` | 侧栏收藏、卷、最近项目 |
 | `PerformanceTests.swift` | 大目录过滤响应（10,000 个文件） |
+| `PathBarLayoutTests.swift` | PathBar 高度在选中/编辑切换时保持稳定（防止布局跳动） |
 
 运行所有测试（跳过已知崩溃的）：
 

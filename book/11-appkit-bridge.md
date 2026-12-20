@@ -155,7 +155,7 @@ let monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
 xfinder 有“在 Terminal 里打开当前目录”的功能，通过 `NSAppleScript` 发送 AppleScript 给 Terminal.app：
 
 ```swift
-// macos/Sources/XFinder/WorkspaceView.swift:1845-1858
+// macos/Sources/XFinder/WorkspaceView.swift:1860-1873
 func openTerminal(at url: URL) {
     let quoted = "'" + url.path.replacingOccurrences(of: "'", with: "'\\''") + "'"
     let cmd = "cd " + quoted

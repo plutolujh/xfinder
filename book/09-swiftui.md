@@ -205,7 +205,7 @@ SwiftUI 修饰符是按顺序包裹视图的，顺序不同，结果不同。xfi
 
 第一个 `.background` 把窗口背景涂成标准窗口色；第二个 `.background` 把一个零尺寸的 QuickLook 预览宿主叠在上面。如果调换顺序，预览宿主可能被第一层背景覆盖或布局出错。
 
-PathBar 也有类似的链式调用（WorkspaceView.swift:1464-1466）：
+PathBar 也有类似的链式调用（WorkspaceView.swift:1479-1481）：
 
 ```swift
 .padding(.horizontal, 9)
@@ -325,7 +325,7 @@ SwiftUI 提供一组修饰符把视图生命周期与业务逻辑连起来。
 
 - `.onReceive`：订阅 Combine 发布者，适合响应系统通知（如磁盘挂载、文件变化）。
 - `.onChange(of:)`：监听某个值的变化（XFinderApp.swift:27 用于把布局数据写回 `SceneStorage`）。
-- `.task(id:)`：在视图出现时启动异步任务，视图消失时自动取消。PathBar 用它做路径补全防抖（WorkspaceView.swift:1471-1480）。
+- `.task(id:)`：在视图出现时启动异步任务，视图消失时自动取消。PathBar 用它做路径补全防抖（WorkspaceView.swift:1486-1495）。
 - `.onDrag` / `.onDrop`：拖放。`PaneView` 使用 `.onDrop` 接收文件拖入（WorkspaceView.swift:990-993），`FileRow` 使用 `.onDrag` 提供拖出源（WorkspaceView.swift:1040）。
 
 这些修饰符让你在声明式视图里安全地插入命令式的副作用，但要注意：副作用越多，`body` 越难以推理。尽量把业务逻辑留在模型里，视图只负责触发。

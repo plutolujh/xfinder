@@ -117,7 +117,7 @@ func openTerminal(at url: URL) {
 }
 ```
 
-`macos/Sources/XFinder/WorkspaceView.swift:1852-1858`
+`macos/Sources/XFinder/WorkspaceView.swift:1867-1873`
 
 这里 `NSAppleScript(source:)` 返回 `NSAppleScript?`（构造可能失败），所以用 `?.` 可选链调用方法；`error` 是 `NSDictionary?`，用 `if error != nil` 判断。
 
@@ -183,7 +183,7 @@ guard let editor = field.currentEditor() else { ... }
 NSAppleScript(source: source)?.executeAndReturnError(&error)
 ```
 
-`macos/Sources/XFinder/WorkspaceView.swift:1852`
+`macos/Sources/XFinder/WorkspaceView.swift:1867`
 
 如果 `NSAppleScript(source:)` 构造失败，整条链什么都不做，`error` 不会被赋值。
 

@@ -15,14 +15,14 @@ xfinder/
 │   │   └── AppIcon.icns         # 应用图标
 │   ├── scripts/
 │   │   └── make-app.sh          # 打包脚本
-│   ├── Sources/XFinder/         # 9 个源文件，4,764 行
-│   └── Tests/                   # 6 个测试文件，721 行
+│   ├── Sources/XFinder/         # 9 个源文件，4,779 行
+│   └── Tests/                   # 7 个测试文件，817 行
 ├── book/                        # 本书
 └── docs/
     └── acceptance-test-plan.md  # 验收测试计划
 ```
 
-**总规模**：9 个源文件 4,764 行 + 6 个测试文件 721 行 = 5,485 行。
+**总规模**：9 个源文件 4,779 行 + 7 个测试文件 817 行 = 5,596 行。
 
 ---
 
@@ -68,7 +68,7 @@ xfinder/
 
 ---
 
-### `WorkspaceView.swift`（1,936 行）— 最大文件
+### `WorkspaceView.swift`（1,951 行）— 最大文件
 
 **职责**：全部 SwiftUI 界面。
 
