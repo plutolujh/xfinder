@@ -8,6 +8,14 @@ xfinder 是使用 SwiftUI 和 AppKit 构建的 macOS 原生文件工作台。可
 
 ![xfinder 多目录栏工作台](https://raw.githubusercontent.com/plutolujh/xfinder/main/assets/xfinder_panel.png)
 
+## 📖 书籍
+
+**《Swift 入门与最佳实践 —— 以 xfinder 为例》** — 一本以本仓库代码为贯穿案例的 Swift 实战书。
+
+18 章覆盖 Swift 语言本身、并发模型、SwiftUI/AppKit 混合编程，以及工程实践。每一段代码都摘自本仓库并标注准确的 `文件:行号`，每一个「反例」都是本代码库里真实存在、经过核实的问题。
+
+在线阅读：**[book/README.md](book/README.md)**
+
 ## 系统要求
 
 - macOS 13 或更高版本
