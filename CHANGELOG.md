@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.3.1 - 2026-12-21
+
+### Fixes
+- Set the default sidebar width to 256 points to match Finder.
+- Keep the PathBar height stable when selection or path editing changes.
+
+### Documentation
+- Publish a Swift learning book and 100 daily exercises.
+
 ## 0.3.0 - 2026-12-19
 
 ### Features
