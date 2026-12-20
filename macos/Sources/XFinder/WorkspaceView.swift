@@ -7,13 +7,18 @@ import UniformTypeIdentifiers
 struct WorkspaceView: View {
     @EnvironmentObject private var model: WorkspaceModel
     @State private var about = false
+    @State private var didSetInitialSidebarDivider = false
 
     var body: some View {
         VStack(spacing: 0) {
             HSplitView {
                 if model.showSidebar {
                     SidebarView()
-                        .frame(minWidth: 140, idealWidth: 174, maxWidth: 400, maxHeight: .infinity)
+                        .frame(minWidth: 140, idealWidth: 256, maxWidth: 400, maxHeight: .infinity)
+                        .background {
+                            InitialSidebarDivider(didSetInitialPosition: $didSetInitialSidebarDivider)
+                                .frame(width: 0, height: 0)
+                        }
                 }
                 directoryPanes
                 if model.showInspector {
@@ -253,6 +258,68 @@ private struct WindowKeys: NSViewRepresentable {
 
         @objc private func rememberLayout(_ notification: Notification) { onResign?() }
         @objc private func rememberAtQuit(_ notification: Notification) { if window?.isKeyWindow == true { onResign?() } }
+    }
+}
+
+@MainActor
+private struct InitialSidebarDivider: NSViewRepresentable {
+    @Binding var didSetInitialPosition: Bool
+
+    func makeNSView(context: Context) -> DividerPositionView {
+        DividerPositionView()
+    }
+
+    func updateNSView(_ view: DividerPositionView, context: Context) {
+        view.shouldSetInitialPosition = !didSetInitialPosition
+        view.onSetInitialPosition = { didSetInitialPosition = true }
+        view.needsLayout = true
+    }
+
+    final class DividerPositionView: NSView {
+        var shouldSetInitialPosition = false
+        var onSetInitialPosition: (() -> Void)?
+        private var positionUpdateScheduled = false
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            scheduleInitialPosition()
+        }
+
+        override func layout() {
+            super.layout()
+            scheduleInitialPosition()
+        }
+
+        private func scheduleInitialPosition() {
+            guard shouldSetInitialPosition, !positionUpdateScheduled else { return }
+            positionUpdateScheduled = true
+            DispatchQueue.main.async { [weak self] in
+                guard let self else { return }
+                self.window?.contentView?.layoutSubtreeIfNeeded()
+                self.positionUpdateScheduled = false
+                self.setInitialPositionIfNeeded()
+            }
+        }
+
+        private func setInitialPositionIfNeeded() {
+            guard shouldSetInitialPosition, let window else { return }
+
+            var ancestor = superview
+            while let view = ancestor {
+                if let splitView = view as? NSSplitView {
+                    guard splitView.window === window,
+                          splitView.isVertical,
+                          splitView.subviews.count > 1,
+                          splitView.bounds.width >= 256 else { return }
+                    splitView.setPosition(256, ofDividerAt: 0)
+                    shouldSetInitialPosition = false
+                    let onSetInitialPosition = onSetInitialPosition
+                    DispatchQueue.main.async { onSetInitialPosition?() }
+                    return
+                }
+                ancestor = view.superview
+            }
+        }
     }
 }
 
