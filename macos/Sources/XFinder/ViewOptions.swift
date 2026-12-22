@@ -93,13 +93,11 @@ struct TagsSheet: View {
         let names = text.split(whereSeparator: { $0 == "," || $0 == "，" })
             .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
             .filter { !$0.isEmpty }
-        let oldTags = Dictionary(
-            request.tags.map { (FinderTag(resourceName: $0).name, $0) },
-            uniquingKeysWith: { first, _ in first }
+        let tags = FinderTag.resolvedResourceNames(
+            for: names,
+            existing: request.tags,
+            newTagColor: newTagColor
         )
-        let tags = names.map { name in
-            oldTags[name] ?? FinderTag(name: name, color: newTagColor).resourceName
-        }
         let urls = request.urls
         applying = true
         Task {

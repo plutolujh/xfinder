@@ -1258,7 +1258,10 @@ private struct ResizableColumnDivider: View {
                         }
                         let delta = value.location.x - dragStartX
                         let adjustment = reversed ? -delta : delta
-                        width = max(minWidth, min(maxWidth, startWidth + adjustment))
+                        let nextWidth = max(minWidth, min(maxWidth, startWidth + adjustment))
+                        if width != nextWidth {
+                            width = nextWidth
+                        }
                     }
                     .onEnded { _ in isDragging = false }
             )

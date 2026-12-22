@@ -48,11 +48,11 @@ final class PaneModel: ObservableObject, Identifiable {
             onLocationChange?()
         }
     }
-    @Published var iconSize: Double { didSet { onLocationChange?() } }
+    @Published var iconSize: Double { didSet { onLayoutChange?() } }
     @Published var compactRows: Bool { didSet { onLocationChange?() } }
     /// 列表视图列宽（可拖拽调整）
-    @Published var dateColumnWidth: Double = 85 { didSet { onLocationChange?() } }
-    @Published var sizeColumnWidth: Double = 52 { didSet { onLocationChange?() } }
+    @Published var dateColumnWidth: Double = 85 { didSet { onLayoutChange?() } }
+    @Published var sizeColumnWidth: Double = 52 { didSet { onLayoutChange?() } }
     @Published var error: String?
     @Published var loading = false
     @Published var editingPath = false
@@ -64,12 +64,14 @@ final class PaneModel: ObservableObject, Identifiable {
     @Published private(set) var breadcrumb: [Place] = []
 
     var onLocationChange: (() -> Void)?
+    var onLayoutChange: (() -> Void)?
     private var sorted: [FileEntry] = []
     private var rowIndices: [URL: Int] = [:]
     private var readTask: Task<DirectoryContents, Error>?
     private var searchTask: Task<[FileEntry], Never>?
     private var sortTask: Task<([FileEntry], [URL: Int]), Never>?
     private var filterTask: Task<[FileEntry], Never>?
+    private var pendingReload = false
     private var lastClickedURL: URL?
     private var lastClickTime: TimeInterval = 0
 
@@ -167,11 +169,13 @@ final class PaneModel: ObservableObject, Identifiable {
         let isSearch = searchHits != nil
         if showHidden && (query.isEmpty || isSearch) {
             visible = sorted
+            finishReloadIfNeeded()
             return
         }
         let source = sorted
         if source.count < 500 {
             visible = Self.filtered(source, query: query, showHidden: showHidden, isSearch: isSearch)
+            finishReloadIfNeeded()
             return
         }
         let task = Task.detached(priority: .userInitiated) {
@@ -183,6 +187,14 @@ final class PaneModel: ObservableObject, Identifiable {
             guard let self, !task.isCancelled else { return }
             self.visible = result
             self.filterTask = nil
+            self.finishReloadIfNeeded()
+        }
+    }
+
+    private func finishReloadIfNeeded() {
+        if pendingReload {
+            pendingReload = false
+            loading = false
         }
     }
 
@@ -212,6 +224,7 @@ final class PaneModel: ObservableObject, Identifiable {
     func reload() {
         readTask?.cancel()
         let target = url
+        pendingReload = true
         loading = true
         error = nil
         let task = Task.detached(priority: .userInitiated) {
@@ -224,16 +237,17 @@ final class PaneModel: ObservableObject, Identifiable {
             let result = await task.result
             guard let self, !task.isCancelled else { return }
             self.readTask = nil
-            self.loading = false
             switch result {
             case .success(let contents):
-                self.entries = contents.entries
                 self.freeSpace = contents.freeSpace
                 self.breadcrumb = contents.breadcrumb
                 if self.searchHits == nil, !self.selection.isEmpty {
                     self.selection.formIntersection(contents.entries.map(\.url))
                 }
+                self.entries = contents.entries
             case .failure(let error):
+                self.pendingReload = false
+                self.loading = false
                 self.entries = []
                 self.freeSpace = nil
                 self.selection = []
@@ -338,7 +352,13 @@ final class WorkspaceModel: ObservableObject {
     private var lastOther: UUID?
     private var initialized = false
     private static var didOpenFirstWindow = false
+    private static let saveDebounceNanoseconds: UInt64 = 250_000_000
     private var placesTask: Task<Void, Never>?
+    private var saveTask: Task<Void, Never>?
+
+    deinit {
+        saveTask?.cancel()
+    }
     @Published var showSidebar = true
     @Published var showPathBar = true
     @Published var showStatus = true
@@ -769,6 +789,9 @@ final class WorkspaceModel: ObservableObject {
             self?.objectWillChange.send()
             self?.save()
         }
+        pane.onLayoutChange = { [weak self] in
+            self?.scheduleSave()
+        }
         panes.append(pane)
     }
 
@@ -839,7 +862,16 @@ final class WorkspaceModel: ObservableObject {
                     dest: dest,
                     policy: policy
                 )
-                guard didTransfer else { return }
+                guard didTransfer else {
+                    if op == .move && sources.allSatisfy({ FileService.sameDirectory($0.deletingLastPathComponent(), dest) }) {
+                        show("文件已在目标文件夹中")
+                    } else if policy == .skip {
+                        show("已跳过所有同名项目")
+                    } else {
+                        show("没有需要\(label)的项目")
+                    }
+                    return
+                }
                 if op == .move, let owner = Self.cutOwner, owner.cut == sources { owner.cancelCut() }
                 show("已\(label)")
             } catch FileError.conflict(let items) {
@@ -978,12 +1010,20 @@ final class WorkspaceModel: ObservableObject {
     func trashSelection() {
         let urls = current.selectedEntries.map(\.url)
         guard !urls.isEmpty else { return }
-        do {
-            try FileService.trash(urls)
-            current.selection = []
-            notifyDirectories(urls.map { $0.deletingLastPathComponent() })
-        } catch {
-            show(error.localizedDescription)
+        let result = FileService.trash(urls)
+        if !result.trashed.isEmpty {
+            current.selection.subtract(result.trashed)
+            notifyDirectories(result.trashed.map { $0.deletingLastPathComponent() })
+        }
+        if !result.failed.isEmpty {
+            if result.trashed.isEmpty {
+                let message = result.failed.count == 1
+                    ? result.failed[0].error.localizedDescription
+                    : "移到废纸篓失败（\(result.failed.count) 项）：\(result.failed[0].error.localizedDescription)"
+                show(message)
+            } else {
+                show("已移到废纸篓 \(result.trashed.count) 项，\(result.failed.count) 项失败")
+            }
         }
     }
 
@@ -1086,7 +1126,19 @@ final class WorkspaceModel: ObservableObject {
         }
     }
 
+    func scheduleSave() {
+        guard initialized else { return }
+        saveTask?.cancel()
+        saveTask = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: Self.saveDebounceNanoseconds)
+            guard !Task.isCancelled, let self else { return }
+            self.save()
+        }
+    }
+
     func save() {
+        saveTask?.cancel()
+        saveTask = nil
         guard initialized else { return }
         let data = SavedWorkspace(
             panes: panes.map {
@@ -1114,6 +1166,9 @@ final class WorkspaceModel: ObservableObject {
     }
 
     func rememberLastWindow() {
+        if saveTask != nil {
+            save()
+        }
         guard let layoutData else { return }
         UserDefaults.standard.set(layoutData, forKey: "xfinder.workspace")
     }

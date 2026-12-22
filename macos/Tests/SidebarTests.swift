@@ -12,6 +12,38 @@ final class SidebarTests: XCTestCase {
         XCTAssertEqual(tag.resourceName, "Project Blue\n4")
     }
 
+    func testFinderTagStripsColorlessAndRepeatedTrailingZeroes() {
+        let colorless = FinderTag(resourceName: "Plain\n0")
+        XCTAssertEqual(colorless.name, "Plain")
+        XCTAssertEqual(colorless.color, .gray)
+
+        let doublySuffixed = FinderTag(resourceName: "Project Blue\n4\n0\n0")
+        XCTAssertEqual(doublySuffixed.name, "Project Blue")
+        XCTAssertEqual(doublySuffixed.color, .blue)
+        XCTAssertEqual(doublySuffixed.resourceName, "Project Blue\n4")
+
+        let literalZero = FinderTag(resourceName: "0")
+        XCTAssertEqual(literalZero.name, "0")
+        XCTAssertEqual(literalZero.color, .gray)
+    }
+
+    func testFinderTagResolvedResourceNamesCloseRoundTrip() {
+        let encoded = FinderTag.resolvedResourceNames(
+            for: ["Project Blue", "Plain", "Fresh"],
+            existing: ["Project Blue\n4\n0", "Plain\n0"],
+            newTagColor: .green
+        )
+
+        XCTAssertEqual(encoded, ["Project Blue\n4", "Plain\n1", "Fresh\n2"])
+    }
+
+    func testTagFallbackRunsOnlyWhenSpotlightFailsOrReturnsEmpty() {
+        XCTAssertFalse(FileService.shouldScanTagFallback(spotlightSucceeded: true, spotlightResultCount: 1))
+        XCTAssertTrue(FileService.shouldScanTagFallback(spotlightSucceeded: true, spotlightResultCount: 0))
+        XCTAssertTrue(FileService.shouldScanTagFallback(spotlightSucceeded: false, spotlightResultCount: 0))
+        XCTAssertTrue(FileService.shouldScanTagFallback(spotlightSucceeded: false, spotlightResultCount: 5))
+    }
+
     func testSpotlightTagGroupsDeduplicateAndPreserveFinderColors() {
         let groups = FileService.tagGroups(from: [
             "Blue\n4",

@@ -139,7 +139,7 @@ struct XFinderCommands: Commands {
 
     private func showAboutPanel() {
         let info = Bundle.main.infoDictionary ?? [:]
-        let version = info["CFBundleShortVersionString"] as? String ?? "0.2.0"
+        let version = info["CFBundleShortVersionString"] as? String ?? "0.3.1"
         let build = info["CFBundleVersion"] as? String ?? "1"
         let creditsFont = NSFont.systemFont(ofSize: NSFont.smallSystemFontSize)
         let credits = NSMutableAttributedString(
@@ -169,7 +169,7 @@ struct XFinderCommands: Commands {
     }
 
     private func checkForUpdates() async {
-        let currentVersion = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0.2.0"
+        let currentVersion = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0.3.1"
 
         do {
             let release = try await UpdateChecker.latestRelease()

@@ -96,4 +96,46 @@ final class PerformanceTests: XCTestCase {
         XCTAssertEqual(pane.visible.count, 1_000)
         withExtendedLifetime(visibleCancellable) {}
     }
+
+    func testLayoutAdjustmentsDebounceSaveWithoutBroadcastingWorkspaceChange() async throws {
+        let tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("xfinder-layout-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let initial = SavedWorkspace(
+            panes: [SavedPane(path: tempDir.path, showHidden: false, view: "list", iconSize: 18, compactRows: false, dateColumnWidth: 85, sizeColumnWidth: 52)],
+            paneCount: 1,
+            active: 0,
+            iconSize: 18,
+            showSidebar: true,
+            showPathBar: true,
+            showStatus: true,
+            showToolbar: true,
+            showInspector: false
+        )
+        let model = WorkspaceModel()
+        model.start(restoring: try JSONEncoder().encode(initial))
+        let initialLayout = model.layoutData
+
+        var changeCount = 0
+        let subscription = model.objectWillChange.sink { _ in changeCount += 1 }
+        defer { subscription.cancel() }
+
+        model.current.dateColumnWidth = 120
+        model.current.sizeColumnWidth = 80
+        model.current.iconSize = 24
+
+        XCTAssertEqual(changeCount, 0, "Resizing columns or icons should not broadcast WorkspaceModel.objectWillChange")
+        XCTAssertEqual(model.layoutData, initialLayout, "Layout JSON encoding should be debounced")
+
+        let deadline = Date().addingTimeInterval(2)
+        while model.layoutData == initialLayout && Date() < deadline {
+            try await Task.sleep(nanoseconds: 25_000_000)
+        }
+        let saved = try JSONDecoder().decode(SavedWorkspace.self, from: XCTUnwrap(model.layoutData))
+        XCTAssertEqual(saved.panes.first?.dateColumnWidth, 120)
+        XCTAssertEqual(saved.panes.first?.sizeColumnWidth, 80)
+        XCTAssertEqual(saved.panes.first?.iconSize, 24)
+    }
 }

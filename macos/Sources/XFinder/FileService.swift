@@ -226,7 +226,7 @@ struct FinderTag: Hashable, Sendable {
 
     init(resourceName: String) {
         var parts = resourceName.components(separatedBy: "\n")
-        if parts.count > 2, parts.last == "0" {
+        while parts.count > 1, parts.last == "0" {
             parts.removeLast()
         }
         if let number = parts.last.flatMap(Int.init), (1...7).contains(number), parts.count > 1 {
@@ -241,7 +241,7 @@ struct FinderTag: Hashable, Sendable {
             default: color = .gray
             }
         } else {
-            name = resourceName
+            name = parts.joined(separator: "\n")
             color = .gray
         }
     }
@@ -249,6 +249,25 @@ struct FinderTag: Hashable, Sendable {
     var resourceName: String {
         "\(name)\n\(color.finderLabelNumber)"
     }
+
+    /// Re-encodes selected tag names using parsed colors so raw xattr suffixes never accumulate across edits.
+    static func resolvedResourceNames(for names: [String], existing: [String], newTagColor: TagColor) -> [String] {
+        let oldColors = Dictionary(
+            existing.map { raw -> (String, TagColor) in
+                let parsed = FinderTag(resourceName: raw)
+                return (parsed.name, parsed.color)
+            },
+            uniquingKeysWith: { first, _ in first }
+        )
+        return names.map { name in
+            FinderTag(name: name, color: oldColors[name] ?? newTagColor).resourceName
+        }
+    }
+}
+
+struct TrashResult {
+    let trashed: [URL]
+    let failed: [(url: URL, error: Error)]
 }
 
 struct NameConflict: Identifiable, Hashable, Sendable {
@@ -342,18 +361,29 @@ enum FileService {
         return places
     }
 
-    /// Reads indexed Finder tags and supplements them from common folders.
-    static func tagGroups() async -> TagGroupsResult {
-        let localNames = await Task.detached(priority: .utility) {
-            fallbackTagResources()
-        }.value
+    private static let skippedTraversalDirectories: Set<String> = [".git", "node_modules", "__pycache__", ".venv"]
 
+    static func shouldScanTagFallback(spotlightSucceeded: Bool, spotlightResultCount: Int) -> Bool {
+        !spotlightSucceeded || spotlightResultCount == 0
+    }
+
+    /// Reads indexed Finder tags and falls back to common folders only if Spotlight fails or returns empty.
+    static func tagGroups() async -> TagGroupsResult {
         do {
             let indexedNames = try await SpotlightTagQuery.allTagResources()
+            if !shouldScanTagFallback(spotlightSucceeded: true, spotlightResultCount: indexedNames.count) {
+                return TagGroupsResult(groups: tagGroups(from: indexedNames), notice: nil)
+            }
+            let localNames = await Task.detached(priority: .utility) {
+                fallbackTagResources()
+            }.value
             return TagGroupsResult(groups: tagGroups(from: indexedNames + localNames), notice: nil)
         } catch is CancellationError {
-            return TagGroupsResult(groups: tagGroups(from: localNames), notice: nil)
+            return TagGroupsResult(groups: [], notice: nil)
         } catch {
+            let localNames = await Task.detached(priority: .utility) {
+                fallbackTagResources()
+            }.value
             return TagGroupsResult(
                 groups: tagGroups(from: localNames),
                 notice: "Spotlight 标签查询失败，仅显示常用位置的标签补充结果：\(error.localizedDescription)"
@@ -383,10 +413,16 @@ enum FileService {
                      home.appendingPathComponent("Downloads")]
             + [home.appendingPathComponent("Library/Mobile Documents/com~apple~CloudDocs")]
         for root in roots {
-            guard let walker = fm.enumerator(at: root, includingPropertiesForKeys: [.tagNamesKey, .isDirectoryKey],
+            guard !Task.isCancelled,
+                  let walker = fm.enumerator(at: root, includingPropertiesForKeys: [.tagNamesKey, .isDirectoryKey],
                                              options: [.skipsHiddenFiles, .skipsPackageDescendants]) else { continue }
             var visited = 0
             while let item = walker.nextObject() as? URL {
+                if Task.isCancelled { return Array(resourceNames) }
+                if skippedTraversalDirectories.contains(item.lastPathComponent) {
+                    walker.skipDescendants()
+                    continue
+                }
                 visited += 1
                 if visited > 1500 { break }
                 guard let values = try? item.resourceValues(forKeys: [.tagNamesKey]),
@@ -422,9 +458,11 @@ enum FileService {
         var seen = Set<String>()
         var truncated = false
         var notice: String?
+        var spotlightSucceeded = false
 
         do {
             let indexedURLs = try await SpotlightTagQuery.taggedURLs(named: tag.name)
+            spotlightSucceeded = true
             for item in indexedURLs {
                 if Task.isCancelled { return TaggedItems(entries: entries, truncated: truncated, notice: nil) }
                 guard seen.insert(item.path).inserted,
@@ -441,6 +479,10 @@ enum FileService {
             notice = "Spotlight 标签搜索失败，仅显示常用位置的补充结果：\(error.localizedDescription)"
         }
 
+        guard shouldScanTagFallback(spotlightSucceeded: spotlightSucceeded, spotlightResultCount: entries.count) else {
+            return TaggedItems(entries: entries, truncated: truncated, notice: notice)
+        }
+
         for root in roots {
             guard !Task.isCancelled,
                   let walker = fm.enumerator(at: root, includingPropertiesForKeys: Array(keys),
@@ -448,15 +490,20 @@ enum FileService {
             var visited = 0
             while let item = walker.nextObject() as? URL {
                 if Task.isCancelled { return TaggedItems(entries: entries, truncated: truncated, notice: notice) }
+                if skippedTraversalDirectories.contains(item.lastPathComponent) {
+                    walker.skipDescendants()
+                    continue
+                }
                 visited += 1
                 if visited > 5_000 {
                     truncated = true
                     break
                 }
-                guard let values = try? item.resourceValues(forKeys: keys),
+                let path = item.standardizedFileURL.path
+                guard seen.insert(path).inserted,
+                      let values = try? item.resourceValues(forKeys: keys),
                       let names = values.tagNames,
                       names.contains(where: { FinderTag(resourceName: $0).name == tag.name }),
-                      seen.insert(item.standardizedFileURL.path).inserted,
                       let entry = makeEntry(item: item, values: values) else { continue }
                 entries.append(entry)
             }
@@ -474,7 +521,14 @@ enum FileService {
         do {
             urls = try fm.contentsOfDirectory(at: url, includingPropertiesForKeys: Array(entryKeys))
         } catch {
-            throw FileError.unreadable(url.path)
+            let nsError = error as NSError
+            let isPermissionError =
+                (nsError.domain == NSCocoaErrorDomain && nsError.code == NSFileReadNoPermissionError) ||
+                (nsError.domain == NSPOSIXErrorDomain && (nsError.code == Int(EACCES) || nsError.code == Int(EPERM)))
+            if isPermissionError {
+                throw FileError.unreadable(url.path)
+            }
+            throw error
         }
         var entries: [FileEntry] = []
         entries.reserveCapacity(urls.count)
@@ -745,23 +799,42 @@ enum FileService {
             throw FileError.failed("名字不能包含斜杠")
         }
         let dest = url.deletingLastPathComponent().appendingPathComponent(trimmed)
-        if dest.path != url.path && fm.fileExists(atPath: dest.path) {
+        if dest.path == url.path {
+            return url
+        }
+        let caseSensitive = (try? dest.deletingLastPathComponent()
+            .resourceValues(forKeys: [.volumeSupportsCaseSensitiveNamesKey])
+            .volumeSupportsCaseSensitiveNames) ?? false
+        if exists(dest) {
+            if !caseSensitive, sameItem(url, dest) {
+                guard Darwin.rename(url.path, dest.path) == 0 else {
+                    throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
+                }
+                return dest
+            }
             throw FileError.failed("已经有同名项目")
         }
         try fm.moveItem(at: url, to: dest)
         return dest
     }
 
-    static func trash(_ urls: [URL]) throws {
+    static func trash(_ urls: [URL]) -> TrashResult {
+        var trashed: [URL] = []
+        var failed: [(url: URL, error: Error)] = []
         for url in urls {
-            try fm.trashItem(at: url, resultingItemURL: nil)
+            do {
+                try fm.trashItem(at: url, resultingItemURL: nil)
+                trashed.append(url)
+            } catch {
+                failed.append((url: url, error: error))
+            }
         }
+        return TrashResult(trashed: trashed, failed: failed)
     }
 
     static func search(root: URL, query: String) -> [FileEntry] {
         let needle = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         guard !needle.isEmpty, root.path != "/" else { return [] }
-        let skip: Set<String> = [".git", "node_modules", "__pycache__", ".venv"]
         var hits: [FileEntry] = []
         guard let walker = fm.enumerator(at: root, includingPropertiesForKeys: [.isDirectoryKey], options: [.skipsHiddenFiles]) else {
             return []
@@ -775,7 +848,7 @@ enum FileService {
                 walker.skipDescendants()
                 continue
             }
-            if skip.contains(item.lastPathComponent) {
+            if skippedTraversalDirectories.contains(item.lastPathComponent) {
                 walker.skipDescendants()
                 continue
             }
@@ -812,9 +885,18 @@ enum FileService {
         }
     }
 
-    private static func sameDirectory(_ first: URL, _ second: URL) -> Bool {
+    static func sameDirectory(_ first: URL, _ second: URL) -> Bool {
         first.resolvingSymlinksInPath().path == second.resolvingSymlinksInPath().path ||
         relationship(of: first, to: second) == .same
+    }
+
+    private static func sameItem(_ first: URL, _ second: URL) -> Bool {
+        var firstStat = stat()
+        var secondStat = stat()
+        guard lstat(first.path, &firstStat) == 0, lstat(second.path, &secondStat) == 0 else {
+            return false
+        }
+        return firstStat.st_dev == secondStat.st_dev && firstStat.st_ino == secondStat.st_ino
     }
 
     static func isInside(_ child: URL, of parent: URL) -> Bool {
