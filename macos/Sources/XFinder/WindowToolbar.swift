@@ -39,6 +39,12 @@ struct WindowToolbar: NSViewRepresentable {
             guard let model, window != nil else { return }
             if toolbar.isVisible != model.showToolbar { toolbar.isVisible = model.showToolbar }
             for item in toolbar.items {
+                if let tool = Tool(rawValue: item.itemIdentifier.rawValue) {
+                    let (label, _) = tool.presentation
+                    item.label = label
+                    item.paletteLabel = label
+                    item.toolTip = label
+                }
                 if item.itemIdentifier == Tool.iconSize.identifier, let slider = item.view as? NSSlider {
                     slider.minValue = model.current.view == "icon" ? 20 : 14
                     slider.maxValue = model.current.view == "icon" ? 120 : 24
@@ -49,6 +55,11 @@ struct WindowToolbar: NSViewRepresentable {
                 } else if item.itemIdentifier == Tool.redo.identifier {
                     item.toolTip = "\(model.undoStack.redoTitle) (⇧⌘Z)"
                     item.isEnabled = model.undoStack.canRedo
+                } else if item.itemIdentifier == Tool.syncBrowse.identifier {
+                    item.toolTip = model.syncBrowsing ? "\(L("关闭同步浏览")) (⇧⌘S)" : "\(L("开启同步浏览")) (⇧⌘S)"
+                    item.isEnabled = model.paneCount >= 2
+                } else if item.itemIdentifier == Tool.dropStack.identifier {
+                    item.toolTip = model.showDropStack ? "\(L("隐藏暂存篮")) (⌥⌘D)" : "\(L("显示暂存篮")) (⌥⌘D)"
                 }
             }
             toolbar.validateVisibleItems()
@@ -62,6 +73,7 @@ struct WindowToolbar: NSViewRepresentable {
             case .back: return model.current.canBack
             case .forward: return model.current.canForward
             case .closePane: return model.paneCount > 1
+            case .syncBrowse: return model.paneCount >= 2
             default: return true
             }
         }
@@ -122,6 +134,10 @@ struct WindowToolbar: NSViewRepresentable {
             case .up: model.current.goUp()
             case .undo: model.undoLastAction()
             case .redo: model.redoLastAction()
+            case .syncBrowse: model.toggleSyncBrowsing()
+            case .dropStack: model.showDropStack.toggle(); model.save()
+            case .quickOpen: model.showQuickOpen = true
+            case .activity: model.showActivityLog = true
             case .copyPath: model.copyPaths()
             case .share: share()
             case .tags: model.editTags()
@@ -169,6 +185,13 @@ struct WindowToolbar: NSViewRepresentable {
         @objc private func copyToPane() { model?.sendToOther(.copy) }
         @objc private func moveToPane() { model?.sendToOther(.move) }
         @objc private func compare() { model?.compareOther() }
+        @objc private func toggleSyncBrowse() { model?.toggleSyncBrowsing() }
+        @objc private func clonePane() { model?.cloneCurrentPane() }
+        @objc private func toggleDropStack() { model?.showDropStack.toggle(); model?.save() }
+        @objc private func showActivityLog() { model?.showActivityLog = true }
+        @objc private func analyzeDiskUsage() { model?.analyzeDiskUsage() }
+        @objc private func toggleSplitOrientation() { model?.toggleSplitOrientation() }
+        @objc private func showWorkspacePresets() { model?.showWorkspacePresets = true }
         @objc private func refresh() { model?.reloadAll() }
     }
 }
@@ -183,19 +206,35 @@ extension WindowToolbar.Host: NSMenuDelegate {
                 menu.addItem(makeMenuItem(url.path, action: #selector(goHistory(_:)), value: index))
             }
         case .view:
-            menu.addItem(makeMenuItem("作为图标", action: #selector(changeView(_:)), value: "icon"))
-            menu.addItem(makeMenuItem("作为列表", action: #selector(changeView(_:)), value: "list"))
+            for (title, value) in [(L("作为图标"), "icon"), (L("作为列表"), "list"), (L("作为分栏"), "column"), (L("作为画廊"), "gallery")] {
+                let item = makeMenuItem(title, action: #selector(changeView(_:)), value: value)
+                item.state = model.current.view == value ? .on : .off
+                menu.addItem(item)
+            }
             menu.addItem(.separator())
-            menu.addItem(makeMenuItem("视图选项", action: #selector(viewOptions)))
+            menu.addItem(makeMenuItem(L("视图选项"), action: #selector(viewOptions)))
         case .actions:
             menu.autoenablesItems = false
-            for (title, action) in [("复制到另一栏", #selector(copyToPane)), ("移动到另一栏", #selector(moveToPane)), ("比较目录", #selector(compare))] {
+            for (title, action) in [(L("复制到另一栏"), #selector(copyToPane)), (L("移动到另一栏"), #selector(moveToPane)), (L("比较目录"), #selector(compare))] {
                 let item = makeMenuItem(title, action: action)
                 item.isEnabled = model.paneCount > 1
                 menu.addItem(item)
             }
+            let syncItem = makeMenuItem(L("同步浏览"), action: #selector(toggleSyncBrowse))
+            syncItem.isEnabled = model.paneCount > 1
+            syncItem.state = model.syncBrowsing ? .on : .off
+            menu.addItem(syncItem)
+            let splitItem = makeMenuItem(model.splitOrientation == .vertical ? L("切换为上下分栏") : L("切换为左右分栏"), action: #selector(toggleSplitOrientation))
+            splitItem.isEnabled = model.paneCount > 1
+            menu.addItem(splitItem)
+            menu.addItem(makeMenuItem(L("克隆当前栏"), action: #selector(clonePane)))
             menu.addItem(.separator())
-            menu.addItem(makeMenuItem("刷新目录", action: #selector(refresh)))
+            menu.addItem(makeMenuItem(L("分析目录占用空间…"), action: #selector(analyzeDiskUsage)))
+            menu.addItem(makeMenuItem(L("工作区预设…"), action: #selector(showWorkspacePresets)))
+            menu.addItem(makeMenuItem(model.showDropStack ? L("隐藏暂存篮") : L("显示暂存篮"), action: #selector(toggleDropStack)))
+            menu.addItem(makeMenuItem(L("活动日志…"), action: #selector(showActivityLog)))
+            menu.addItem(.separator())
+            menu.addItem(makeMenuItem(L("刷新目录"), action: #selector(refresh)))
         default: break
         }
     }
@@ -203,30 +242,35 @@ extension WindowToolbar.Host: NSMenuDelegate {
 
 private enum Tool: String, CaseIterable {
     case back, forward, up, undo, redo, view, iconSize, share, tags, actions, filter
+    case syncBrowse, dropStack, quickOpen, activity
     case addPane, closePane, copyPath, inspector, newFolder, newFile, quickLook
 
     var identifier: NSToolbarItem.Identifier { NSToolbarItem.Identifier(rawValue: rawValue) }
 
     var presentation: (String, String) {
         switch self {
-        case .back: return ("后退", "chevron.left")
-        case .forward: return ("前进", "chevron.right")
-        case .up: return ("上一级", "arrow.up")
-        case .undo: return ("撤销", "arrow.uturn.backward")
-        case .redo: return ("重做", "arrow.uturn.forward")
-        case .view: return ("视图", "square.grid.2x2")
-        case .iconSize: return ("图标大小", "textformat.size")
-        case .share: return ("共享", "square.and.arrow.up")
-        case .tags: return ("标签", "tag")
-        case .actions: return ("动作", "ellipsis.circle")
-        case .filter: return ("搜索", "magnifyingglass")
-        case .addPane: return ("添加目录栏", "plus.rectangle")
-        case .closePane: return ("关闭目录栏", "minus.rectangle")
-        case .copyPath: return ("复制路径", "doc.on.doc")
-        case .inspector: return ("检查器", "sidebar.right")
-        case .newFolder: return ("新建文件夹", "folder.badge.plus")
-        case .newFile: return ("新建文件", "doc.badge.plus")
-        case .quickLook: return ("快速查看", "eye")
+        case .back: return (L("后退"), "chevron.left")
+        case .forward: return (L("前进"), "chevron.right")
+        case .up: return (L("上一级"), "arrow.up")
+        case .undo: return (L("撤销"), "arrow.uturn.backward")
+        case .redo: return (L("重做"), "arrow.uturn.forward")
+        case .view: return (L("视图"), "square.grid.2x2")
+        case .iconSize: return (L("图标大小"), "textformat.size")
+        case .share: return (L("共享"), "square.and.arrow.up")
+        case .tags: return (L("标签"), "tag")
+        case .actions: return (L("动作"), "ellipsis.circle")
+        case .filter: return (L("搜索"), "magnifyingglass")
+        case .syncBrowse: return (L("同步浏览"), "arrow.triangle.2.circlepath")
+        case .dropStack: return (L("暂存篮"), "tray.and.arrow.down")
+        case .quickOpen: return (L("快速打开"), "command.square")
+        case .activity: return (L("活动日志"), "list.bullet.rectangle")
+        case .addPane: return (L("添加目录栏"), "plus.rectangle")
+        case .closePane: return (L("关闭目录栏"), "minus.rectangle")
+        case .copyPath: return (L("复制路径"), "doc.on.doc")
+        case .inspector: return (L("检查器"), "sidebar.right")
+        case .newFolder: return (L("新建文件夹"), "folder.badge.plus")
+        case .newFile: return (L("新建文件"), "doc.badge.plus")
+        case .quickLook: return (L("快速查看"), "eye")
         }
     }
 }

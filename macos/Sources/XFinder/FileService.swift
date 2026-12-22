@@ -13,10 +13,10 @@ enum ListColumn: String, CaseIterable, Codable, Hashable, Identifiable, Sendable
 
     var title: String {
         switch self {
-        case .modified: return "修改日期"
-        case .created: return "创建日期"
-        case .size: return "大小"
-        case .kind: return "种类"
+        case .modified: return L("修改日期")
+        case .created: return L("创建日期")
+        case .size: return L("大小")
+        case .kind: return L("种类")
         }
     }
 }
@@ -42,6 +42,7 @@ enum ConflictPolicy: String, Codable {
 struct FileEntry: Identifiable, Hashable, Sendable {
     let url: URL
     let name: String
+    let displayName: String
     let isDirectory: Bool
     let isPackage: Bool
     let isSymlink: Bool
@@ -58,6 +59,7 @@ struct FileEntry: Identifiable, Hashable, Sendable {
     init(
         url: URL,
         name: String,
+        displayName: String? = nil,
         isDirectory: Bool,
         isPackage: Bool = false,
         isSymlink: Bool,
@@ -71,6 +73,7 @@ struct FileEntry: Identifiable, Hashable, Sendable {
     ) {
         self.url = url
         self.name = name
+        self.displayName = displayName ?? name
         self.isDirectory = isDirectory
         self.isPackage = isPackage
         self.isSymlink = isSymlink
@@ -370,13 +373,13 @@ enum FileError: LocalizedError {
 
     var errorDescription: String? {
         switch self {
-        case .missing(let name): return "找不到 \(name)"
-        case .notDirectory: return "这是文件，不是文件夹"
-        case .unreadable(let name): return "没有权限查看 \(name)"
-        case .insideItself: return "不能把文件夹放进它自己里面"
-        case .conflict: return "已有同名项目"
-        case .cancelled: return "传输已取消"
-        case .failed(let message): return message
+        case .missing(let name): return L("找不到 \(name)", "Not found: \(name)")
+        case .notDirectory: return L("这是文件，不是文件夹")
+        case .unreadable(let name): return L("没有权限查看 \(name)", "No permission to read \(name)")
+        case .insideItself: return L("不能把文件夹放进它自己里面")
+        case .conflict: return L("已有同名项目")
+        case .cancelled: return L("传输已取消")
+        case .failed(let message): return L(message)
         }
     }
 }
@@ -418,8 +421,8 @@ enum FileService {
     }
 
     private static let coreEntryKeys: Set<URLResourceKey> = [
-        .isDirectoryKey, .isPackageKey, .isSymbolicLinkKey, .isAliasFileKey, .fileSizeKey,
-        .contentModificationDateKey, .creationDateKey, .isHiddenKey, .tagNamesKey,
+        .isDirectoryKey, .isPackageKey, .isSymbolicLinkKey, .isAliasFileKey, .fileSizeKey, .totalFileSizeKey,
+        .contentModificationDateKey, .creationDateKey, .isHiddenKey, .tagNamesKey, .localizedNameKey,
     ]
     private static let entryKeys: Set<URLResourceKey> = coreEntryKeys.union([.localizedTypeDescriptionKey])
     private static let ioQueue = DispatchQueue(label: "app.xfinder.file-operations", qos: .userInitiated)
@@ -617,13 +620,43 @@ enum FileService {
         }
         var entries: [FileEntry] = []
         entries.reserveCapacity(urls.count)
+        var seenNames = Set<String>()
         for item in urls {
             try Task.checkCancellation()
             // values 已在 contentsOfDirectory 调用时预取；若可选元信息（如 LaunchServices localizedTypeDescription）不可用，降级到核心文件属性
             let values = (try? item.resourceValues(forKeys: entryKeys))
                 ?? (try? item.resourceValues(forKeys: coreEntryKeys))
             guard let values, let entry = makeEntry(item: item, values: values) else { continue }
+            seenNames.insert(entry.name.lowercased())
             entries.append(entry)
+        }
+
+        // Match macOS Finder's virtual merge of /System/Applications into /Applications
+        // (and /System/Applications/Utilities into /Applications/Utilities).
+        let normalizedPath = url.standardizedFileURL.path
+        let mergedSystemPath: String?
+        switch normalizedPath {
+        case "/Applications":
+            mergedSystemPath = "/System/Applications"
+        case "/Applications/Utilities":
+            mergedSystemPath = "/System/Applications/Utilities"
+        default:
+            mergedSystemPath = nil
+        }
+        if let mergedSystemPath {
+            let systemURL = URL(fileURLWithPath: mergedSystemPath, isDirectory: true)
+            if let systemURLs = try? fm.contentsOfDirectory(at: systemURL, includingPropertiesForKeys: Array(entryKeys)) {
+                for item in systemURLs {
+                    try Task.checkCancellation()
+                    let key = item.lastPathComponent.lowercased()
+                    guard !seenNames.contains(key) else { continue }
+                    let values = (try? item.resourceValues(forKeys: entryKeys))
+                        ?? (try? item.resourceValues(forKeys: coreEntryKeys))
+                    guard let values, let entry = makeEntry(item: item, values: values) else { continue }
+                    seenNames.insert(key)
+                    entries.append(entry)
+                }
+            }
         }
         return entries
     }
@@ -659,18 +692,35 @@ enum FileService {
         } else {
             parsedTags = []
         }
+        let modifiedDate = values.contentModificationDate ?? .distantPast
+        let itemSize: Int64
+        if isPackage {
+            let targetURL = target ?? item
+            itemSize = cachedPackageSize(for: targetURL, modified: modifiedDate) ?? -1
+        } else {
+            itemSize = Int64(values.totalFileSize ?? values.fileSize ?? 0)
+        }
+        let rawName = item.lastPathComponent
+        let localized = values.localizedName
+        let shownName: String
+        if let localized, !localized.isEmpty, (directory || isPackage) {
+            shownName = localized
+        } else {
+            shownName = rawName
+        }
         return FileEntry(
             url: item.standardizedFileURL,
-            name: item.lastPathComponent,
+            name: rawName,
+            displayName: shownName,
             isDirectory: directory,
             isPackage: isPackage,
             isSymlink: isLink,
             targetPath: target?.standardizedFileURL.path,
-            size: Int64(values.fileSize ?? 0),
-            modified: values.contentModificationDate ?? .distantPast,
+            size: itemSize,
+            modified: modifiedDate,
             created: values.creationDate ?? .distantPast,
-            kind: isAlias ? "替身" : (isPackage && item.pathExtension.lowercased() == "app" && (values.localizedTypeDescription?.isEmpty ?? true) ? "应用程序" : kindLabel(name: item.lastPathComponent, isDirectory: directory, isLink: isLink, system: values.localizedTypeDescription)),
-            hidden: values.isHidden == true || item.lastPathComponent.hasPrefix("."),
+            kind: isAlias ? "替身" : (isPackage && item.pathExtension.lowercased() == "app" && (values.localizedTypeDescription?.isEmpty ?? true) ? "应用程序" : kindLabel(name: rawName, isDirectory: directory, isLink: isLink, system: values.localizedTypeDescription)),
+            hidden: values.isHidden == true || rawName.hasPrefix("."),
             tags: parsedTags
         )
     }
@@ -1252,12 +1302,42 @@ enum FileService {
         return values?.volumeIsReadOnly ?? false
     }
 
+    private static let packageSizeLock = NSLock()
+    private static var packageSizeCache: [String: Int64] = [:]
+
+    private static func packageSizeKey(for url: URL, modified: Date) -> String {
+        "\(url.standardizedFileURL.path)|\(Int(modified.timeIntervalSinceReferenceDate))"
+    }
+
+    static func cachedPackageSize(for url: URL, modified: Date) -> Int64? {
+        let key = packageSizeKey(for: url, modified: modified)
+        packageSizeLock.lock()
+        defer { packageSizeLock.unlock() }
+        return packageSizeCache[key]
+    }
+
+    static func packageSize(at root: URL, modified: Date) throws -> Int64 {
+        let key = packageSizeKey(for: root, modified: modified)
+        packageSizeLock.lock()
+        if let cached = packageSizeCache[key] {
+            packageSizeLock.unlock()
+            return cached
+        }
+        packageSizeLock.unlock()
+
+        let metrics = try folderMetrics(at: root)
+        packageSizeLock.lock()
+        packageSizeCache[key] = metrics.totalBytes
+        packageSizeLock.unlock()
+        return metrics.totalBytes
+    }
+
     static func folderMetrics(at root: URL) throws -> FolderMetrics {
         let resolvedRoot = root.resolvingSymlinksInPath().standardizedFileURL
         guard let enumerator = fm.enumerator(
             at: resolvedRoot,
-            includingPropertiesForKeys: [.isDirectoryKey, .fileSizeKey],
-            options: [.skipsPackageDescendants]
+            includingPropertiesForKeys: [.isRegularFileKey, .totalFileSizeKey, .fileSizeKey],
+            options: []
         ) else {
             throw FileError.unreadable(root.path)
         }
@@ -1268,9 +1348,9 @@ enum FileService {
                 try Task.checkCancellation()
             }
             count += 1
-            if let values = try? url.resourceValues(forKeys: [.isDirectoryKey, .fileSizeKey]),
-               values.isDirectory != true {
-                totalBytes += Int64(values.fileSize ?? 0)
+            if let values = try? url.resourceValues(forKeys: [.isRegularFileKey, .totalFileSizeKey, .fileSizeKey]),
+               values.isRegularFile == true {
+                totalBytes += Int64(values.totalFileSize ?? values.fileSize ?? 0)
             }
         }
         return FolderMetrics(totalBytes: totalBytes, itemCount: count)
@@ -1348,14 +1428,14 @@ enum FileService {
     }
 
     static func formatBytes(_ value: Int64) -> String {
-        if value < 1024 { return "\(value) B" }
+        if value < 1000 { return "\(max(0, value)) B" }
         let units = ["KB", "MB", "GB", "TB"]
         var size = Double(value)
         var index = -1
         repeat {
-            size /= 1024
+            size /= 1000
             index += 1
-        } while size >= 1024 && index < units.count - 1
+        } while size >= 1000 && index < units.count - 1
         let digits = size >= 10 ? 0 : 1
         return String(format: "%.\(digits)f %@", size, units[index])
     }

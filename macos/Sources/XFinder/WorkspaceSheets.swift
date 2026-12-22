@@ -5,28 +5,116 @@ import SwiftUI
 struct StatusBar: View {
     @ObservedObject var pane: PaneModel
     @EnvironmentObject private var model: WorkspaceModel
+    @State private var showGitPopover = false
 
     var body: some View {
         let picked = pane.selectedEntries
-        let bytes = picked.reduce(Int64(0)) { $0 + ($1.isDirectory ? 0 : $1.size) }
+        let bytes = picked.reduce(Int64(0)) { $0 + (($1.isDirectory || $1.size < 0) ? 0 : $1.size) }
         HStack(spacing: 10) {
-            Text("\(pane.visible.count) 项")
+            Text(L("\(pane.visible.count) 项", "\(pane.visible.count) items"))
             if !picked.isEmpty {
-                Text("\(picked.count) 项已选 · \(FileService.formatBytes(bytes))")
+                Text(L("\(picked.count) 项已选 · \(FileService.formatBytes(bytes))", "\(picked.count) selected · \(FileService.formatBytes(bytes))"))
             }
             if !model.cut.isEmpty {
-                Text("待移动 \(model.cut.count) 项 · Esc 取消").foregroundStyle(Color.accentColor)
+                Text(L("待移动 \(model.cut.count) 项 · Esc 取消", "Cut \(model.cut.count) items · Esc to cancel")).foregroundStyle(Color.accentColor)
+            }
+            if model.syncBrowsing {
+                Button {
+                    model.toggleSyncBrowsing()
+                } label: {
+                    HStack(spacing: 3) {
+                        Image(systemName: "arrow.triangle.2.circlepath")
+                        Text(L("同步浏览"))
+                    }
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 2)
+                    .background(Color.accentColor.opacity(0.14), in: Capsule())
+                    .foregroundStyle(Color.accentColor)
+                }
+                .buttonStyle(.plain)
+                .help(L("点击关闭同步浏览"))
+            }
+            if let git = pane.gitStatus {
+                Button {
+                    showGitPopover.toggle()
+                } label: {
+                    HStack(spacing: 4) {
+                        Image(systemName: "arrow.triangle.branch")
+                        Text(git.summaryText)
+                    }
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 2)
+                    .background(
+                        (git.changedCount > 0 ? Color.orange : Color.green).opacity(0.15),
+                        in: Capsule()
+                    )
+                    .foregroundStyle(git.changedCount > 0 ? Color.orange : Color.green)
+                }
+                .buttonStyle(.plain)
+                .help(L("Git 仓库状态"))
+                .popover(isPresented: $showGitPopover, arrowEdge: .top) {
+                    VStack(alignment: .leading, spacing: 8) {
+                        HStack(spacing: 6) {
+                            Image(systemName: "arrow.triangle.branch")
+                                .foregroundStyle(Color.accentColor)
+                            Text(git.branch).font(.headline)
+                            Spacer()
+                            if git.ahead > 0 { Text("↑\(git.ahead)").font(.caption).foregroundStyle(.secondary) }
+                            if git.behind > 0 { Text("↓\(git.behind)").font(.caption).foregroundStyle(.secondary) }
+                        }
+                        FullPath(text: git.rootPath)
+                        Divider()
+                        if git.changedCount == 0 {
+                            Text(L("工作区干净，没有未提交的变更")).font(.caption).foregroundStyle(.secondary)
+                        } else {
+                            HStack(spacing: 12) {
+                                Text(L("已暂存 \(git.stagedCount)", "Staged \(git.stagedCount)"))
+                                Text(L("未暂存 \(git.unstagedCount)", "Unstaged \(git.unstagedCount)"))
+                                Text(L("未跟踪 \(git.untrackedCount)", "Untracked \(git.untrackedCount)"))
+                            }
+                            .font(.caption)
+                        }
+                        HStack(spacing: 8) {
+                            Button(L("复制分支名")) {
+                                NSPasteboard.general.clearContents()
+                                NSPasteboard.general.setString(git.branch, forType: .string)
+                                model.show(L("已复制分支名：\(git.branch)", "Copied branch: \(git.branch)"))
+                                showGitPopover = false
+                            }
+                            Button(L("在终端中打开")) {
+                                model.openTerminal(at: URL(fileURLWithPath: git.rootPath))
+                                showGitPopover = false
+                            }
+                        }
+                        .controlSize(.small)
+                    }
+                    .padding(12)
+                    .frame(width: 280)
+                }
+            }
+            if !model.showDropStack && !model.dropStack.items.isEmpty {
+                Button {
+                    model.showDropStack = true
+                    model.save()
+                } label: {
+                    HStack(spacing: 3) {
+                        Image(systemName: "tray.and.arrow.down.fill")
+                        Text("\(L("暂存篮")) (\(model.dropStack.items.count))")
+                    }
+                }
+                .buttonStyle(.borderless)
+                .help(L("显示暂存篮"))
             }
             if picked.count > 1 {
-                Button("查看全部路径") { model.showPaths = true }.buttonStyle(.borderless)
+                Button(L("查看全部路径")) { model.showPaths = true }.buttonStyle(.borderless)
             }
             FullPath(text: picked.count == 1 ? picked[0].url.path : pane.url.path)
-            Button("复制路径") {
+            Button(L("复制路径")) {
                 model.copyPaths(picked.isEmpty ? [pane.url] : picked.map(\.url))
             }
             .buttonStyle(.borderless)
             if let freeSpace = pane.freeSpace {
-                Text("可用 \(FileService.formatBytes(freeSpace))").foregroundStyle(.secondary)
+                Text(L("可用 \(FileService.formatBytes(freeSpace))", "\(FileService.formatBytes(freeSpace)) available")).foregroundStyle(.secondary)
             }
         }
         .font(.caption)
@@ -47,12 +135,12 @@ struct PathsSheet: View {
     var body: some View {
         let urls = pane.selectedEntries.map(\.url)
         VStack(alignment: .leading, spacing: 12) {
-            Text("已选项目的路径").font(.headline)
+            Text(L("已选项目的路径")).font(.headline)
             List(urls, id: \.self) { url in FullPath(text: url.path) }
             HStack {
-                Button("复制全部路径") { model.copyPaths(urls) }.disabled(urls.isEmpty)
+                Button(L("复制全部路径")) { model.copyPaths(urls) }.disabled(urls.isEmpty)
                 Spacer()
-                Button("完成") { dismiss() }.keyboardShortcut(.defaultAction)
+                Button(L("完成")) { dismiss() }.keyboardShortcut(.defaultAction)
             }
         }.padding(16).frame(minWidth: 510, minHeight: 240)
     }
@@ -72,7 +160,7 @@ struct InspectorView: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 9) {
-                Text("检查器").font(.headline)
+                Text(L("检查器")).font(.headline)
                 if let entry = pane.selectedEntries.first {
                     HStack {
                         Spacer(minLength: 0)
@@ -95,36 +183,45 @@ struct InspectorView: View {
                         }
                     }
                     Divider()
-                    Text("位置").foregroundStyle(.secondary)
+                    Text(L("位置", "Location")).foregroundStyle(.secondary)
                     FullPath(text: entry.url.path)
-                    Button("复制路径") { model.copyPaths([entry.url]) }.buttonStyle(.borderless)
+                    Button(L("复制路径")) { model.copyPaths([entry.url]) }.buttonStyle(.borderless)
                     if let target = entry.targetPath {
-                        Text("目标").foregroundStyle(.secondary)
+                        Text(L("目标")).foregroundStyle(.secondary)
                         FullPath(text: target)
                     }
                     if entry.isDirectory {
                         if let metrics = folderMetrics {
-                            Text("大小  \(FileService.formatBytes(metrics.totalBytes))（\(metrics.itemCount) 项）")
+                            Text(L("大小  \(FileService.formatBytes(metrics.totalBytes))（\(metrics.itemCount) 项）", "Size  \(FileService.formatBytes(metrics.totalBytes)) (\(metrics.itemCount) items)"))
                         } else if loadingMetrics {
                             HStack(spacing: 6) {
                                 ProgressView().controlSize(.mini)
-                                Text("正在计算文件夹大小…").foregroundStyle(.secondary)
+                                Text(L("正在计算文件夹大小…")).foregroundStyle(.secondary)
                             }
                         } else {
-                            Button("计算文件夹大小") { calculateFolderSize(for: entry.url) }
+                            Button(L("计算文件夹大小")) { calculateFolderSize(for: entry.url) }
                                 .buttonStyle(.borderless)
                         }
+                    } else if entry.isPackage && entry.size < 0 {
+                        if let metrics = folderMetrics {
+                            Text("\(L("大小"))  \(FileService.formatBytes(metrics.totalBytes))")
+                        } else {
+                            HStack(spacing: 6) {
+                                ProgressView().controlSize(.mini)
+                                Text(L("正在计算大小…")).foregroundStyle(.secondary)
+                            }
+                        }
                     } else {
-                        Text("大小  " + FileService.formatBytes(entry.size))
+                        Text("\(L("大小"))  " + FileService.formatBytes(entry.size))
                     }
-                    Text("种类  " + entry.kind)
+                    Text("\(L("种类"))  " + entry.kind)
                     if entry.created != .distantPast {
-                        Text("创建  " + entry.created.formatted(date: .abbreviated, time: .shortened))
+                        Text("\(L("创建"))  " + entry.created.formatted(date: .abbreviated, time: .shortened))
                     }
-                    Text("修改  " + entry.modified.formatted(date: .abbreviated, time: .shortened))
+                    Text("\(L("修改"))  " + entry.modified.formatted(date: .abbreviated, time: .shortened))
 
                     Divider()
-                    Toggle("已锁定", isOn: Binding(
+                    Toggle(L("已锁定"), isOn: Binding(
                         get: { isLocked },
                         set: { newValue in
                             do {
@@ -139,10 +236,10 @@ struct InspectorView: View {
 
                     if let mode = posixMode {
                         VStack(alignment: .leading, spacing: 4) {
-                            Text(String(format: "权限  %04o", mode)).foregroundStyle(.secondary)
-                            permissionRow("所有者", shift: 6, mode: mode, url: entry.url)
-                            permissionRow("群组", shift: 3, mode: mode, url: entry.url)
-                            permissionRow("其他人", shift: 0, mode: mode, url: entry.url)
+                            Text(String(format: "\(L("权限"))  %04o", mode)).foregroundStyle(.secondary)
+                            permissionRow(L("所有者"), shift: 6, mode: mode, url: entry.url)
+                            permissionRow(L("群组"), shift: 3, mode: mode, url: entry.url)
+                            permissionRow(L("其他人"), shift: 0, mode: mode, url: entry.url)
                         }
                         .font(.caption)
                     }
@@ -152,7 +249,7 @@ struct InspectorView: View {
                         if let checksum {
                             Text("SHA-256").foregroundStyle(.secondary)
                             FullPath(text: checksum)
-                            Button("复制校验和") {
+                            Button(L("复制校验和")) {
                                 NSPasteboard.general.clearContents()
                                 NSPasteboard.general.setString(checksum, forType: .string)
                                 model.show("已复制 SHA-256")
@@ -161,21 +258,21 @@ struct InspectorView: View {
                         } else if loadingChecksum {
                             HStack(spacing: 6) {
                                 ProgressView().controlSize(.mini)
-                                Text("正在计算 SHA-256…").foregroundStyle(.secondary)
+                                Text(L("正在计算 SHA-256…")).foregroundStyle(.secondary)
                             }
                         } else {
-                            Button("计算 SHA-256 校验和") { calculateChecksum(for: entry.url) }
+                            Button(L("计算 SHA-256 校验和")) { calculateChecksum(for: entry.url) }
                                 .buttonStyle(.borderless)
                         }
                     }
 
                     Divider()
                     HStack {
-                        Button("快速查看") { model.preview([entry.url]) }
-                        Button("编辑标签…") { model.editTags() }
+                        Button(L("快速查看")) { model.preview([entry.url]) }
+                        Button(L("编辑标签…")) { model.editTags() }
                     }
                 } else {
-                    Text("选择一个文件或文件夹，查看它的完整位置和属性。").foregroundStyle(.secondary)
+                    Text(L("选择一个文件或文件夹，查看它的完整位置和属性。")).foregroundStyle(.secondary)
                 }
                 Spacer(minLength: 0)
             }
@@ -189,26 +286,30 @@ struct InspectorView: View {
             loadingMetrics = false
             checksum = nil
             loadingChecksum = false
-            guard let url = pane.selectedEntries.first?.url else {
+            guard let entry = pane.selectedEntries.first else {
                 posixMode = nil
                 isLocked = false
                 return
             }
+            let url = entry.url
             let (mode, locked) = await Task.detached(priority: .utility) {
                 (FileService.posixPermissions(of: url), FileService.isLocked(url))
             }.value
             guard !Task.isCancelled else { return }
             posixMode = mode
             isLocked = locked
+            if entry.isPackage && entry.size < 0 {
+                calculateFolderSize(for: url)
+            }
         }
     }
 
     private func permissionRow(_ label: String, shift: UInt16, mode: UInt16, url: URL) -> some View {
         HStack(spacing: 8) {
-            Text(label).frame(width: 44, alignment: .leading)
-            permBit("读", bit: 4 << shift, mode: mode, url: url)
-            permBit("写", bit: 2 << shift, mode: mode, url: url)
-            permBit("执行", bit: 1 << shift, mode: mode, url: url)
+            Text(label).frame(width: 48, alignment: .leading)
+            permBit(L("读"), bit: 4 << shift, mode: mode, url: url)
+            permBit(L("写"), bit: 2 << shift, mode: mode, url: url)
+            permBit(L("执行"), bit: 1 << shift, mode: mode, url: url)
         }
     }
 

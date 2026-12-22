@@ -4,6 +4,19 @@ import SwiftUI
 import UniformTypeIdentifiers
 
 @MainActor
+struct SidebarMaterialBackground: NSViewRepresentable {
+    func makeNSView(context: Context) -> NSVisualEffectView {
+        let view = NSVisualEffectView()
+        view.material = .sidebar
+        view.blendingMode = .behindWindow
+        view.state = .followsWindowActiveState
+        return view
+    }
+
+    func updateNSView(_ nsView: NSVisualEffectView, context: Context) {}
+}
+
+@MainActor
 struct QuickLookPreviewHost: NSViewRepresentable {
     @Binding var item: URL?
     let items: [URL]
@@ -363,11 +376,38 @@ enum TagColorSwatch {
 }
 
 @MainActor
+private let customIconFolderPaths: Set<String> = {
+    let home = FileService.home.standardizedFileURL.path
+    return [
+        "/Applications",
+        "/Applications/Utilities",
+        "/System/Applications",
+        "/System/Applications/Utilities",
+        "/Library",
+        "/System",
+        "/Users",
+        home,
+        "\(home)/Applications",
+        "\(home)/Desktop",
+        "\(home)/Documents",
+        "\(home)/Downloads",
+        "\(home)/Library",
+        "\(home)/Movies",
+        "\(home)/Music",
+        "\(home)/Pictures",
+        "\(home)/Public",
+    ]
+}()
+
+@MainActor
 func fileIcon(for entry: FileEntry) -> NSImage {
     if entry.isPackage || entry.url.pathExtension.lowercased() == "app" {
         return FileIconCache.pathIcon(for: entry.url.path)
     }
     if entry.isDirectory {
+        if customIconFolderPaths.contains(entry.url.standardizedFileURL.path) {
+            return FileIconCache.pathIcon(for: entry.url.path)
+        }
         let key = "folder" as NSString
         if let image = FileIconCache.images.object(forKey: key) { return image }
         let image = NSWorkspace.shared.icon(for: .folder)

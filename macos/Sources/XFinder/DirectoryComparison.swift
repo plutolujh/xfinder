@@ -326,16 +326,24 @@ struct DirectoryComparison: View {
         guard !chosen.isEmpty else { return }
         syncing = true
         let req = request
+        let logID = ActivityLogStore.shared.log(
+            category: .sync,
+            title: "同步目录（\(direction.rawValue)）",
+            detail: "\(req.left.path) ↔ \(req.right.path)",
+            status: .running
+        )
         Task {
             defer { syncing = false }
             do {
                 let count = try await Task.detached(priority: .userInitiated) {
                     try FileService.syncDirectories(req, rows: chosen, direction: direction)
                 }.value
+                ActivityLogStore.shared.update(id: logID, status: .success, detail: "已同步 \(count) 项")
                 model.notifyDirectories([req.left, req.right])
                 model.show("已同步 \(count) 项（\(direction.rawValue)）")
                 comparisonRunID = UUID()
             } catch {
+                ActivityLogStore.shared.update(id: logID, status: .failed, detail: error.localizedDescription)
                 self.error = error.localizedDescription
             }
         }

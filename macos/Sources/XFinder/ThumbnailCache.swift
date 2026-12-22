@@ -21,7 +21,7 @@ enum ThumbnailCache {
             return cached
         }
 
-        let pixelSize = max(32, min(256, (size / 16).rounded(.up) * 16))
+        let pixelSize = max(32, min(512, (size / 16).rounded(.up) * 16))
         let scale = NSScreen.main?.backingScaleFactor ?? 2.0
         let request = QLThumbnailGenerator.Request(
             fileAt: entry.url,

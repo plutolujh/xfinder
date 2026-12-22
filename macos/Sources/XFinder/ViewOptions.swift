@@ -8,25 +8,27 @@ struct ViewOptions: View {
 
     var body: some View {
         Form {
-            Picker("视图", selection: $pane.view) {
-                Text("图标").tag("icon")
-                Text("列表").tag("list")
+            Picker(L("视图"), selection: $pane.view) {
+                Text(L("图标")).tag("icon")
+                Text(L("列表")).tag("list")
+                Text(L("分栏")).tag("column")
+                Text(L("画廊")).tag("gallery")
             }
             if pane.view == "icon" {
-                Slider(value: $pane.iconSize, in: 20...120) { Text("图标大小") }
-            } else {
-                Picker("行内图标", selection: Binding(get: {
+                Slider(value: $pane.iconSize, in: 20...120) { Text(L("图标大小")) }
+            } else if pane.view == "list" {
+                Picker(L("行内图标"), selection: Binding(get: {
                     pane.iconSize < 18 ? 14.0 : pane.iconSize < 23 ? 18.0 : 24.0
                 }, set: { pane.iconSize = $0 })) {
-                    Text("小").tag(14.0)
-                    Text("中").tag(18.0)
-                    Text("大").tag(24.0)
+                    Text(L("小")).tag(14.0)
+                    Text(L("中")).tag(18.0)
+                    Text(L("大")).tag(24.0)
                 }
-                Picker("行高", selection: $pane.compactRows) {
-                    Text("舒适").tag(false)
-                    Text("紧凑").tag(true)
+                Picker(L("行高"), selection: $pane.compactRows) {
+                    Text(L("舒适")).tag(false)
+                    Text(L("紧凑")).tag(true)
                 }
-                Section("显示列") {
+                Section(L("显示列")) {
                     ForEach(ListColumn.allCases) { column in
                         Toggle(column.title, isOn: Binding(
                             get: { pane.visibleColumns.contains(column) },
@@ -37,16 +39,22 @@ struct ViewOptions: View {
                         ))
                     }
                 }
+            } else {
+                Text(pane.view == "column"
+                    ? L("分栏视图支持多级目录横向展开与右侧预览。", "Column view expands folders horizontally with a preview column.")
+                    : L("画廊视图支持上方大图预览与下方胶片条快速切换。", "Gallery view pairs a large preview stage with a horizontal filmstrip."))
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
             }
-            Toggle("显示隐藏文件", isOn: $pane.showHidden)
+            Toggle(L("显示隐藏文件"), isOn: $pane.showHidden)
             HStack {
-                Button("用作默认") {
+                Button(L("用作默认")) {
                     UserDefaults.standard.set(pane.view, forKey: "xfinder.defaultView")
                     UserDefaults.standard.set(pane.iconSize, forKey: "xfinder.defaultIconSize." + pane.view)
                     UserDefaults.standard.set(pane.compactRows, forKey: "xfinder.defaultCompactRows")
                 }
                 Spacer()
-                Button("完成") { dismiss() }.keyboardShortcut(.defaultAction)
+                Button(L("完成")) { dismiss() }.keyboardShortcut(.defaultAction)
             }
         }
         .padding(18)
@@ -72,13 +80,13 @@ struct TagsSheet: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text(request.urls.count == 1 ? "编辑 Finder 标签" : "为所选项目设置 Finder 标签").font(.headline)
-            TextField("用逗号分隔标签", text: $text)
+            Text(request.urls.count == 1 ? L("编辑 Finder 标签") : L("为所选项目设置 Finder 标签")).font(.headline)
+            TextField(L("用逗号分隔标签"), text: $text)
                 .textFieldStyle(.roundedBorder)
-            Picker("新标签颜色", selection: $newTagColor) {
+            Picker(L("新标签颜色"), selection: $newTagColor) {
                 ForEach(TagColor.allCases, id: \.self) { color in
                     Label {
-                        Text(color.displayName)
+                        Text(L(color.displayName))
                     } icon: {
                         Image(nsImage: TagColorSwatch.image(for: color))
                     }
@@ -91,7 +99,7 @@ struct TagsSheet: View {
                         selectColorSwatch(color)
                     } label: {
                         HStack(spacing: 4) {
-                            Text(color.displayName)
+                            Text(L(color.displayName))
                                 .font(.caption)
                             Circle()
                                 .fill(tagColor(color))
@@ -109,14 +117,14 @@ struct TagsSheet: View {
                         }
                     }
                     .buttonStyle(.plain)
-                    .help(color.displayName)
+                    .help(L(color.displayName))
                 }
             }
             if let error { Text(error).foregroundStyle(.red) }
             HStack {
                 Spacer()
-                Button("取消") { dismiss() }.keyboardShortcut(.cancelAction)
-                Button("应用") { apply() }.keyboardShortcut(.defaultAction).disabled(applying)
+                Button(L("取消")) { dismiss() }.keyboardShortcut(.cancelAction)
+                Button(L("应用")) { apply() }.keyboardShortcut(.defaultAction).disabled(applying)
             }
         }
         .padding(16)

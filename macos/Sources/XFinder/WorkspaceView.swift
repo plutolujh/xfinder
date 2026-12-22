@@ -35,12 +35,15 @@ struct WorkspaceView: View {
                     }
                     Text(transfer).lineLimit(1).truncationMode(.middle)
                     Spacer(minLength: 0)
-                    Button("取消") { model.cancelTransfer() }
+                    Button(L("取消")) { model.cancelTransfer() }
                         .buttonStyle(.borderless)
                 }
                 .font(.caption)
                 .padding(8)
                 .background(.bar)
+            }
+            if model.showDropStack {
+                DropStackBar(store: model.dropStack)
             }
             if model.showStatus { StatusBar(pane: model.current) }
         }
@@ -70,10 +73,18 @@ struct WorkspaceView: View {
         .sheet(item: $model.conflict) { ConflictSheet(request: $0) }
         .sheet(item: $model.transferTarget) { TransferTargetSheet(request: $0) }
         .sheet(isPresented: $model.showPaths) { PathsSheet(pane: model.current) }
-        .alert("xfinder 快捷键", isPresented: $about) {
-            Button("知道了", role: .cancel) {}
+        .sheet(isPresented: $model.showQuickOpen) { QuickOpenSheet() }
+        .sheet(isPresented: $model.showActivityLog) { ActivityLogSheet() }
+        .sheet(isPresented: $model.showWorkspacePresets) { WorkspacePresetsSheet() }
+        .sheet(item: $model.diskUsageRequest) { DiskUsageSheet(initialRoot: $0.root) }
+        .sheet(item: $model.archiveBrowseRequest) { ArchiveBrowserSheet(archiveURL: $0.url) }
+        .alert(L("xfinder 快捷键"), isPresented: $about) {
+            Button(L("知道了"), role: .cancel) {}
         } message: {
-            Text("⌘N 新建窗口，⌥⌘= 添加目录栏，⌥⌘− 关闭当前栏，⌃⌘←/→ 切换目录栏。⌘L 编辑路径，⇧⌘C 复制路径，空格预览。")
+            Text(L(
+                "⌘N 新建窗口，⌥⌘= 添加目录栏，⌥⌘− 关闭当前栏，⌃⌘←/→ 切换目录栏。⌘1-4 切换视图，⌘K 快速打开，⇧⌘U 空间分析，空格预览。",
+                "⌘N New Window, ⌥⌘= Add Pane, ⌥⌘− Close Pane, ⌃⌘←/→ Focus Pane. ⌘1–4 Views, ⌘K Quick Open, ⇧⌘U Disk Usage, Space Quick Look."
+            ))
         }
         .onReceive(NotificationCenter.default.publisher(for: .xfinderAbout)) { note in
             if note.object as? WorkspaceModel === model { about = true }
@@ -89,7 +100,21 @@ struct WorkspaceView: View {
         }
     }
 
+    @ViewBuilder
     private var directoryPanes: some View {
+        if model.splitOrientation == .horizontal && model.paneCount > 1 {
+            VSplitView {
+                ForEach(Array(model.visiblePanes.enumerated()), id: \.element.id) { index, pane in
+                    PaneView(pane: pane, index: index)
+                        .frame(maxWidth: .infinity, minHeight: 180, idealHeight: 320, maxHeight: .infinity)
+                }
+            }
+        } else {
+            horizontalPanes
+        }
+    }
+
+    private var horizontalPanes: some View {
         GeometryReader { geometry in
             let minimum = CGFloat(model.paneCount * 265 + max(0, model.paneCount - 1))
             ScrollViewReader { scroll in
@@ -121,7 +146,8 @@ struct WorkspaceView: View {
     }
 
     private func handleKey(_ event: NSEvent) -> NSEvent? {
-        guard model.conflict == nil, model.transferTarget == nil, model.comparison == nil, model.tagEdit == nil, model.batchRename == nil, !model.showPaths, !model.showViewOptions else { return event }
+        guard model.conflict == nil, model.transferTarget == nil, model.comparison == nil, model.tagEdit == nil, model.batchRename == nil, !model.showPaths, !model.showViewOptions, !model.showQuickOpen, !model.showActivityLog,
+              !model.showWorkspacePresets, model.diskUsageRequest == nil, model.archiveBrowseRequest == nil else { return event }
         let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
         let editing = NSApp.keyWindow?.firstResponder is NSTextView
         if event.keyCode == 53 {
@@ -143,6 +169,7 @@ struct WorkspaceView: View {
             if !flags.contains(.shift) {
                 switch key {
                 case "z": model.undoLastAction(); return nil
+                case "k": model.showQuickOpen = true; return nil
                 case "x": model.cutSelection(); return nil
                 case "c": model.copySelection(); return nil
                 case "v": model.paste(); return nil
@@ -157,15 +184,23 @@ struct WorkspaceView: View {
         let extend = flags.contains(.shift)
         let pane = model.current
         let isIconGrid = pane.view == "icon" && pane.searchHits == nil
+        let isGallery = pane.view == "gallery" && pane.searchHits == nil
+        let isColumn = pane.view == "column" && pane.searchHits == nil
         switch event.keyCode {
         case 126: // Up arrow
             pane.moveSelection(by: isIconGrid ? -max(1, pane.iconGridColumns) : -1, extend: extend)
         case 125: // Down arrow
             pane.moveSelection(by: isIconGrid ? max(1, pane.iconGridColumns) : 1, extend: extend)
-        case 123 where isIconGrid: // Left arrow in icon grid
+        case 123 where isIconGrid || isGallery: // Left arrow
             pane.moveSelection(by: -1, extend: extend)
-        case 124 where isIconGrid: // Right arrow in icon grid
+        case 124 where isIconGrid || isGallery: // Right arrow
             pane.moveSelection(by: 1, extend: extend)
+        case 123 where isColumn:
+            pane.goUp()
+        case 124 where isColumn:
+            if pane.selectedEntries.count == 1, let entry = pane.selectedEntries.first, entry.isDirectory {
+                pane.navigate(entry.targetPath.map { URL(fileURLWithPath: $0) } ?? entry.url)
+            }
         case 49:
             let urls = pane.selectedEntries.map(\.url)
             guard !urls.isEmpty else { return event }

@@ -10,9 +10,16 @@ struct SidebarView: View {
     @State private var groupName = ""
     @State private var groupToRename: String?
     @State private var dropTargetSection: SidebarSection?
+    @State private var dropTargetEnd = false
     @State private var dropTargetFavorite: UUID?
     @State private var dropAfterFavorite = false
+    @State private var draggingFavoriteID: UUID?
+    @State private var hoveredRowID: String?
+    @State private var hoveredGroup: String?
+    @State private var activePopoverGroup: String?
+    @State private var collapsedSections: Set<String> = []
 
+    private let favoriteRowHeight: CGFloat = 26
     private let favoriteDropTypes: [UTType] = [
         .fileURL,
         WorkspaceModel.fileDrag,
@@ -22,20 +29,29 @@ struct SidebarView: View {
     private var groupDropTypes: [UTType] { favoriteDropTypes + [WorkspaceModel.sidebarSectionDrag] }
 
     var body: some View {
-        List {
-            ForEach(model.sidebarSectionOrder) { section in
-                sidebarSection(section)
-            }
-            Text("拖到此处放在末尾")
-                .font(.caption2)
-                .foregroundStyle(.tertiary)
-                .frame(maxWidth: .infinity)
-                .padding(.vertical, 4)
-                .onDrop(of: [WorkspaceModel.sidebarSectionDrag], isTargeted: nil) {
-                    acceptSectionDrop($0, before: nil)
+        ScrollView(.vertical, showsIndicators: true) {
+            VStack(alignment: .leading, spacing: 14) {
+                ForEach(model.sidebarSectionOrder) { section in
+                    sidebarSection(section)
                 }
+                Color.clear
+                    .frame(maxWidth: .infinity)
+                    .frame(height: 18)
+                    .overlay(alignment: .top) {
+                        if dropTargetEnd {
+                            insertionIndicator
+                        }
+                    }
+                    .contentShape(Rectangle())
+                    .onDrop(of: [WorkspaceModel.sidebarSectionDrag], isTargeted: $dropTargetEnd) {
+                        acceptSectionDrop($0, before: nil)
+                    }
+            }
+            .padding(.horizontal, 8)
+            .padding(.top, 10)
+            .padding(.bottom, 12)
         }
-        .listStyle(.sidebar)
+        .background(SidebarMaterialBackground())
         .sheet(item: $editingFavorite) { favorite in
             SidebarFavoriteEditor(favorite: favorite, groups: model.sidebarFavoriteGroups) {
                 model.updateSidebarFavorite($0)
@@ -57,6 +73,32 @@ struct SidebarView: View {
         }
     }
 
+    private var insertionIndicator: some View {
+        HStack(spacing: 0) {
+            Circle()
+                .stroke(Color.accentColor, lineWidth: 1.8)
+                .background(Circle().fill(Color(nsColor: .windowBackgroundColor)))
+                .frame(width: 6, height: 6)
+            Rectangle()
+                .fill(Color.accentColor)
+                .frame(height: 2)
+        }
+        .padding(.horizontal, 4)
+        .allowsHitTesting(false)
+    }
+
+    private func isCollapsed(_ section: SidebarSection) -> Bool {
+        collapsedSections.contains(section.id)
+    }
+
+    private func toggleCollapsed(_ section: SidebarSection) {
+        if collapsedSections.contains(section.id) {
+            collapsedSections.remove(section.id)
+        } else {
+            collapsedSections.insert(section.id)
+        }
+    }
+
     @ViewBuilder
     private func sidebarSection(_ section: SidebarSection) -> some View {
         switch section {
@@ -65,115 +107,180 @@ struct SidebarView: View {
             if group == "iCloud 云盘", favorites.isEmpty {
                 EmptyView()
             } else {
-                Section {
-                    if favorites.isEmpty {
-                        Text("拖入文件夹以添加收藏")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
+                VStack(alignment: .leading, spacing: 1) {
+                    favoriteGroupHeader(group, section: section)
+                    if !isCollapsed(section) {
+                        if favorites.isEmpty {
+                            Text("拖入文件夹以添加收藏")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                                .padding(.horizontal, 8)
+                                .padding(.vertical, 4)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .contentShape(Rectangle())
+                                .onDrop(of: favoriteDropTypes, isTargeted: nil) { providers in
+                                    acceptDrop(providers, in: group)
+                                }
+                        } else {
+                            ForEach(favorites) { favorite in
+                                favoriteRow(favorite, in: group)
+                            }
+                        }
                     }
-                    ForEach(favorites) { favorite in
-                        favoriteRow(favorite, in: group)
-                    }
-                } header: {
-                    favoriteGroupHeader(group)
                 }
             }
         case .recents:
-            Section {
-                if model.recents.isEmpty {
-                    Text("无最近访问")
-                        .foregroundStyle(.secondary)
-                        .font(.caption)
-                } else {
-                    ForEach(model.recents) { place in
-                        Button {
-                            model.openPlace(place.url, inOther: NSEvent.modifierFlags.contains(.command))
-                        } label: {
-                            HStack(spacing: 7) {
+            VStack(alignment: .leading, spacing: 1) {
+                reorderableHeader(L("最近使用"), section: section)
+                if !isCollapsed(section) {
+                    if model.recents.isEmpty {
+                        Text(L("无最近访问"))
+                            .foregroundStyle(.secondary)
+                            .font(.caption)
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 3)
+                    } else {
+                        ForEach(model.recents) { place in
+                            sidebarItemRow(
+                                id: "recent:\(place.url.path)",
+                                isSelected: model.current.url.standardizedFileURL == place.url.standardizedFileURL,
+                                help: place.url.path,
+                                action: { model.openPlace(place.url, inOther: NSEvent.modifierFlags.contains(.command)) }
+                            ) {
                                 Image(nsImage: FileIconCache.pathIcon(for: place.url.path))
                                     .resizable()
                                     .frame(width: 16, height: 16)
                                 Text(place.name).lineLimit(1)
+                                Spacer(minLength: 0)
+                            }
+                            .contextMenu {
+                                Button(L("在新标签页中打开")) { model.openInNewTab(place.url) }
                             }
                         }
-                        .buttonStyle(.plain)
-                        .help(place.url.path)
                     }
                 }
-            } header: {
-                reorderableHeader("最近使用", section: section)
             }
         case .locations:
-            Section {
-                ForEach(SidebarLocation.allCases) { location in
-                    if location == .disk,
-                       let disk = model.volumes.first(where: { $0.url.path == "/" }) {
-                        VolumeSidebarRow(volume: disk, finderIconName: location.finderIconName)
-                    } else {
-                        sidebarLocationRow(location)
+            VStack(alignment: .leading, spacing: 1) {
+                reorderableHeader(L("位置"), section: section)
+                if !isCollapsed(section) {
+                    ForEach(SidebarLocation.allCases) { location in
+                        if location == .disk,
+                           let disk = model.volumes.first(where: { $0.url.path == "/" }) {
+                            VolumeSidebarRow(volume: disk, finderIconName: location.finderIconName)
+                        } else {
+                            sidebarLocationRow(location)
+                        }
+                    }
+                    ForEach(model.volumes.filter { !$0.isNetwork && $0.url.path != "/" }) { volume in
+                        VolumeSidebarRow(volume: volume)
                     }
                 }
-                ForEach(model.volumes.filter { !$0.isNetwork && $0.url.path != "/" }) { volume in
-                    VolumeSidebarRow(volume: volume)
-                }
-            } header: {
-                reorderableHeader("位置", section: section)
             }
         case .network:
             if model.volumes.contains(where: \.isNetwork) {
-                Section {
-                    ForEach(model.volumes.filter(\.isNetwork)) { volume in
-                        VolumeSidebarRow(volume: volume)
+                VStack(alignment: .leading, spacing: 1) {
+                    reorderableHeader(L("网络与已连接服务器"), section: section)
+                    if !isCollapsed(section) {
+                        ForEach(model.volumes.filter(\.isNetwork)) { volume in
+                            VolumeSidebarRow(volume: volume)
+                        }
                     }
-                } header: {
-                    reorderableHeader("网络与已连接服务器", section: section)
                 }
             } else {
                 EmptyView()
             }
         case .tags:
-            Section {
-                if model.tagGroups.isEmpty {
-                    Text("无标签")
-                        .foregroundStyle(.secondary)
-                        .font(.caption)
-                } else {
-                    ForEach(model.tagGroups) { tag in
-                        Button {
-                            model.openTag(tag)
-                        } label: {
-                            HStack(spacing: 6) {
+            VStack(alignment: .leading, spacing: 1) {
+                reorderableHeader(L("标签"), section: section)
+                if !isCollapsed(section) {
+                    if model.tagGroups.isEmpty {
+                        Text(L("无标签"))
+                            .foregroundStyle(.secondary)
+                            .font(.caption)
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 3)
+                    } else {
+                        ForEach(model.tagGroups) { tag in
+                            sidebarItemRow(
+                                id: "tag:\(tag.id)",
+                                isSelected: false,
+                                help: "显示标签“\(tag.name)”的项目",
+                                action: { model.openTag(tag) }
+                            ) {
                                 Circle()
                                     .fill(tagColor(tag.color))
                                     .frame(width: 10, height: 10)
-                                Text(tag.name)
+                                Text(tag.name).lineLimit(1)
                                 Spacer(minLength: 0)
                             }
                         }
-                        .buttonStyle(.plain)
-                        .help("显示标签“\(tag.name)”的项目")
                     }
                 }
-            } header: {
-                reorderableHeader("标签", section: section)
             }
         }
     }
 
-    private func reorderableHeader(_ title: String, section: SidebarSection) -> some View {
-        HStack(spacing: 5) {
-            Image(systemName: "line.3.horizontal")
-                .foregroundStyle(.tertiary)
-            Text(title)
-            Spacer(minLength: 0)
+    private func sidebarItemRow<Content: View>(
+        id: String,
+        isSelected: Bool,
+        help: String,
+        action: @escaping () -> Void,
+        @ViewBuilder content: () -> Content
+    ) -> some View {
+        HStack(spacing: 7) {
+            content()
         }
+        .font(.system(size: 13))
+        .padding(.horizontal, 8)
+        .frame(height: favoriteRowHeight)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(.vertical, 2)
         .background(
-            dropTargetSection == section ? Color.accentColor.opacity(0.15) : Color.clear,
-            in: RoundedRectangle(cornerRadius: 4)
+            isSelected
+                ? Color.primary.opacity(0.11)
+                : (hoveredRowID == id ? Color.primary.opacity(0.05) : Color.clear),
+            in: RoundedRectangle(cornerRadius: 6)
         )
         .contentShape(Rectangle())
+        .onHover { inside in
+            hoveredRowID = inside ? id : (hoveredRowID == id ? nil : hoveredRowID)
+        }
+        .onTapGesture(perform: action)
+        .help(help)
+    }
+
+    private func reorderableHeader(_ title: String, section: SidebarSection) -> some View {
+        let hovered = hoveredGroup == section.id
+        return HStack(spacing: 4) {
+            Text(title)
+                .font(.system(size: 11, weight: .semibold))
+                .foregroundStyle(.secondary)
+            Spacer(minLength: 0)
+            if hovered || isCollapsed(section) {
+                Button {
+                    withAnimation(.easeInOut(duration: 0.15)) {
+                        toggleCollapsed(section)
+                    }
+                } label: {
+                    Image(systemName: isCollapsed(section) ? "chevron.right" : "chevron.down")
+                        .font(.system(size: 9, weight: .semibold))
+                        .foregroundStyle(.secondary)
+                        .frame(width: 16, height: 16)
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        .padding(.horizontal, 8)
+        .padding(.vertical, 3)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(
+            dropTargetSection == section ? Color.accentColor.opacity(0.15) : Color.clear,
+            in: RoundedRectangle(cornerRadius: 5)
+        )
+        .contentShape(Rectangle())
+        .onHover { inside in
+            hoveredGroup = inside ? section.id : (hoveredGroup == section.id ? nil : hoveredGroup)
+        }
         .onDrag { model.sidebarSectionProvider(for: section) }
         .onDrop(
             of: [WorkspaceModel.sidebarSectionDrag],
@@ -185,57 +292,127 @@ struct SidebarView: View {
     }
 
     private func sidebarLocationRow(_ location: SidebarLocation) -> some View {
-        Button {
-            model.openSidebarLocation(location, inOther: NSEvent.modifierFlags.contains(.command))
-        } label: {
-            HStack(spacing: 7) {
-                Image(nsImage: FinderSidebarIcons.image(named: location.finderIconName))
-                    .resizable()
-                    .frame(width: 16, height: 16)
-                Text(location.title).lineLimit(1)
+        let isSelected = location.url.map { model.current.url.standardizedFileURL == $0.standardizedFileURL } ?? false
+        return sidebarItemRow(
+            id: "location:\(location.id)",
+            isSelected: isSelected,
+            help: location.url?.path ?? location.title,
+            action: { model.openSidebarLocation(location, inOther: NSEvent.modifierFlags.contains(.command)) }
+        ) {
+            Image(nsImage: FinderSidebarIcons.image(named: location.finderIconName))
+                .resizable()
+                .frame(width: 16, height: 16)
+            Text(L(location.title)).lineLimit(1)
+            Spacer(minLength: 0)
+        }
+        .contextMenu {
+            if let url = location.url {
+                Button(L("在新标签页中打开")) { model.openInNewTab(url) }
             }
         }
-        .buttonStyle(.plain)
-        .help(location.url?.path ?? location.title)
     }
 
-    private func favoriteGroupHeader(_ group: String) -> some View {
-        HStack {
-            Image(systemName: "line.3.horizontal")
-                .foregroundStyle(.tertiary)
-            Text(group)
+    private func favoriteGroupHeader(_ group: String, section: SidebarSection) -> some View {
+        let showAction = hoveredGroup == section.id || activePopoverGroup == group
+        return HStack(spacing: 4) {
+            Text(L(group))
+                .font(.system(size: 11, weight: .semibold))
+                .foregroundStyle(.secondary)
             Spacer(minLength: 0)
-            Menu {
-                Button("添加当前文件夹") { model.addSidebarFavorite(model.current.url, groupName: group) }
-                Button("新建收藏夹组") {
-                    groupToRename = nil
-                    groupName = ""
-                    showingGroupPrompt = true
-                }
-                if group != "个人收藏" {
-                    Divider()
-                    Button("重命名组") {
+            Button {
+                activePopoverGroup = (activePopoverGroup == group) ? nil : group
+            } label: {
+                Image(systemName: "plus")
+                    .font(.system(size: 10, weight: .semibold))
+                    .foregroundStyle(activePopoverGroup == group ? Color.accentColor : Color.secondary)
+                    .frame(width: 18, height: 18)
+                    .background(
+                        activePopoverGroup == group ? Color.accentColor.opacity(0.14) : Color.primary.opacity(0.06),
+                        in: Circle()
+                    )
+            }
+            .buttonStyle(.plain)
+            .opacity(showAction ? 1 : 0)
+            .allowsHitTesting(showAction)
+            .animation(.easeInOut(duration: 0.14), value: showAction)
+            .help(L("收藏当前文件夹或管理分组"))
+            .popover(
+                isPresented: Binding(
+                    get: { activePopoverGroup == group },
+                    set: { if !$0 && activePopoverGroup == group { activePopoverGroup = nil } }
+                ),
+                arrowEdge: .trailing
+            ) {
+                SidebarGroupPopover(
+                    group: group,
+                    currentFolderName: model.current.leafName,
+                    isDefaultGroup: group == "个人收藏",
+                    onAddCurrent: {
+                        activePopoverGroup = nil
+                        model.addSidebarFavorite(model.current.url, groupName: group)
+                    },
+                    onNewGroup: {
+                        activePopoverGroup = nil
+                        groupToRename = nil
+                        groupName = ""
+                        showingGroupPrompt = true
+                    },
+                    onRenameGroup: {
+                        activePopoverGroup = nil
                         groupToRename = group
                         groupName = group
                         showingGroupPrompt = true
+                    },
+                    onDeleteGroup: {
+                        activePopoverGroup = nil
+                        model.removeSidebarFavoriteGroup(group)
                     }
-                    Button("删除组") { model.removeSidebarFavoriteGroup(group) }
-                }
-            } label: {
-                Image(systemName: "ellipsis.circle")
-                    .imageScale(.small)
-                    .foregroundStyle(.secondary)
+                )
             }
-            .menuStyle(.borderlessButton)
-            .fixedSize()
+            if showAction || isCollapsed(section) {
+                Button {
+                    withAnimation(.easeInOut(duration: 0.15)) {
+                        toggleCollapsed(section)
+                    }
+                } label: {
+                    Image(systemName: isCollapsed(section) ? "chevron.right" : "chevron.down")
+                        .font(.system(size: 9, weight: .semibold))
+                        .foregroundStyle(.secondary)
+                        .frame(width: 16, height: 16)
+                }
+                .buttonStyle(.plain)
+            }
         }
+        .padding(.horizontal, 8)
+        .padding(.vertical, 3)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(.vertical, 2)
         .background(
             dropTargetSection == .favoriteGroup(group) ? Color.accentColor.opacity(0.15) : Color.clear,
-            in: RoundedRectangle(cornerRadius: 4)
+            in: RoundedRectangle(cornerRadius: 5)
         )
         .contentShape(Rectangle())
+        .onHover { inside in
+            hoveredGroup = inside ? section.id : (hoveredGroup == section.id ? nil : hoveredGroup)
+        }
+        .contextMenu {
+            Button(L("收藏当前文件夹（\(model.current.leafName)）", "Add Current Folder (\(model.current.leafName))")) {
+                model.addSidebarFavorite(model.current.url, groupName: group)
+            }
+            Button(L("新建收藏夹组…")) {
+                groupToRename = nil
+                groupName = ""
+                showingGroupPrompt = true
+            }
+            if group != "个人收藏" {
+                Divider()
+                Button(L("重命名组…")) {
+                    groupToRename = group
+                    groupName = group
+                    showingGroupPrompt = true
+                }
+                Button(L("删除组"), role: .destructive) { model.removeSidebarFavoriteGroup(group) }
+            }
+        }
         .onDrag { model.sidebarSectionProvider(for: .favoriteGroup(group)) }
         .onDrop(
             of: groupDropTypes,
@@ -248,61 +425,86 @@ struct SidebarView: View {
 
     private func favoriteRow(_ favorite: SidebarFavorite, in group: String) -> some View {
         let exists = model.sidebarFavoriteExists(favorite)
-        return HStack(spacing: 4) {
-            Button {
-                model.openSidebarFavorite(favorite, inOther: NSEvent.modifierFlags.contains(.command))
-            } label: {
-                HStack(spacing: 7) {
-                    if favorite.symbol.hasPrefix("finder:") {
-                        Image(nsImage: FinderSidebarIcons.image(named: String(favorite.symbol.dropFirst("finder:".count))))
-                            .resizable()
-                            .frame(width: 16, height: 16)
-                    } else if exists {
-                        Image(nsImage: FileIconCache.pathIcon(for: favorite.url.path))
-                            .resizable()
-                            .frame(width: 16, height: 16)
-                    } else {
-                        Image(systemName: favorite.symbol)
-                            .frame(width: 16, height: 16)
-                            .foregroundStyle(.secondary)
-                    }
-                    Text(favorite.name)
-                        .lineLimit(1)
-                    Spacer(minLength: 0)
-                    if !exists {
-                        Image(systemName: "exclamationmark.triangle.fill")
-                            .foregroundStyle(.orange)
-                            .imageScale(.small)
-                    }
-                }
-                .contentShape(Rectangle())
+        let rowID = "fav:\(favorite.id.uuidString)"
+        let isSelected = model.current.url.standardizedFileURL == favorite.url.standardizedFileURL
+        return HStack(spacing: 7) {
+            if favorite.symbol.hasPrefix("finder:") {
+                Image(nsImage: FinderSidebarIcons.image(named: String(favorite.symbol.dropFirst("finder:".count))))
+                    .resizable()
+                    .frame(width: 16, height: 16)
+            } else if exists {
+                Image(nsImage: FileIconCache.pathIcon(for: favorite.url.path))
+                    .resizable()
+                    .frame(width: 16, height: 16)
+            } else {
+                Image(systemName: favorite.symbol)
+                    .frame(width: 16, height: 16)
+                    .foregroundStyle(.secondary)
             }
-            .buttonStyle(.plain)
-            .help(favorite.url.path)
-
-            Image(systemName: "line.3.horizontal")
-                .font(.caption2)
-                .foregroundStyle(.tertiary)
-                .contentShape(Rectangle())
-                .help("拖移以重新排序")
+            Text(L(favorite.name))
+                .lineLimit(1)
+            Spacer(minLength: 0)
+            if !exists {
+                Image(systemName: "exclamationmark.triangle.fill")
+                    .foregroundStyle(.orange)
+                    .imageScale(.small)
+            }
         }
+        .font(.system(size: 13))
+        .padding(.horizontal, 8)
+        .frame(height: favoriteRowHeight)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(
+            isSelected
+                ? Color.primary.opacity(0.11)
+                : (hoveredRowID == rowID ? Color.primary.opacity(0.05) : Color.clear),
+            in: RoundedRectangle(cornerRadius: 6)
+        )
+        .opacity(draggingFavoriteID == favorite.id ? 0.45 : 1)
+        .contentShape(Rectangle())
+        .onHover { inside in
+            hoveredRowID = inside ? rowID : (hoveredRowID == rowID ? nil : hoveredRowID)
+        }
+        .onTapGesture {
+            model.openSidebarFavorite(favorite, inOther: NSEvent.modifierFlags.contains(.command))
+        }
+        .help(favorite.url.path)
         .contextMenu {
-            Button("编辑或修复收藏…") { editingFavorite = favorite }
-            Button("移除收藏", role: .destructive) { model.removeSidebarFavorite(favorite.id) }
+            Button(L("在新标签页中打开")) { model.openInNewTab(favorite.url) }
+            Divider()
+            Button(L("编辑或修复收藏…")) { editingFavorite = favorite }
+            Button(L("移除收藏"), role: .destructive) { model.removeSidebarFavorite(favorite.id) }
         }
-        .onDrag { model.sidebarFavoriteProvider(for: favorite) }
+        .onDrag {
+            draggingFavoriteID = favorite.id
+            return model.sidebarFavoriteProvider(for: favorite)
+        }
         .onDrop(
             of: favoriteDropTypes,
             delegate: SidebarFavoriteRowDropDelegate(
                 acceptedTypes: favoriteDropTypes,
                 moveTypes: [WorkspaceModel.sidebarFavoriteDrag],
-                rowHeight: 28,
+                rowHeight: favoriteRowHeight,
                 updateTarget: { isTargeted, isAfter in
-                    dropTargetFavorite = isTargeted ? favorite.id : nil
-                    dropAfterFavorite = isAfter
+                    dropTargetFavorite = isTargeted ? favorite.id : (dropTargetFavorite == favorite.id ? nil : dropTargetFavorite)
+                    if isTargeted { dropAfterFavorite = isAfter }
                 },
                 handleDrop: { providers, isAfter in
-                    acceptDrop(
+                    let draggedID = draggingFavoriteID
+                    draggingFavoriteID = nil
+                    if let draggedID,
+                       providers.contains(where: { $0.hasItemConformingToTypeIdentifier(WorkspaceModel.sidebarFavoriteDrag.identifier) }) {
+                        withAnimation(.easeInOut(duration: 0.15)) {
+                            model.moveSidebarFavorite(
+                                draggedID,
+                                toGroup: group,
+                                before: isAfter ? nil : favorite.id,
+                                after: isAfter ? favorite.id : nil
+                            )
+                        }
+                        return true
+                    }
+                    return acceptDrop(
                         providers,
                         in: group,
                         before: isAfter ? nil : favorite.id,
@@ -312,11 +514,9 @@ struct SidebarView: View {
             )
         )
         .overlay(alignment: dropAfterFavorite ? .bottom : .top) {
-            if dropTargetFavorite == favorite.id {
-                Rectangle()
-                    .fill(Color.accentColor)
-                    .frame(height: 2)
-                    .padding(.horizontal, 4)
+            if dropTargetFavorite == favorite.id && draggingFavoriteID != favorite.id {
+                insertionIndicator
+                    .offset(y: dropAfterFavorite ? 1 : -1)
             }
         }
     }
@@ -328,6 +528,7 @@ struct SidebarView: View {
         after afterFavoriteID: UUID? = nil,
         beforeSection: SidebarSection? = nil
     ) -> Bool {
+        draggingFavoriteID = nil
         let validProviders = providers.filter { provider in
             groupDropTypes.contains { provider.hasItemConformingToTypeIdentifier($0.identifier) }
         }
@@ -345,12 +546,14 @@ struct SidebarView: View {
                         return
                     }
                     DispatchQueue.main.async {
-                        model.moveSidebarFavorite(
-                            id,
-                            toGroup: group,
-                            before: favoriteID,
-                            after: afterFavoriteID
-                        )
+                        withAnimation(.easeInOut(duration: 0.15)) {
+                            model.moveSidebarFavorite(
+                                id,
+                                toGroup: group,
+                                before: favoriteID,
+                                after: afterFavoriteID
+                            )
+                        }
                     }
                 }
             } else if provider.hasItemConformingToTypeIdentifier(WorkspaceModel.fileDrag.identifier) {
@@ -380,12 +583,14 @@ struct SidebarView: View {
                         return
                     }
                     DispatchQueue.main.async {
-                        model.moveSidebarFavorite(
-                            url,
-                            toGroup: group,
-                            before: favoriteID,
-                            after: afterFavoriteID
-                        )
+                        withAnimation(.easeInOut(duration: 0.15)) {
+                            model.moveSidebarFavorite(
+                                url,
+                                toGroup: group,
+                                before: favoriteID,
+                                after: afterFavoriteID
+                            )
+                        }
                     }
                 }
             }
@@ -406,7 +611,9 @@ struct SidebarView: View {
                     return
                 }
                 DispatchQueue.main.async {
-                    model.moveSidebarSection(section, before: target)
+                    withAnimation(.easeInOut(duration: 0.15)) {
+                        model.moveSidebarSection(section, before: target)
+                    }
                 }
             }
         }
@@ -428,13 +635,15 @@ struct SidebarView: View {
                 return
             }
             DispatchQueue.main.async {
-                for url in urls where url.isFileURL {
-                    model.moveSidebarFavorite(
-                        url,
-                        toGroup: group,
-                        before: favoriteID,
-                        after: afterFavoriteID
-                    )
+                withAnimation(.easeInOut(duration: 0.15)) {
+                    for url in urls where url.isFileURL {
+                        model.moveSidebarFavorite(
+                            url,
+                            toGroup: group,
+                            before: favoriteID,
+                            after: afterFavoriteID
+                        )
+                    }
                 }
             }
         }
@@ -479,6 +688,7 @@ private struct VolumeSidebarRow: View {
     @EnvironmentObject private var model: WorkspaceModel
     let volume: VolumeInfo
     let finderIconName: String?
+    @State private var hovered = false
 
     init(volume: VolumeInfo, finderIconName: String? = nil) {
         self.volume = volume
@@ -487,28 +697,25 @@ private struct VolumeSidebarRow: View {
 
     private var capacity: Double { Double(max(volume.total, 1)) }
     private var used: Double { Double(max(0, volume.total - volume.free)) }
+    private var isSelected: Bool { model.current.url.standardizedFileURL == volume.url.standardizedFileURL }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 3) {
             HStack(spacing: 6) {
-                Button {
-                    model.openPlace(volume.url, inOther: NSEvent.modifierFlags.contains(.command))
-                } label: {
-                    HStack(spacing: 7) {
-                        if let finderIconName {
-                            Image(nsImage: FinderSidebarIcons.image(named: finderIconName))
-                                .resizable()
-                                .frame(width: 16, height: 16)
-                        } else {
-                            Image(nsImage: FileIconCache.pathIcon(for: volume.url.path))
-                                .resizable()
-                                .frame(width: 16, height: 16)
-                        }
-                        Text(volume.name).lineLimit(1)
+                HStack(spacing: 7) {
+                    if let finderIconName {
+                        Image(nsImage: FinderSidebarIcons.image(named: finderIconName))
+                            .resizable()
+                            .frame(width: 16, height: 16)
+                    } else {
+                        Image(nsImage: FileIconCache.pathIcon(for: volume.url.path))
+                            .resizable()
+                            .frame(width: 16, height: 16)
                     }
+                    Text(volume.name)
+                        .font(.system(size: 13))
+                        .lineLimit(1)
                 }
-                .buttonStyle(.plain)
-                .help(volume.url.path)
                 Spacer(minLength: 0)
                 if volume.readOnly {
                     Image(systemName: "lock.fill")
@@ -537,7 +744,23 @@ private struct VolumeSidebarRow: View {
             }
             .padding(.leading, 23)
         }
-        .padding(.vertical, 2)
+        .padding(.horizontal, 8)
+        .padding(.vertical, 4)
+        .background(
+            isSelected
+                ? Color.primary.opacity(0.11)
+                : (hovered ? Color.primary.opacity(0.05) : Color.clear),
+            in: RoundedRectangle(cornerRadius: 6)
+        )
+        .contentShape(Rectangle())
+        .onHover { hovered = $0 }
+        .onTapGesture {
+            model.openPlace(volume.url, inOther: NSEvent.modifierFlags.contains(.command))
+        }
+        .contextMenu {
+            Button(L("在新标签页中打开")) { model.openInNewTab(volume.url) }
+        }
+        .help(volume.url.path)
     }
 
     private func eject() {
@@ -632,5 +855,93 @@ func tagColor(_ color: TagColor) -> Color {
     case .blue: return .blue
     case .purple: return .purple
     case .gray: return .gray
+    }
+}
+
+@MainActor
+private struct SidebarGroupPopover: View {
+    let group: String
+    let currentFolderName: String
+    let isDefaultGroup: Bool
+    let onAddCurrent: () -> Void
+    let onNewGroup: () -> Void
+    let onRenameGroup: () -> Void
+    let onDeleteGroup: () -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            PopoverActionRow(
+                symbol: "folder.badge.plus",
+                title: L("收藏当前文件夹"),
+                subtitle: currentFolderName,
+                action: onAddCurrent
+            )
+            PopoverActionRow(
+                symbol: "rectangle.stack.badge.plus",
+                title: L("新建收藏夹组…"),
+                action: onNewGroup
+            )
+            if !isDefaultGroup {
+                Divider()
+                    .padding(.vertical, 4)
+                    .padding(.horizontal, 6)
+                PopoverActionRow(
+                    symbol: "pencil",
+                    title: L("重命名分组…"),
+                    action: onRenameGroup
+                )
+                PopoverActionRow(
+                    symbol: "trash",
+                    title: L("删除分组"),
+                    destructive: true,
+                    action: onDeleteGroup
+                )
+            }
+        }
+        .padding(6)
+        .frame(width: 224)
+    }
+}
+
+@MainActor
+private struct PopoverActionRow: View {
+    let symbol: String
+    let title: String
+    var subtitle: String? = nil
+    var destructive = false
+    let action: () -> Void
+    @State private var hovered = false
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 8) {
+                Image(systemName: symbol)
+                    .font(.system(size: 13))
+                    .frame(width: 18)
+                    .foregroundStyle(destructive ? Color.red : (hovered ? Color.white : Color.accentColor))
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(title)
+                        .font(.system(size: 12.5))
+                        .foregroundStyle(destructive && !hovered ? Color.red : (hovered ? Color.white : Color.primary))
+                    if let subtitle, !subtitle.isEmpty {
+                        Text(subtitle)
+                            .font(.system(size: 10.5))
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                            .foregroundStyle(hovered ? Color.white.opacity(0.82) : Color.secondary)
+                    }
+                }
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, 8)
+            .padding(.vertical, 6)
+            .background(
+                hovered ? (destructive ? Color.red : Color.accentColor) : Color.clear,
+                in: RoundedRectangle(cornerRadius: 6)
+            )
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { hovered = $0 }
     }
 }

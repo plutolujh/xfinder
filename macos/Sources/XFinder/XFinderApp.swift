@@ -17,12 +17,14 @@ struct XFinderApp: App {
 @MainActor
 private struct WorkspaceWindow: View {
     @StateObject private var model = WorkspaceModel()
+    @ObservedObject private var localization = AppLocalization.shared
     @SceneStorage("xfinder.window.layout") private var savedLayout: Data?
 
     var body: some View {
         WorkspaceView()
             .environmentObject(model)
             .focusedSceneObject(model)
+            .id(localization.language)
             .onAppear { model.start(restoring: savedLayout) }
             .onChange(of: model.layoutData) { savedLayout = $0 }
     }
@@ -30,137 +32,174 @@ private struct WorkspaceWindow: View {
 
 @MainActor
 struct XFinderCommands: Commands {
-    private static let fallbackVersion = "0.4.0"
+    private static let fallbackVersion = "0.5.0"
     @FocusedObject private var model: WorkspaceModel?
+    @ObservedObject private var localization = AppLocalization.shared
 
     var body: some Commands {
         CommandGroup(replacing: .appInfo) {
-            Button("关于 xfinder") { showAboutPanel() }
-            Button("检查更新…") {
+            Button(L("关于 xfinder")) { showAboutPanel() }
+            Button(L("检查更新…")) {
                 Task { await checkForUpdates() }
+            }
+            Divider()
+            Menu(L("语言")) {
+                Picker(L("语言"), selection: $localization.language) {
+                    ForEach(AppLanguage.allCases) { lang in
+                        Text(lang.menuTitle).tag(lang)
+                    }
+                }
+                .pickerStyle(.inline)
             }
         }
         CommandGroup(after: .newItem) {
-            Button("新建标签页") { model?.current.addTab() }
+            Button(L("新建标签页")) { model?.current.addTab() }
                 .keyboardShortcut("t")
                 .disabled(model == nil)
-            Button("关闭标签页") {
+            Button(L("关闭标签页")) {
                 if let pane = model?.current { pane.closeTab(pane.activeTabID) }
             }
             .keyboardShortcut("w", modifiers: [.command, .shift])
             .disabled((model?.current.tabs.count ?? 0) <= 1)
-            Button("新建文件夹") { model?.create(folder: true) }
+            Button(L("新建文件夹")) { model?.create(folder: true) }
                 .keyboardShortcut("n", modifiers: [.command, .shift])
                 .disabled(model == nil)
-            Button("新建文件") { model?.create(folder: false) }
+            Button(L("新建文件")) { model?.create(folder: false) }
                 .keyboardShortcut("n", modifiers: [.command, .option])
                 .disabled(model == nil)
             Divider()
-            Button("打开") { model?.openSelected() }
+            Button(L("打开")) { model?.openSelected() }
                 .keyboardShortcut("o")
                 .disabled(model == nil)
-            Button("复制副本") { model?.duplicateSelection() }
+            Button(L("复制副本")) { model?.duplicateSelection() }
                 .keyboardShortcut("d")
                 .disabled(model == nil)
-            Button("制作替身") { model?.makeSymlinkSelection() }
+            Button(L("制作替身")) { model?.makeSymlinkSelection() }
                 .disabled(model == nil)
-            Button("压缩为 ZIP") { model?.compressSelection() }
+            Button(L("压缩为 ZIP")) { model?.compressSelection() }
                 .disabled(model == nil)
-            Button("批量重命名…") { model?.startBatchRename() }
+            Button(L("批量重命名…")) { model?.startBatchRename() }
                 .disabled((model?.current.selection.count ?? 0) < 2)
-            Button("复制路径") { model?.copyPaths() }
+            Button(L("复制路径")) { model?.copyPaths() }
                 .keyboardShortcut("c", modifiers: [.command, .shift])
                 .disabled(model == nil)
-            Button("复制为 URL") { model?.copyPaths(asURL: true) }
+            Button(L("复制为 URL")) { model?.copyPaths(asURL: true) }
                 .disabled(model == nil)
-            Button("移到废纸篓") { model?.trashSelection() }
+            Button(L("移到废纸篓")) { model?.trashSelection() }
                 .keyboardShortcut(.delete)
                 .disabled(model == nil)
-            Button("在终端中打开") {
+            Button(L("在终端中打开")) {
                 if let model { model.openTerminal(at: model.current.url) }
             }
             .keyboardShortcut("t", modifiers: [.command, .shift])
             .disabled(model == nil)
         }
         CommandGroup(replacing: .undoRedo) {
-            Button(model?.undoStack.undoTitle ?? "撤销") { model?.undoLastAction() }
+            Button(model?.undoStack.undoTitle ?? L("撤销")) { model?.undoLastAction() }
                 .keyboardShortcut("z")
                 .disabled(!(model?.undoStack.canUndo ?? false))
-            Button(model?.undoStack.redoTitle ?? "重做") { model?.redoLastAction() }
+            Button(model?.undoStack.redoTitle ?? L("重做")) { model?.redoLastAction() }
                 .keyboardShortcut("z", modifiers: [.command, .shift])
                 .disabled(!(model?.undoStack.canRedo ?? false))
         }
         CommandGroup(after: .pasteboard) {
             Divider()
-            Button("复制到另一栏") { model?.sendToOther(.copy) }
+            Button(L("复制到另一栏")) { model?.sendToOther(.copy) }
                 .keyboardShortcut(.rightArrow, modifiers: [.command, .shift])
                 .disabled((model?.paneCount ?? 0) < 2)
-            Button("移动到另一栏") { model?.sendToOther(.move) }
+            Button(L("移动到另一栏")) { model?.sendToOther(.move) }
                 .keyboardShortcut(.rightArrow, modifiers: [.command, .shift, .option])
                 .disabled((model?.paneCount ?? 0) < 2)
         }
-        CommandMenu("显示") {
+        CommandMenu(L("显示")) {
             if let model {
-                Button("作为图标") { model.current.view = "icon" }.keyboardShortcut("1")
-                Button("作为列表") { model.current.view = "list" }.keyboardShortcut("2")
-                Button("显示视图选项") { model.showViewOptions = true }.keyboardShortcut("j")
+                Button(L("作为图标")) { model.current.view = "icon" }.keyboardShortcut("1")
+                Button(L("作为列表")) { model.current.view = "list" }.keyboardShortcut("2")
+                Button(L("作为分栏")) { model.current.view = "column" }.keyboardShortcut("3")
+                Button(L("作为画廊")) { model.current.view = "gallery" }.keyboardShortcut("4")
+                Button(L("显示视图选项")) { model.showViewOptions = true }.keyboardShortcut("j")
                 Divider()
-                Button("自定工具栏…") {
+                Button(L("自定工具栏…")) {
                     NSApp.keyWindow?.runToolbarCustomizationPalette(nil)
                 }
-                Button(model.showToolbar ? "隐藏工具栏" : "显示工具栏") { model.showToolbar.toggle(); model.save() }
+                Button(model.showToolbar ? L("隐藏工具栏") : L("显示工具栏")) { model.showToolbar.toggle(); model.save() }
                     .keyboardShortcut("t", modifiers: [.command, .option])
-                Button(model.showSidebar ? "隐藏边栏" : "显示边栏") { model.showSidebar.toggle(); model.save() }
+                Button(model.showSidebar ? L("隐藏边栏") : L("显示边栏")) { model.showSidebar.toggle(); model.save() }
                     .keyboardShortcut("s", modifiers: [.command, .option])
-                Button(model.showPathBar ? "隐藏路径栏" : "显示路径栏") { model.showPathBar.toggle(); model.save() }
+                Button(model.showPathBar ? L("隐藏路径栏") : L("显示路径栏")) { model.showPathBar.toggle(); model.save() }
                     .keyboardShortcut("p", modifiers: [.command, .option])
-                Button(model.showStatus ? "隐藏状态栏" : "显示状态栏") { model.showStatus.toggle(); model.save() }
-                Button(model.showInspector ? "隐藏检查器" : "显示检查器") { model.showInspector.toggle(); model.save() }
+                Button(model.showStatus ? L("隐藏状态栏") : L("显示状态栏")) { model.showStatus.toggle(); model.save() }
+                Button(model.showInspector ? L("隐藏检查器") : L("显示检查器")) { model.showInspector.toggle(); model.save() }
                     .keyboardShortcut("i")
-                Button(model.current.showHidden ? "隐藏隐藏文件" : "显示隐藏文件") { model.current.showHidden.toggle() }
+                Button(model.showDropStack ? L("隐藏暂存篮") : L("显示暂存篮")) { model.showDropStack.toggle(); model.save() }
+                    .keyboardShortcut("d", modifiers: [.command, .option])
+                Button(L("显示活动日志…")) { model.showActivityLog = true }
+                    .keyboardShortcut("a", modifiers: [.command, .option])
+                Button(model.current.showHidden ? L("隐藏隐藏文件") : L("显示隐藏文件")) { model.current.showHidden.toggle() }
                     .keyboardShortcut(".", modifiers: [.command, .shift])
                 Divider()
-                Button("交换目录栏") { model.swap() }.disabled(model.paneCount < 2)
-                Button("把另一栏同步到此栏路径") { model.syncOther() }.disabled(model.paneCount < 2)
-                Button("比较目录") { model.compareOther() }.disabled(model.paneCount < 2)
-                Button("刷新目录") { model.reloadAll() }.keyboardShortcut("r")
+                Button(L("克隆当前目录栏")) { model.cloneCurrentPane() }
+                Button(L("交换目录栏")) { model.swap() }.disabled(model.paneCount < 2)
+                Button(model.syncBrowsing ? L("关闭同步浏览") : L("开启同步浏览")) { model.toggleSyncBrowsing() }
+                    .keyboardShortcut("s", modifiers: [.command, .shift])
+                    .disabled(model.paneCount < 2)
+                Button(L("把另一栏同步到此栏路径")) { model.syncOther() }.disabled(model.paneCount < 2)
+                Button(L("比较目录")) { model.compareOther() }.disabled(model.paneCount < 2)
+                Button(model.splitOrientation == .vertical ? L("切换为上下分栏") : L("切换为左右分栏")) {
+                    model.toggleSplitOrientation()
+                }
+                .disabled(model.paneCount < 2)
+                Button(L("分析目录占用空间…")) { model.analyzeDiskUsage() }
+                    .keyboardShortcut("u", modifiers: [.command, .shift])
+                Button(L("刷新目录")) { model.reloadAll() }.keyboardShortcut("r")
             }
         }
-        CommandMenu("前往") {
+        CommandMenu(L("前往")) {
             if let model {
-                Button("编辑路径") { model.editPath() }.keyboardShortcut("l")
-                Button("前往文件夹") { model.editPath() }.keyboardShortcut("g", modifiers: [.command, .shift])
-                Button("上一级") { model.current.goUp() }.keyboardShortcut(.upArrow)
-                Button("后退") { model.current.back() }.keyboardShortcut("[")
-                Button("前进") { model.current.forward() }.keyboardShortcut("]")
-                Button("前往链接目标") { model.followTarget() }.keyboardShortcut(.rightArrow)
+                Button(L("快速打开…")) { model.showQuickOpen = true }.keyboardShortcut("o", modifiers: [.command, .shift])
+                Button(L("编辑路径")) { model.editPath() }.keyboardShortcut("l")
+                Button(L("前往文件夹")) { model.editPath() }.keyboardShortcut("g", modifiers: [.command, .shift])
+                Button(L("上一级")) { model.current.goUp() }.keyboardShortcut(.upArrow)
+                Button(L("后退")) { model.current.back() }.keyboardShortcut("[")
+                Button(L("前进")) { model.current.forward() }.keyboardShortcut("]")
+                Button(L("前往链接目标")) { model.followTarget() }.keyboardShortcut(.rightArrow)
                 Divider()
-                Button("电脑") { model.openPlace(URL(fileURLWithPath: "/")) }
+                Button(L("电脑")) { model.openPlace(URL(fileURLWithPath: "/")) }
                 ForEach(model.favorites) { place in
-                    Button(place.name) { model.openPlace(place.url) }
+                    Button(L(place.name)) { model.openPlace(place.url) }
                 }
             }
         }
         CommandGroup(after: .windowArrangement) {
             if let model {
-                Button("切换下一个标签页") { model.current.nextTab() }
+                Button(L("切换下一个标签页")) { model.current.nextTab() }
                     .keyboardShortcut(.tab, modifiers: [.control])
                     .disabled(model.current.tabs.count <= 1)
                 Divider()
-                Button("添加目录栏") { model.addPane() }.keyboardShortcut("=", modifiers: [.command, .option])
-                Button("关闭当前目录栏") { model.closePane() }
+                Button(L("添加目录栏")) { model.addPane() }.keyboardShortcut("=", modifiers: [.command, .option])
+                Button(L("关闭当前目录栏")) { model.closePane() }
                     .keyboardShortcut("-", modifiers: [.command, .option])
                     .disabled(model.paneCount <= 1)
-                Button("聚焦左侧目录栏") { model.focus(model.active - 1) }
+                Button(L("聚焦左侧目录栏")) { model.focus(model.active - 1) }
                     .keyboardShortcut(.leftArrow, modifiers: [.command, .control])
                     .disabled(model.active == 0)
-                Button("聚焦右侧目录栏") { model.focus(model.active + 1) }
+                Button(L("聚焦右侧目录栏")) { model.focus(model.active + 1) }
                     .keyboardShortcut(.rightArrow, modifiers: [.command, .control])
                     .disabled(model.active >= model.paneCount - 1)
+                Divider()
+                Menu(L("工作区预设")) {
+                    if !model.presetStore.presets.isEmpty {
+                        ForEach(model.presetStore.presets) { preset in
+                            Button(preset.name) { model.applyWorkspacePreset(preset) }
+                        }
+                        Divider()
+                    }
+                    Button(L("管理 / 保存工作区预设…")) { model.showWorkspacePresets = true }
+                }
             }
         }
         CommandGroup(after: .help) {
-            Button("xfinder 快捷键") {
+            Button(L("xfinder 快捷键")) {
                 NotificationCenter.default.post(name: .xfinderAbout, object: model)
             }
             .disabled(model == nil)
@@ -173,14 +212,24 @@ struct XFinderCommands: Commands {
         let build = info["CFBundleVersion"] as? String ?? "1"
         let creditsFont = NSFont.systemFont(ofSize: NSFont.smallSystemFontSize)
         let credits = NSMutableAttributedString(
-            string: """
-            macOS 原生文件工作台
+            string: L(
+                """
+                macOS 原生文件工作台
 
-            多目录栏浏览与文件管理，支持目录比较、Finder 标签和 Quick Look 空格预览。
+                多目录栏浏览与文件管理，支持目录比较、Finder 标签和 Quick Look 空格预览。
 
-            需要 macOS 13 或更高版本。
-            项目主页：
-            """,
+                需要 macOS 13 或更高版本。
+                项目主页：
+                """,
+                """
+                Native macOS File Workspace
+
+                Multi-pane file management with directory comparison, Finder tags, and Quick Look previews.
+
+                Requires macOS 13 or later.
+                Project Home:
+                """
+            ),
             attributes: [.font: creditsFont]
         )
         let repositoryURL = URL(string: "https://github.com/plutolujh/xfinder")!
@@ -188,7 +237,7 @@ struct XFinderCommands: Commands {
             string: repositoryURL.absoluteString,
             attributes: [.font: creditsFont, .link: repositoryURL]
         ))
-        credits.append(NSAttributedString(string: "\nMIT 许可证", attributes: [.font: creditsFont]))
+        credits.append(NSAttributedString(string: L("\nMIT 许可证", "\nMIT License"), attributes: [.font: creditsFont]))
 
         NSApp.orderFrontStandardAboutPanel(options: [
             .applicationName: "xfinder",
@@ -205,23 +254,23 @@ struct XFinderCommands: Commands {
             let release = try await UpdateChecker.latestRelease()
             guard UpdateChecker.isNewerVersion(release.tagName, than: currentVersion) else {
                 showUpdateAlert(
-                    title: "已是最新版本",
-                    message: "当前版本：\(currentVersion)\n最新正式版：\(release.tagName)"
+                    title: L("已是最新版本"),
+                    message: L("当前版本：\(currentVersion)\n最新正式版：\(release.tagName)", "Current version: \(currentVersion)\nLatest release: \(release.tagName)")
                 )
                 return
             }
 
             let alert = NSAlert()
-            alert.messageText = "发现新版本 \(release.tagName)"
-            alert.informativeText = "当前版本：\(currentVersion)\n是否打开 GitHub Release 页面查看更新内容并下载？"
-            alert.addButton(withTitle: "打开 Release 页面")
-            alert.addButton(withTitle: "稍后")
+            alert.messageText = L("发现新版本 \(release.tagName)", "New Version Available: \(release.tagName)")
+            alert.informativeText = L("当前版本：\(currentVersion)\n是否打开 GitHub Release 页面查看更新内容并下载？", "Current version: \(currentVersion)\nOpen the GitHub Release page to view changes and download?")
+            alert.addButton(withTitle: L("打开 Release 页面"))
+            alert.addButton(withTitle: L("稍后"))
             if alert.runModal() == .alertFirstButtonReturn,
                !NSWorkspace.shared.open(release.htmlURL) {
-                showUpdateAlert(title: "无法打开页面", message: release.htmlURL.absoluteString)
+                showUpdateAlert(title: L("无法打开页面", "Unable to Open Page"), message: release.htmlURL.absoluteString)
             }
         } catch {
-            showUpdateAlert(title: "检查更新失败", message: error.localizedDescription)
+            showUpdateAlert(title: L("检查更新失败"), message: error.localizedDescription)
         }
     }
 
@@ -229,7 +278,7 @@ struct XFinderCommands: Commands {
         let alert = NSAlert()
         alert.messageText = title
         alert.informativeText = message
-        alert.addButton(withTitle: "好")
+        alert.addButton(withTitle: L("好"))
         alert.runModal()
     }
 }

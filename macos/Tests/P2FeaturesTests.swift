@@ -116,4 +116,27 @@ final class P2FeaturesTests: XCTestCase {
         try FileService.setLocked(false, of: file)
         XCTAssertFalse(FileService.isLocked(file))
     }
+
+    func testAppPackageCalculatesNonZeroBundleSizeAsynchronously() async throws {
+        let fm = FileManager.default
+        let root = fm.temporaryDirectory.appendingPathComponent("xfinder-p2-pkg-\(UUID().uuidString)", isDirectory: true)
+        let appBundle = root.appendingPathComponent("Sample.app/Contents/MacOS", isDirectory: true)
+        try fm.createDirectory(at: appBundle, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: root) }
+
+        let payload = Data(repeating: 0x41, count: 4096)
+        try payload.write(to: appBundle.appendingPathComponent("Sample"))
+
+        let pane = PaneModel(url: root)
+        pane.reload()
+
+        let deadline = Date().addingTimeInterval(3)
+        while (pane.visible.first?.size ?? -1) <= 0 && Date() < deadline {
+            try await Task.sleep(nanoseconds: 25_000_000)
+        }
+        let appEntry = try XCTUnwrap(pane.visible.first { $0.name == "Sample.app" })
+        XCTAssertTrue(appEntry.isPackage)
+        XCTAssertFalse(appEntry.isDirectory)
+        XCTAssertGreaterThanOrEqual(appEntry.size, 4096)
+    }
 }

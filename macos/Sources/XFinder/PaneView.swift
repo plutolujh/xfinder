@@ -21,7 +21,7 @@ struct PaneView: View {
             }
             if model.showPathBar || pane.editingPath { PathBar(pane: pane, index: index) }
             HStack(spacing: 6) {
-                TextField("筛选此目录", text: $pane.filter)
+                TextField(L("筛选此目录"), text: $pane.filter)
                     .textFieldStyle(.roundedBorder)
                     .focused($filterFocused)
                     .onChange(of: pane.filterFocus) { _ in filterFocused = true }
@@ -35,49 +35,49 @@ struct PaneView: View {
                             model.searchCurrent()
                         }
                     }
-                Toggle("含内容", isOn: $pane.searchIncludeContent)
+                Toggle(L("含内容"), isOn: $pane.searchIncludeContent)
                     .toggleStyle(.checkbox)
                     .controlSize(.small)
-                    .help("使用 Spotlight 搜索文件内容")
-                Button("搜索") { model.focus(index); model.searchCurrent() }
-                if pane.searchHits != nil { Button("清除搜索") { pane.clearSearch() } }
+                    .help(L("使用 Spotlight 搜索文件内容"))
+                Button(L("搜索")) { model.focus(index); model.searchCurrent() }
+                if pane.searchHits != nil { Button(L("清除搜索")) { pane.clearSearch() } }
             }
             .padding(.horizontal, 8)
             .padding(.vertical, 5)
             if pane.url.standardizedFileURL == FileService.home.appendingPathComponent(".Trash").standardizedFileURL {
                 HStack(spacing: 8) {
-                    Text("废纸篓").font(.caption.weight(.medium)).foregroundStyle(.secondary)
+                    Text(L("废纸篓")).font(.caption.weight(.medium)).foregroundStyle(.secondary)
                     Spacer(minLength: 0)
                     let selectedURLs = pane.selectedEntries.map(\.url)
                     if selectedURLs.contains(where: { model.trashedOriginals[$0.standardizedFileURL] != nil }) {
-                        Button("放回原处") {
+                        Button(L("放回原处")) {
                             model.putBackFromTrash(selectedURLs)
                         }
                         .controlSize(.small)
                     }
-                    Button("清倒废纸篓…") { confirmEmptyTrash = true }
+                    Button(L("清倒废纸篓…")) { confirmEmptyTrash = true }
                         .controlSize(.small)
                         .disabled(pane.visible.isEmpty)
                 }
                 .padding(.horizontal, 10)
                 .padding(.vertical, 5)
                 .background(.bar)
-                .alert("确认清倒废纸篓？", isPresented: $confirmEmptyTrash) {
-                    Button("取消", role: .cancel) {}
-                    Button("清倒", role: .destructive) { model.emptyTrash() }
+                .alert(L("确认清倒废纸篓？"), isPresented: $confirmEmptyTrash) {
+                    Button(L("取消"), role: .cancel) {}
+                    Button(L("清倒"), role: .destructive) { model.emptyTrash() }
                 } message: {
-                    Text("废纸篓中的项目将被永久删除，无法撤销。")
+                    Text(L("废纸篓中的项目将被永久删除，无法撤销。"))
                 }
             }
             Group {
                 if let error = pane.error {
                     VStack(spacing: 8) {
                         Text(error).font(.headline)
-                        Text("可以返回上一级，或重新输入路径。")
+                        Text(L("可以返回上一级，或重新输入路径。"))
                             .foregroundStyle(.secondary)
                         HStack {
-                            Button("返回上一级") { pane.goUp() }
-                            Button("编辑路径") {
+                            Button(L("返回上一级")) { pane.goUp() }
+                            Button(L("编辑路径")) {
                                 model.editPath(in: pane)
                             }
                         }
@@ -85,14 +85,14 @@ struct PaneView: View {
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .contentShape(Rectangle())
                 } else if pane.loading && pane.visible.isEmpty {
-                    ProgressView("正在读取目录").controlSize(.small)
+                    ProgressView(L("正在读取目录")).controlSize(.small)
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                         .contentShape(Rectangle())
                 } else if pane.visible.isEmpty {
                     VStack(spacing: 6) {
-                        Text(pane.filter.isEmpty ? "此文件夹是空的" : "没有符合筛选的项目")
+                        Text(pane.filter.isEmpty ? L("此文件夹是空的") : L("没有符合筛选的项目"))
                             .font(.headline)
-                        Text(pane.filter.isEmpty ? "可以从另一栏复制文件过来。" : "地址栏路径没有改变。")
+                        Text(pane.filter.isEmpty ? L("可以从另一栏复制文件过来。") : L("地址栏路径没有改变。"))
                             .foregroundStyle(.secondary)
                     }
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -100,6 +100,10 @@ struct PaneView: View {
                 } else if pane.view == "icon" && pane.searchHits == nil {
                     iconGrid
                         .contentShape(Rectangle())
+                } else if pane.view == "column" && pane.searchHits == nil {
+                    ColumnBrowserView(pane: pane, index: index)
+                } else if pane.view == "gallery" && pane.searchHits == nil {
+                    GalleryBrowserView(pane: pane, index: index)
                 } else {
                     listBody
                         .contentShape(Rectangle())
@@ -211,6 +215,10 @@ struct PaneView: View {
             loadApplications: entry.isDirectory ? { [] } : { model.applications(for: entry.url) },
             onTap: { handleEntryTap(entry) },
             onOpen: { model.open(entry, in: pane) },
+            onOpenInNewTab: entry.isDirectory ? {
+                let target = entry.targetPath.map { URL(fileURLWithPath: $0) } ?? entry.url
+                model.openInNewTab(target, in: pane)
+            } : nil,
             onOpenWith: { appURL in
                 ensureSelected(entry)
                 model.open(pane.selectedEntries.map(\.url), withApplication: appURL)
@@ -232,6 +240,10 @@ struct PaneView: View {
             onExtract: FileService.isExtractableArchive(entry.url) ? {
                 model.focus(pane)
                 model.extractArchive(entry.url)
+            } : nil,
+            onBrowseArchive: FileService.isExtractableArchive(entry.url) ? {
+                model.focus(pane)
+                model.browseArchive(entry.url)
             } : nil,
             onToggleTag: { color in
                 ensureSelected(entry)
@@ -358,7 +370,7 @@ struct PaneView: View {
                             }
                         }
                     }
-                    Text(entry.name)
+                    Text(entry.displayName)
                         .font(.caption)
                         .lineLimit(2)
                         .multilineTextAlignment(.center)
@@ -383,9 +395,15 @@ struct PaneView: View {
         .onTapGesture { handleEntryTap(entry) }
         .onDrag { model.fileProvider(for: entry, in: pane) }
         .contextMenu {
-            Button("打开") { model.open(entry, in: pane) }
+            Button(L("打开")) { model.open(entry, in: pane) }
+            if entry.isDirectory {
+                Button(L("在新标签页中打开")) {
+                    let target = entry.targetPath.map { URL(fileURLWithPath: $0) } ?? entry.url
+                    model.openInNewTab(target, in: pane)
+                }
+            }
             if entry.isPackage {
-                Button("显示包内容") {
+                Button(L("显示包内容")) {
                     let target = entry.targetPath.map { URL(fileURLWithPath: $0) } ?? entry.url
                     model.focus(pane)
                     pane.navigate(target)
@@ -394,7 +412,7 @@ struct PaneView: View {
             if !entry.isDirectory && !entry.isPackage {
                 let apps = model.applications(for: entry.url)
                 if !apps.isEmpty {
-                    Menu("打开方式") {
+                    Menu(L("打开方式")) {
                         ForEach(apps, id: \.self) { appURL in
                             Button(appURL.deletingPathExtension().lastPathComponent) {
                                 ensureSelected(entry)
@@ -404,42 +422,47 @@ struct PaneView: View {
                     }
                 }
             }
-            Button("复制副本") { ensureSelected(entry); model.duplicateSelection() }
-            Button("制作替身") { ensureSelected(entry); model.makeSymlinkSelection() }
-            Button("压缩为 ZIP") { ensureSelected(entry); model.compressSelection() }
+            Button(L("复制副本")) { ensureSelected(entry); model.duplicateSelection() }
+            Button(L("制作替身")) { ensureSelected(entry); model.makeSymlinkSelection() }
+            Button(L("压缩为 ZIP")) { ensureSelected(entry); model.compressSelection() }
             if FileService.isExtractableArchive(entry.url) {
-                Button("解压到此位置") { model.focus(pane); model.extractArchive(entry.url) }
+                Button(L("解压到此位置")) { model.focus(pane); model.extractArchive(entry.url) }
+                Button(L("浏览归档内容…")) { model.focus(pane); model.browseArchive(entry.url) }
             }
             Divider()
-            Menu("标签") {
+            Menu(L("标签")) {
                 ForEach(TagColor.allCases, id: \.self) { color in
                     Button {
                         ensureSelected(entry)
                         model.toggleQuickTag(color)
                     } label: {
                         Label {
-                            Text(color.displayName)
+                            Text(L(color.displayName))
                         } icon: {
                             Image(nsImage: TagColorSwatch.image(for: color))
                         }
                     }
                 }
                 Divider()
-                Button("编辑标签…") { ensureSelected(entry); model.editTags() }
+                Button(L("编辑标签…")) { ensureSelected(entry); model.editTags() }
             }
-            Button("复制路径") { model.copyPaths([entry.url]) }
-            Button("快速查看") { model.preview([entry.url]) }
+            Button(L("复制路径")) { model.copyPaths([entry.url]) }
+            Button(L("加入暂存篮")) {
+                ensureSelected(entry)
+                model.addToDropStack(pane.selectedEntries.map(\.url))
+            }
+            Button(L("快速查看")) { model.preview([entry.url]) }
             if pane.selection.count >= 2 && pane.selection.contains(entry.url) {
-                Button("批量重命名…") { model.focus(pane); model.startBatchRename() }
+                Button(L("批量重命名…")) { model.focus(pane); model.startBatchRename() }
             } else {
-                Button("重新命名") {
+                Button(L("重新命名")) {
                     model.focus(pane)
                     pane.selection = [entry.url]
                     pane.renameText = entry.name
                     pane.renaming = entry.url
                 }
             }
-            Button("移到废纸篓") { ensureSelected(entry); model.trashSelection() }
+            Button(L("移到废纸篓")) { ensureSelected(entry); model.trashSelection() }
         }
 
         if entry.isDirectory {
@@ -655,6 +678,7 @@ struct FileRow: View {
     let loadApplications: () -> [URL]
     let onTap: () -> Void
     let onOpen: () -> Void
+    var onOpenInNewTab: (() -> Void)? = nil
     let onOpenWith: (URL) -> Void
     let onCopyPath: () -> Void
     let onCopyURL: () -> Void
@@ -662,6 +686,7 @@ struct FileRow: View {
     let onMakeSymlink: () -> Void
     let onCompress: () -> Void
     let onExtract: (() -> Void)?
+    var onBrowseArchive: (() -> Void)? = nil
     let onToggleTag: (TagColor) -> Void
     let onEditTags: () -> Void
     let onSendToOther: (TransferOp) -> Void
@@ -729,7 +754,7 @@ struct FileRow: View {
                 Text(entry.modified.formatted(date: .abbreviated, time: .shortened))
                     .frame(width: dateColumnWidth, alignment: .leading)
                     .foregroundStyle(.secondary)
-                Text(entry.isDirectory && entry.targetPath == nil ? "目录" : FileService.formatBytes(entry.size))
+                Text(entry.isDirectory && entry.targetPath == nil ? "目录" : (entry.isPackage && entry.size < 0 ? "—" : FileService.formatBytes(entry.size)))
                     .frame(width: sizeColumnWidth, alignment: .trailing)
                     .foregroundStyle(.secondary)
                     .monospacedDigit()
@@ -746,6 +771,9 @@ struct FileRow: View {
         .onHover { hovered = $0 }
         .contextMenu {
             Button("打开", action: onOpen)
+            if let onOpenInNewTab {
+                Button("在新标签页中打开", action: onOpenInNewTab)
+            }
             let apps = loadApplications()
             if !apps.isEmpty {
                 Menu("打开方式") {
@@ -761,6 +789,7 @@ struct FileRow: View {
             Button("压缩为 ZIP", action: onCompress)
             if let onExtract {
                 Button("解压到此位置", action: onExtract)
+                if let onBrowseArchive { Button("浏览归档内容…", action: onBrowseArchive) }
             }
             Divider()
             Menu("标签") {

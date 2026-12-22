@@ -20,8 +20,12 @@ final class WorkspaceUndoStack: ObservableObject {
 
     var canUndo: Bool { !undoStack.isEmpty }
     var canRedo: Bool { !redoStack.isEmpty }
-    var undoTitle: String { undoStack.last.map { "撤销\($0.label)" } ?? "撤销" }
-    var redoTitle: String { redoStack.last.map { "重做\($0.label)" } ?? "重做" }
+    var undoTitle: String {
+        undoStack.last.map { L("撤销\($0.label)", "Undo \(L($0.label))") } ?? L("撤销")
+    }
+    var redoTitle: String {
+        redoStack.last.map { L("重做\($0.label)", "Redo \(L($0.label))") } ?? L("重做")
+    }
 
     func record(_ action: FileUndoAction, label: String) {
         undoStack.append(UndoRecord(label: label, action: action))

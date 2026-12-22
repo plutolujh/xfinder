@@ -157,7 +157,7 @@ struct OutlineFileListView: NSViewRepresentable {
             }
 
             let nameCol = NSTableColumn(identifier: Self.colName)
-            nameCol.title = "名称"
+            nameCol.title = L("名称")
             nameCol.minWidth = 140
             nameCol.width = 240
             nameCol.resizingMask = [.autoresizingMask, .userResizingMask]
@@ -167,7 +167,7 @@ struct OutlineFileListView: NSViewRepresentable {
 
             if isSearchMode {
                 let pathCol = NSTableColumn(identifier: Self.colPath)
-                pathCol.title = "路径"
+                pathCol.title = L("路径")
                 pathCol.minWidth = 120
                 pathCol.width = 240
                 pathCol.resizingMask = [.autoresizingMask, .userResizingMask]
@@ -377,6 +377,41 @@ struct OutlineFileListView: NSViewRepresentable {
                 }
                 self.pane.registerNestedEntries(loaded)
                 outlineView.reloadItem(node, reloadChildren: true)
+                self.computeNestedPackageSizes(for: childNodes, in: outlineView)
+            }
+        }
+
+        private func computeNestedPackageSizes(for nodes: [OutlineNode], in outlineView: NSOutlineView) {
+            let pending = nodes.filter { $0.entry.isPackage && $0.entry.size < 0 }
+            guard !pending.isEmpty else { return }
+            Task { [weak self, weak outlineView] in
+                for child in pending {
+                    if Task.isCancelled { return }
+                    let entry = child.entry
+                    let target = entry.targetPath.map { URL(fileURLWithPath: $0) } ?? entry.url
+                    let size = await Task.detached(priority: .utility) {
+                        (try? FileService.packageSize(at: target, modified: entry.modified)) ?? 0
+                    }.value
+                    guard let self, let outlineView, !Task.isCancelled else { return }
+                    let updated = FileEntry(
+                        url: entry.url,
+                        name: entry.name,
+                        displayName: entry.displayName,
+                        isDirectory: entry.isDirectory,
+                        isPackage: entry.isPackage,
+                        isSymlink: entry.isSymlink,
+                        targetPath: entry.targetPath,
+                        size: size,
+                        modified: entry.modified,
+                        created: entry.created,
+                        kind: entry.kind,
+                        hidden: entry.hidden,
+                        tags: entry.tags
+                    )
+                    child.entry = updated
+                    self.pane.registerNestedEntries([updated])
+                    outlineView.reloadItem(child)
+                }
             }
         }
 
@@ -565,7 +600,13 @@ struct OutlineFileListView: NSViewRepresentable {
                 tf.textColor = .secondaryLabelColor
                 tf.alignment = .left
             case Self.colSize:
-                tf.stringValue = (entry.isDirectory && entry.targetPath == nil) ? "目录" : FileService.formatBytes(entry.size)
+                if entry.isDirectory && entry.targetPath == nil {
+                    tf.stringValue = "目录"
+                } else if entry.isPackage && entry.size < 0 {
+                    tf.stringValue = "—"
+                } else {
+                    tf.stringValue = FileService.formatBytes(entry.size)
+                }
                 tf.font = .monospacedDigitSystemFont(ofSize: 12, weight: .regular)
                 tf.textColor = .secondaryLabelColor
                 tf.alignment = .right
@@ -673,10 +714,10 @@ struct OutlineFileListView: NSViewRepresentable {
             guard let outline = outlineView else { return }
             let row = outline.clickedRow
             guard row >= 0, let node = outline.item(atRow: row) as? OutlineNode else {
-                menu.addItem(makeItem("新建文件夹", action: #selector(ctxNewFolder)))
-                menu.addItem(makeItem("新建文件", action: #selector(ctxNewFile)))
+                menu.addItem(makeItem(L("新建文件夹"), action: #selector(ctxNewFolder)))
+                menu.addItem(makeItem(L("新建文件"), action: #selector(ctxNewFile)))
                 menu.addItem(.separator())
-                menu.addItem(makeItem("在终端中打开", action: #selector(ctxOpenTerminalHere)))
+                menu.addItem(makeItem(L("在终端中打开"), action: #selector(ctxOpenTerminalHere)))
                 return
             }
 
@@ -687,14 +728,17 @@ struct OutlineFileListView: NSViewRepresentable {
             }
             model.focus(index)
 
-            menu.addItem(makeItem("打开", action: #selector(ctxOpen(_:)), object: entry))
+            menu.addItem(makeItem(L("打开"), action: #selector(ctxOpen(_:)), object: entry))
+            if entry.isDirectory {
+                menu.addItem(makeItem(L("在新标签页中打开"), action: #selector(ctxOpenInNewTab(_:)), object: entry))
+            }
             if entry.isPackage {
-                menu.addItem(makeItem("显示包内容", action: #selector(ctxShowPackageContents(_:)), object: entry))
+                menu.addItem(makeItem(L("显示包内容"), action: #selector(ctxShowPackageContents(_:)), object: entry))
             }
             if !entry.isDirectory && !entry.isPackage {
                 let apps = model.applications(for: entry.url)
                 if !apps.isEmpty {
-                    let openWithItem = NSMenuItem(title: "打开方式", action: nil, keyEquivalent: "")
+                    let openWithItem = NSMenuItem(title: L("打开方式"), action: nil, keyEquivalent: "")
                     let sub = NSMenu()
                     for appURL in apps {
                         sub.addItem(makeItem(appURL.deletingPathExtension().lastPathComponent, action: #selector(ctxOpenWith(_:)), object: appURL))
@@ -704,25 +748,26 @@ struct OutlineFileListView: NSViewRepresentable {
                 }
             }
             if pane.searchHits != nil {
-                menu.addItem(makeItem("在所在文件夹中显示", action: #selector(ctxReveal(_:)), object: entry.url))
+                menu.addItem(makeItem(L("在所在文件夹中显示"), action: #selector(ctxReveal(_:)), object: entry.url))
             }
-            menu.addItem(makeItem("复制副本", action: #selector(ctxDuplicate)))
-            menu.addItem(makeItem("制作替身", action: #selector(ctxMakeSymlink)))
-            menu.addItem(makeItem("压缩为 ZIP", action: #selector(ctxCompress)))
+            menu.addItem(makeItem(L("复制副本"), action: #selector(ctxDuplicate)))
+            menu.addItem(makeItem(L("制作替身"), action: #selector(ctxMakeSymlink)))
+            menu.addItem(makeItem(L("压缩为 ZIP"), action: #selector(ctxCompress)))
             if FileService.isExtractableArchive(entry.url) {
-                menu.addItem(makeItem("解压到此位置", action: #selector(ctxExtract(_:)), object: entry.url))
+                menu.addItem(makeItem(L("浏览归档内容…"), action: #selector(ctxBrowseArchive(_:)), object: entry.url))
+                menu.addItem(makeItem(L("解压到此位置"), action: #selector(ctxExtract(_:)), object: entry.url))
             }
 
             let targetURLs = pane.selection.contains(entry.url) && !pane.selection.isEmpty
                 ? Array(pane.selection)
                 : [entry.url]
             menu.addItem(.separator())
-            let tagMenuItem = NSMenuItem(title: "标签", action: nil, keyEquivalent: "")
+            let tagMenuItem = NSMenuItem(title: L("标签"), action: nil, keyEquivalent: "")
             let tagSub = NSMenu()
             let existingTagNames = Set(entry.tags.map(\.name))
             for color in TagColor.allCases {
                 let item = makeItem(
-                    color.displayName,
+                    L(color.displayName),
                     action: #selector(ctxToggleTag(_:)),
                     object: (color, targetURLs)
                 )
@@ -733,27 +778,28 @@ struct OutlineFileListView: NSViewRepresentable {
                 tagSub.addItem(item)
             }
             tagSub.addItem(.separator())
-            tagSub.addItem(makeItem("编辑标签…", action: #selector(ctxEditTags(_:)), object: targetURLs))
+            tagSub.addItem(makeItem(L("编辑标签…"), action: #selector(ctxEditTags(_:)), object: targetURLs))
             tagMenuItem.submenu = tagSub
             menu.addItem(tagMenuItem)
 
-            menu.addItem(makeItem("复制路径", action: #selector(ctxCopyPaths)))
-            menu.addItem(makeItem("复制为 URL", action: #selector(ctxCopyURLs)))
+            menu.addItem(makeItem(L("复制路径"), action: #selector(ctxCopyPaths)))
+            menu.addItem(makeItem(L("复制为 URL"), action: #selector(ctxCopyURLs)))
+            menu.addItem(makeItem(L("加入暂存篮"), action: #selector(ctxAddToDropStack(_:)), object: targetURLs))
             if model.paneCount > 1 {
-                menu.addItem(makeItem("复制到另一栏", action: #selector(ctxCopyToOther)))
-                menu.addItem(makeItem("移动到另一栏", action: #selector(ctxMoveToOther)))
+                menu.addItem(makeItem(L("复制到另一栏"), action: #selector(ctxCopyToOther)))
+                menu.addItem(makeItem(L("移动到另一栏"), action: #selector(ctxMoveToOther)))
             }
 
             menu.addItem(.separator())
-            menu.addItem(makeItem("快速查看", action: #selector(ctxQuickLook)))
+            menu.addItem(makeItem(L("快速查看"), action: #selector(ctxQuickLook)))
             if pane.selection.count >= 2 {
-                menu.addItem(makeItem("批量重命名…", action: #selector(ctxBatchRename)))
+                menu.addItem(makeItem(L("批量重命名…"), action: #selector(ctxBatchRename)))
             } else {
-                menu.addItem(makeItem("重新命名", action: #selector(ctxRename(_:)), object: entry))
+                menu.addItem(makeItem(L("重新命名"), action: #selector(ctxRename(_:)), object: entry))
             }
-            menu.addItem(makeItem("新建文件", action: #selector(ctxNewFile)))
-            menu.addItem(makeItem("在终端中打开", action: #selector(ctxOpenTerminal(_:)), object: entry))
-            menu.addItem(makeItem("移到废纸篓", action: #selector(ctxTrash)))
+            menu.addItem(makeItem(L("新建文件"), action: #selector(ctxNewFile)))
+            menu.addItem(makeItem(L("在终端中打开"), action: #selector(ctxOpenTerminal(_:)), object: entry))
+            menu.addItem(makeItem(L("移到废纸篓"), action: #selector(ctxTrash)))
         }
 
         private func makeItem(_ title: String, action: Selector, object: Any? = nil) -> NSMenuItem {
@@ -775,6 +821,12 @@ struct OutlineFileListView: NSViewRepresentable {
         @objc private func ctxOpen(_ sender: NSMenuItem) {
             if let entry = sender.representedObject as? FileEntry { model.open(entry, in: pane) }
         }
+        @objc private func ctxOpenInNewTab(_ sender: NSMenuItem) {
+            if let entry = sender.representedObject as? FileEntry {
+                let target = entry.targetPath.map { URL(fileURLWithPath: $0) } ?? entry.url
+                model.openInNewTab(target, in: pane)
+            }
+        }
         @objc private func ctxShowPackageContents(_ sender: NSMenuItem) {
             if let entry = sender.representedObject as? FileEntry {
                 let target = entry.targetPath.map { URL(fileURLWithPath: $0) } ?? entry.url
@@ -793,6 +845,9 @@ struct OutlineFileListView: NSViewRepresentable {
         @objc private func ctxDuplicate() { model.duplicateSelection() }
         @objc private func ctxMakeSymlink() { model.makeSymlinkSelection() }
         @objc private func ctxCompress() { model.compressSelection() }
+        @objc private func ctxBrowseArchive(_ sender: NSMenuItem) {
+            if let url = sender.representedObject as? URL { model.browseArchive(url) }
+        }
         @objc private func ctxExtract(_ sender: NSMenuItem) {
             if let url = sender.representedObject as? URL { model.extractArchive(url) }
         }
@@ -807,6 +862,11 @@ struct OutlineFileListView: NSViewRepresentable {
         }
         @objc private func ctxCopyPaths() { model.copyPaths() }
         @objc private func ctxCopyURLs() { model.copyPaths(asURL: true) }
+        @objc private func ctxAddToDropStack(_ sender: NSMenuItem) {
+            if let urls = sender.representedObject as? [URL] {
+                model.addToDropStack(urls)
+            }
+        }
         @objc private func ctxCopyToOther() { model.sendToOther(.copy) }
         @objc private func ctxMoveToOther() { model.sendToOther(.move) }
         @objc private func ctxQuickLook() {
@@ -905,7 +965,7 @@ private final class FileNameCellView: NSTableCellView {
         iconHeightConstraint.constant = iconSize
         iconImageView.image = fileIcon(for: entry)
         if !nameField.isEditable {
-            nameField.stringValue = entry.name
+            nameField.stringValue = entry.displayName
         }
         toolTip = entry.url.path
         alphaValue = isCut ? 0.4 : 1.0

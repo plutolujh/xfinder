@@ -71,6 +71,10 @@ extension WorkspaceModel {
 
     func duplicateSelection() {
         let urls = current.selectedEntries.map(\.url)
+        duplicateURLs(urls, selectInPane: true)
+    }
+
+    func duplicateURLs(_ urls: [URL], selectInPane: Bool = true) {
         guard !urls.isEmpty else { show("先选择文件"); return }
         let targetPane = current
         Task {
@@ -80,7 +84,9 @@ extension WorkspaceModel {
                 }.value
                 undoStack.record(.create(created), label: "复制副本")
                 notifyDirectories(created.map { $0.deletingLastPathComponent() })
-                targetPane.selection = Set(created)
+                if selectInPane {
+                    targetPane.selection = Set(created)
+                }
                 show("已创建副本")
             } catch {
                 show(error.localizedDescription)
@@ -110,17 +116,29 @@ extension WorkspaceModel {
     func compressSelection() {
         let urls = current.selectedEntries.map(\.url)
         guard !urls.isEmpty else { show("先选择文件"); return }
-        let directory = current.url
+        compressURLs(urls, in: current.url)
+    }
+
+    func compressURLs(_ urls: [URL], in directory: URL) {
+        guard !urls.isEmpty else { show("先选择文件"); return }
         let targetPane = current
         transferLabel = "正在压缩 \(urls.count) 项…"
+        let logID = ActivityLogStore.shared.log(
+            category: .archive,
+            title: "压缩 \(urls.count) 项",
+            detail: "目录：\(directory.path)",
+            status: .running
+        )
         Task {
             defer { transferLabel = nil }
             do {
                 let archive = try await FileService.compress(urls, in: directory)
+                ActivityLogStore.shared.update(id: logID, status: .success, detail: archive.path)
                 notifyDirectories([directory])
                 targetPane.selection = [archive]
                 show("已压缩为 \(archive.lastPathComponent)")
             } catch {
+                ActivityLogStore.shared.update(id: logID, status: .failed, detail: error.localizedDescription)
                 show(error.localizedDescription)
             }
         }
@@ -130,14 +148,22 @@ extension WorkspaceModel {
         let directory = url.deletingLastPathComponent()
         let targetPane = current
         transferLabel = "正在解压 \(url.lastPathComponent)…"
+        let logID = ActivityLogStore.shared.log(
+            category: .archive,
+            title: "解压 \(url.lastPathComponent)",
+            detail: url.path,
+            status: .running
+        )
         Task {
             defer { transferLabel = nil }
             do {
                 let folder = try await FileService.extract(url)
+                ActivityLogStore.shared.update(id: logID, status: .success, detail: folder.path)
                 notifyDirectories([directory])
                 targetPane.selection = [folder]
                 show("已解压到 \(folder.lastPathComponent)")
             } catch {
+                ActivityLogStore.shared.update(id: logID, status: .failed, detail: error.localizedDescription)
                 show(error.localizedDescription)
             }
         }
@@ -183,6 +209,10 @@ extension WorkspaceModel {
 
     func proxyProvider(for url: URL) -> NSItemProvider {
         dragProvider([url], type: Self.directoryProxy)
+    }
+
+    func dragProvider(for urls: [URL]) -> NSItemProvider {
+        dragProvider(urls, type: Self.fileDrag)
     }
 
     private func dragProvider(_ urls: [URL], type: UTType) -> NSItemProvider {
