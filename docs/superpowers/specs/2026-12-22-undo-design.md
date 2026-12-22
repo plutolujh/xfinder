@@ -12,8 +12,12 @@
 - 支持撤销：**移到废纸篓、移动、复制、重命名、新建文件夹/文件**
 - 撤销后文件**回到原样**（原路径、原名字）
 - 三个入口：工具栏按钮、`⌘Z`、菜单「撤销」
-- 附带重做（`⌘⇧Z`），因为栈结构天然支持
 - 撤销栈按窗口独立（每个 `WorkspaceModel` 一份）
+
+### 不做重做（第一版）
+
+设计初稿写的是"附带重做，因为栈结构天然支持" —— **这是错的**。重做需要**正向**操作信息（把文件重新移回废纸篓、重新复制、重新创建），而撤销条目里只存了逆向所需的信息。补齐它意味着每个条目都要多存一组正向数据，且复制/新建重做后落地路径会变、要回写条目。第一版只做撤销，重做留待以后单独设计。
+
 
 ## 非目标
 
@@ -41,30 +45,41 @@
 ### 数据结构
 
 ```swift
-enum UndoEntry {
-    case trashed(items: [URL])          // 废纸篓里的路径（原始路径可由父目录推出）
-    case moved(items: [MovedItem])      // source / target / 原父目录
-    case copied(items: [URL])           // 副本的路径
-    case renamed(url: URL, oldName: String)
-    case created(url: URL)
+// FileService.swift —— 还原所需的事实
+struct TrashRestore: Equatable {
+    let original: URL   // 移走前的路径
+    let inTrash: URL    // 废纸篓里的实际路径
+}
+
+struct MoveRestore: Equatable {
+    let original: URL   // 移动前的完整路径（含原文件名）
+    let current: URL    // 移动后的实际落地路径
+}
+
+// UndoStack.swift —— 撤销栈
+enum UndoEntry: Equatable {
+    case trashed([TrashRestore])
+    case moved([MoveRestore])
+    case copied([URL])
+    case renamed(original: URL, renamed: URL)
+    case created([URL])
 }
 ```
 
 栈放在 `WorkspaceModel`：
 
 ```swift
-private var undoStack: [UndoEntry] = []
-private var redoStack: [UndoEntry] = []
+@Published private var undoStack = UndoStack()
 ```
 
-深度上限 20。新动作发生时清空 `redoStack`。
+深度上限 20。`@Published` 是为了让观察 `WorkspaceModel` 的工具栏按钮和菜单项能在栈变化时刷新置灰状态。
 
 ### 各动作的记录与逆操作
 
 | 动作 | 何时记录 | 撤销怎么做 |
 |---|---|---|
 | 移到废纸篓 | `FileService.trash()` 拿到 `resultingItemURL` | 从废纸篓 `moveItem` 回原路径 |
-| 移动 | `transfer` 返回逐项 `source→target` 映射 | 从 `target` `moveItem` 回原父目录 |
+| 移动 | `transfer` 返回逐项 `source→target` 映射 | 从 `current` `moveItem` 回 `original`（含原文件名） |
 | 复制 | `transfer` 返回副本路径 | 把副本 `moveItem` 到废纸篓 |
 | 重命名 | `rename()` 成功后 | `rename()` 回旧名字 |
 | 新建 | `createFolder/createFile` 成功后 | 把新建项 `moveItem` 到废纸篓 |
@@ -80,7 +95,10 @@ private var redoStack: [UndoEntry] = []
 
 ### 冲突处理（我的取舍，待确认）
 
-撤销时如果原位置已被占用 → **撤销失败**，toast 提示「无法撤销：原位置已有同名文件」，该条目从栈中移除。
+撤销时如果原位置已被占用 → **逐项跳过**：能还原的照常还原，被占用的那一项跳过。
+
+- 只要**至少还原了一项**，这次撤销就算成功（条目保留，可继续撤销更早的动作），toast 说明「已撤销 N 项，1 项无法还原（原位置已被占用）」
+- **一项都没还原**，撤销失败，toast 提示「无法撤销：原位置已有同名文件」，该条目从栈中移除
 
 不自动改名（会让「恢复原样」的承诺变假），不弹冲突对话框（会让 ⌘Z 变成可能卡住的交互）。Finder 的 Put Back 也是直接失败。
 
