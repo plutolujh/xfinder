@@ -9,9 +9,9 @@ struct WindowToolbar: NSViewRepresentable {
 
     func updateNSView(_ host: Host, context: Context) { host.update() }
 
-    final class Host: NSView, NSToolbarDelegate {
+    final class Host: NSView, NSToolbarDelegate, NSToolbarItemValidation {
         private weak var model: WorkspaceModel?
-        private let toolbar = NSToolbar(identifier: "xfinder.window.toolbar")
+        private let toolbar = NSToolbar(identifier: "xfinder.window.toolbar.v2")
         private var sharingPicker: NSSharingServicePicker?
 
         init(model: WorkspaceModel) {
@@ -43,9 +43,27 @@ struct WindowToolbar: NSViewRepresentable {
                     slider.minValue = model.current.view == "icon" ? 20 : 14
                     slider.maxValue = model.current.view == "icon" ? 120 : 24
                     if slider.doubleValue != model.iconSize { slider.doubleValue = model.iconSize }
+                } else if item.itemIdentifier == Tool.undo.identifier {
+                    item.toolTip = "\(model.undoStack.undoTitle) (⌘Z)"
+                    item.isEnabled = model.undoStack.canUndo
+                } else if item.itemIdentifier == Tool.redo.identifier {
+                    item.toolTip = "\(model.undoStack.redoTitle) (⇧⌘Z)"
+                    item.isEnabled = model.undoStack.canRedo
                 }
             }
             toolbar.validateVisibleItems()
+        }
+
+        func validateToolbarItem(_ item: NSToolbarItem) -> Bool {
+            guard let model, let tool = Tool(rawValue: item.itemIdentifier.rawValue) else { return true }
+            switch tool {
+            case .undo: return model.undoStack.canUndo
+            case .redo: return model.undoStack.canRedo
+            case .back: return model.current.canBack
+            case .forward: return model.current.canForward
+            case .closePane: return model.paneCount > 1
+            default: return true
+            }
         }
 
         func toolbarAllowedItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
@@ -53,7 +71,7 @@ struct WindowToolbar: NSViewRepresentable {
         }
 
         func toolbarDefaultItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
-            [Tool.back, .forward, .up, .view, .iconSize].map(\.identifier) + [.flexibleSpace] +
+            [Tool.back, .forward, .up, .undo, .redo, .view, .iconSize].map(\.identifier) + [.flexibleSpace] +
             [Tool.share, .tags, .actions, .filter, .addPane].map(\.identifier)
         }
 
@@ -102,6 +120,8 @@ struct WindowToolbar: NSViewRepresentable {
             case .back: model.current.back()
             case .forward: model.current.forward()
             case .up: model.current.goUp()
+            case .undo: model.undoLastAction()
+            case .redo: model.redoLastAction()
             case .copyPath: model.copyPaths()
             case .share: share()
             case .tags: model.editTags()
@@ -182,7 +202,7 @@ extension WindowToolbar.Host: NSMenuDelegate {
 }
 
 private enum Tool: String, CaseIterable {
-    case back, forward, up, view, iconSize, share, tags, actions, filter
+    case back, forward, up, undo, redo, view, iconSize, share, tags, actions, filter
     case addPane, closePane, copyPath, inspector, newFolder, newFile, quickLook
 
     var identifier: NSToolbarItem.Identifier { NSToolbarItem.Identifier(rawValue: rawValue) }
@@ -192,6 +212,8 @@ private enum Tool: String, CaseIterable {
         case .back: return ("后退", "chevron.left")
         case .forward: return ("前进", "chevron.right")
         case .up: return ("上一级", "arrow.up")
+        case .undo: return ("撤销", "arrow.uturn.backward")
+        case .redo: return ("重做", "arrow.uturn.forward")
         case .view: return ("视图", "square.grid.2x2")
         case .iconSize: return ("图标大小", "textformat.size")
         case .share: return ("共享", "square.and.arrow.up")

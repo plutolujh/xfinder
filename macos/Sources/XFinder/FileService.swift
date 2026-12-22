@@ -1,6 +1,30 @@
+import CryptoKit
 import Foundation
 import Dispatch
 import Darwin
+
+enum ListColumn: String, CaseIterable, Codable, Hashable, Identifiable, Sendable {
+    case modified = "mtime"
+    case created = "ctime"
+    case size = "size"
+    case kind = "kind"
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .modified: return "修改日期"
+        case .created: return "创建日期"
+        case .size: return "大小"
+        case .kind: return "种类"
+        }
+    }
+}
+
+struct FolderMetrics: Sendable, Equatable {
+    let totalBytes: Int64
+    let itemCount: Int
+}
 
 enum TransferOp: String, Codable {
     case copy
@@ -19,14 +43,45 @@ struct FileEntry: Identifiable, Hashable, Sendable {
     let url: URL
     let name: String
     let isDirectory: Bool
+    let isPackage: Bool
     let isSymlink: Bool
     let targetPath: String?
     let size: Int64
     let modified: Date
+    let created: Date
     let kind: String
     let hidden: Bool
+    let tags: [FinderTag]
 
     var id: URL { url }
+
+    init(
+        url: URL,
+        name: String,
+        isDirectory: Bool,
+        isPackage: Bool = false,
+        isSymlink: Bool,
+        targetPath: String?,
+        size: Int64,
+        modified: Date,
+        created: Date = .distantPast,
+        kind: String,
+        hidden: Bool,
+        tags: [FinderTag] = []
+    ) {
+        self.url = url
+        self.name = name
+        self.isDirectory = isDirectory
+        self.isPackage = isPackage
+        self.isSymlink = isSymlink
+        self.targetPath = targetPath
+        self.size = size
+        self.modified = modified
+        self.created = created
+        self.kind = kind
+        self.hidden = hidden
+        self.tags = tags
+    }
 }
 
 struct VolumeInfo: Identifiable, Hashable, Sendable {
@@ -92,12 +147,14 @@ enum SidebarLocation: String, CaseIterable, Identifiable, Sendable {
 
     var title: String {
         switch self {
-        case .iCloudDrive: "iCloud 云盘"
-        case .home: "家目录"
-        case .disk: "Macintosh HD"
-        case .airDrop: "隔空投送"
-        case .network: "网络"
-        case .trash: "废纸篓"
+        case .iCloudDrive: return "iCloud 云盘"
+        case .home: return "家目录"
+        case .disk:
+            let name = FileManager.default.displayName(atPath: "/")
+            return name.isEmpty || name == "/" ? "Macintosh HD" : name
+        case .airDrop: return "隔空投送"
+        case .network: return "网络"
+        case .trash: return "废纸篓"
         }
     }
 
@@ -267,6 +324,7 @@ struct FinderTag: Hashable, Sendable {
 
 struct TrashResult {
     let trashed: [URL]
+    let trashedDestinations: [URL: URL]
     let failed: [(url: URL, error: Error)]
 }
 
@@ -278,12 +336,36 @@ struct NameConflict: Identifiable, Hashable, Sendable {
     var name: String { source.lastPathComponent }
 }
 
+struct TransferProgress: Sendable, Equatable {
+    let completed: Int
+    let total: Int
+    let currentName: String
+}
+
+final class TransferCancelToken: @unchecked Sendable {
+    private let lock = NSLock()
+    private var cancelled = false
+
+    var isCancelled: Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return cancelled
+    }
+
+    func cancel() {
+        lock.lock()
+        cancelled = true
+        lock.unlock()
+    }
+}
+
 enum FileError: LocalizedError {
     case missing(String)
     case notDirectory(String)
     case unreadable(String)
     case insideItself
     case conflict([NameConflict])
+    case cancelled
     case failed(String)
 
     var errorDescription: String? {
@@ -293,6 +375,7 @@ enum FileError: LocalizedError {
         case .unreadable(let name): return "没有权限查看 \(name)"
         case .insideItself: return "不能把文件夹放进它自己里面"
         case .conflict: return "已有同名项目"
+        case .cancelled: return "传输已取消"
         case .failed(let message): return message
         }
     }
@@ -334,10 +417,11 @@ enum FileService {
         }
     }
 
-    private static let entryKeys: Set<URLResourceKey> = [
-        .isDirectoryKey, .isSymbolicLinkKey, .isAliasFileKey, .fileSizeKey,
-        .contentModificationDateKey, .localizedTypeDescriptionKey, .isHiddenKey,
+    private static let coreEntryKeys: Set<URLResourceKey> = [
+        .isDirectoryKey, .isPackageKey, .isSymbolicLinkKey, .isAliasFileKey, .fileSizeKey,
+        .contentModificationDateKey, .creationDateKey, .isHiddenKey, .tagNamesKey,
     ]
+    private static let entryKeys: Set<URLResourceKey> = coreEntryKeys.union([.localizedTypeDescriptionKey])
     private static let ioQueue = DispatchQueue(label: "app.xfinder.file-operations", qos: .userInitiated)
 
     // MARK: - 侧边栏数据源
@@ -433,17 +517,17 @@ enum FileService {
         return Array(resourceNames)
     }
 
-    static func tagResourceNames(for url: URL, fallback: [String]) -> [String] {
+    static func tagResourceNames(for url: URL, fallback: @autoclosure () -> [String]) -> [String] {
         let attribute = "com.apple.metadata:_kMDItemUserTags"
         let size = getxattr(url.path, attribute, nil, 0, 0, XATTR_NOFOLLOW)
-        guard size > 0 else { return fallback }
+        guard size > 0 else { return fallback() }
         var data = Data(count: size)
         let readSize = data.withUnsafeMutableBytes { buffer in
             getxattr(url.path, attribute, buffer.baseAddress, size, 0, XATTR_NOFOLLOW)
         }
         guard readSize == size,
               let names = try? PropertyListSerialization.propertyList(from: data, format: nil) as? [String] else {
-            return fallback
+            return fallback()
         }
         return names
     }
@@ -503,7 +587,8 @@ enum FileService {
                 guard seen.insert(path).inserted,
                       let values = try? item.resourceValues(forKeys: keys),
                       let names = values.tagNames,
-                      names.contains(where: { FinderTag(resourceName: $0).name == tag.name }),
+                      tagResourceNames(for: item, fallback: names)
+                        .contains(where: { FinderTag(resourceName: $0).name == tag.name }),
                       let entry = makeEntry(item: item, values: values) else { continue }
                 entries.append(entry)
             }
@@ -534,41 +619,19 @@ enum FileService {
         entries.reserveCapacity(urls.count)
         for item in urls {
             try Task.checkCancellation()
-            // values 已在 contentsOfDirectory 调用时预取，直接用
-            guard let values = try? item.resourceValues(forKeys: entryKeys) else { continue }
-            let isLink = values.isSymbolicLink ?? false
-            let isAlias = values.isAliasFile ?? false
-            var target: URL?
-            if isLink, let path = try? fm.destinationOfSymbolicLink(atPath: item.path) {
-                target = path.hasPrefix("/") ? URL(fileURLWithPath: path) : item.deletingLastPathComponent().appendingPathComponent(path)
-            } else if isAlias {
-                target = try? URL(resolvingAliasFileAt: item, options: [.withoutUI, .withoutMounting])
-            }
-            var directory = values.isDirectory ?? false
-            if let target {
-                var resolvedDirectory: ObjCBool = false
-                fm.fileExists(atPath: target.path, isDirectory: &resolvedDirectory)
-                directory = resolvedDirectory.boolValue
-            }
-            entries.append(FileEntry(
-                url: item.standardizedFileURL,
-                name: item.lastPathComponent,
-                isDirectory: directory,
-                isSymlink: isLink,
-                targetPath: target?.standardizedFileURL.path,
-                size: Int64(values.fileSize ?? 0),
-                modified: values.contentModificationDate ?? .distantPast,
-                kind: isAlias ? "替身" : kindLabel(name: item.lastPathComponent, isDirectory: directory, isLink: isLink, system: values.localizedTypeDescription),
-                hidden: values.isHidden == true || item.lastPathComponent.hasPrefix(".")
-            ))
+            // values 已在 contentsOfDirectory 调用时预取；若可选元信息（如 LaunchServices localizedTypeDescription）不可用，降级到核心文件属性
+            let values = (try? item.resourceValues(forKeys: entryKeys))
+                ?? (try? item.resourceValues(forKeys: coreEntryKeys))
+            guard let values, let entry = makeEntry(item: item, values: values) else { continue }
+            entries.append(entry)
         }
         return entries
     }
 
-    // 供 search 等仍需逐项构建的场景复用
     private static func makeEntry(item: URL, values: URLResourceValues) -> FileEntry? {
         let isLink = values.isSymbolicLink ?? false
         let isAlias = values.isAliasFile ?? false
+        var isPackage = values.isPackage ?? false
         var target: URL?
         if isLink, let path = try? fm.destinationOfSymbolicLink(atPath: item.path) {
             target = path.hasPrefix("/") ? URL(fileURLWithPath: path) : item.deletingLastPathComponent().appendingPathComponent(path)
@@ -580,17 +643,35 @@ enum FileService {
             var resolvedDirectory: ObjCBool = false
             fm.fileExists(atPath: target.path, isDirectory: &resolvedDirectory)
             directory = resolvedDirectory.boolValue
+            if directory, let targetValues = try? target.resourceValues(forKeys: [.isPackageKey]) {
+                isPackage = targetValues.isPackage ?? false
+            }
+        }
+        if directory && !isPackage && item.pathExtension.lowercased() == "app" {
+            isPackage = true
+        }
+        if isPackage {
+            directory = false
+        }
+        let parsedTags: [FinderTag]
+        if let rawNames = values.tagNames, !rawNames.isEmpty {
+            parsedTags = tagResourceNames(for: item, fallback: rawNames).map(FinderTag.init(resourceName:))
+        } else {
+            parsedTags = []
         }
         return FileEntry(
             url: item.standardizedFileURL,
             name: item.lastPathComponent,
             isDirectory: directory,
+            isPackage: isPackage,
             isSymlink: isLink,
             targetPath: target?.standardizedFileURL.path,
             size: Int64(values.fileSize ?? 0),
             modified: values.contentModificationDate ?? .distantPast,
-            kind: isAlias ? "替身" : kindLabel(name: item.lastPathComponent, isDirectory: directory, isLink: isLink, system: values.localizedTypeDescription),
-            hidden: values.isHidden == true || item.lastPathComponent.hasPrefix(".")
+            created: values.creationDate ?? .distantPast,
+            kind: isAlias ? "替身" : (isPackage && item.pathExtension.lowercased() == "app" && (values.localizedTypeDescription?.isEmpty ?? true) ? "应用程序" : kindLabel(name: item.lastPathComponent, isDirectory: directory, isLink: isLink, system: values.localizedTypeDescription)),
+            hidden: values.isHidden == true || item.lastPathComponent.hasPrefix("."),
+            tags: parsedTags
         )
     }
 
@@ -679,11 +760,32 @@ enum FileService {
             .map { URL(fileURLWithPath: dir).appendingPathComponent($0) }
     }
 
-    static func transferInBackground(op: TransferOp, sources: [URL], dest: URL, policy: ConflictPolicy) async throws -> Bool {
-        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Bool, Error>) in
-            ioQueue.async {
-                continuation.resume(with: Result { try transfer(op: op, sources: sources, dest: dest, policy: policy) })
+    static func transferInBackground(
+        op: TransferOp,
+        sources: [URL],
+        dest: URL,
+        policy: ConflictPolicy,
+        cancelToken: TransferCancelToken? = nil,
+        onProgress: (@Sendable (TransferProgress) -> Void)? = nil
+    ) async throws -> Bool {
+        let token = cancelToken ?? TransferCancelToken()
+        return try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Bool, Error>) in
+                ioQueue.async {
+                    continuation.resume(with: Result {
+                        try transfer(
+                            op: op,
+                            sources: sources,
+                            dest: dest,
+                            policy: policy,
+                            cancelToken: token,
+                            onProgress: onProgress
+                        )
+                    })
+                }
             }
+        } onCancel: {
+            token.cancel()
         }
     }
 
@@ -703,7 +805,15 @@ enum FileService {
     }
 
     @discardableResult
-    static func transfer(op: TransferOp, sources: [URL], dest: URL, policy: ConflictPolicy) throws -> Bool {
+    static func transfer(
+        op: TransferOp,
+        sources: [URL],
+        dest: URL,
+        policy: ConflictPolicy,
+        cancelToken: TransferCancelToken? = nil,
+        onProgress: (@Sendable (TransferProgress) -> Void)? = nil
+    ) throws -> Bool {
+        if cancelToken?.isCancelled == true { throw FileError.cancelled }
         let dest = dest.resolvingSymlinksInPath()
         var directory: ObjCBool = false
         guard fm.fileExists(atPath: dest.path, isDirectory: &directory), directory.boolValue else {
@@ -715,6 +825,7 @@ enum FileService {
         var names: Set<String> = []
         var collisions: [NameConflict] = []
         for source in sources {
+            if cancelToken?.isCancelled == true { throw FileError.cancelled }
             guard exists(source) else { throw FileError.missing(source.path) }
             if isRegularDirectory(source) {
                 let sourceDirectory = source.resolvingSymlinksInPath()
@@ -730,8 +841,11 @@ enum FileService {
         if policy == .ask, !collisions.isEmpty { throw FileError.conflict(collisions) }
 
         var didTransfer = false
-        for source in sources {
+        let total = sources.count
+        for (index, source) in sources.enumerated() {
+            if cancelToken?.isCancelled == true { throw FileError.cancelled }
             let name = source.lastPathComponent
+            onProgress?(TransferProgress(completed: index, total: total, currentName: name))
             var target = dest.appendingPathComponent(name)
             if exists(target) {
                 switch policy {
@@ -742,19 +856,33 @@ enum FileService {
                 case .keep:
                     target = dest.appendingPathComponent(uniqueName(in: dest, name: name))
                 case .merge:
-                    guard isRegularDirectory(source), isRegularDirectory(target),
-                          !sameDirectory(source, target) else {
+                    if isRegularDirectory(source), isRegularDirectory(target), !sameDirectory(source, target) {
+                        let children = try fm.contentsOfDirectory(at: source, includingPropertiesForKeys: nil)
+                        let mergedChildren = try transfer(
+                            op: op,
+                            sources: children,
+                            dest: target,
+                            policy: .merge,
+                            cancelToken: cancelToken,
+                            onProgress: nil
+                        )
+                        if op == .move {
+                            let remaining = (try? fm.contentsOfDirectory(atPath: source.path)) ?? []
+                            if remaining.isEmpty {
+                                try fm.removeItem(at: source)
+                                didTransfer = true
+                            } else {
+                                didTransfer = didTransfer || mergedChildren
+                            }
+                        } else {
+                            didTransfer = didTransfer || mergedChildren
+                        }
                         continue
-                    }
-                    let children = try fm.contentsOfDirectory(at: source, includingPropertiesForKeys: nil)
-                    let mergedChildren = try transfer(op: op, sources: children, dest: target, policy: .keep)
-                    if op == .move {
-                        try fm.removeItem(at: source)
-                        didTransfer = true
+                    } else if sameDirectory(source, target) {
+                        continue
                     } else {
-                        didTransfer = didTransfer || mergedChildren
+                        target = dest.appendingPathComponent(uniqueName(in: dest, name: name))
                     }
-                    continue
                 case .replace:
                     guard !sameDirectory(source.deletingLastPathComponent(), dest) else {
                         throw FileError.failed("不能用文件替换自身。可选择保留两者。")
@@ -776,6 +904,7 @@ enum FileService {
             }
             didTransfer = true
         }
+        onProgress?(TransferProgress(completed: total, total: total, currentName: ""))
         return didTransfer
     }
 
@@ -820,30 +949,279 @@ enum FileService {
 
     static func trash(_ urls: [URL]) -> TrashResult {
         var trashed: [URL] = []
+        var trashedDestinations: [URL: URL] = [:]
         var failed: [(url: URL, error: Error)] = []
         for url in urls {
             do {
-                try fm.trashItem(at: url, resultingItemURL: nil)
+                var resulting: NSURL?
+                try fm.trashItem(at: url, resultingItemURL: &resulting)
                 trashed.append(url)
+                if let dest = resulting as URL? {
+                    trashedDestinations[url] = dest.standardizedFileURL
+                }
             } catch {
                 failed.append((url: url, error: error))
             }
         }
-        return TrashResult(trashed: trashed, failed: failed)
+        return TrashResult(trashed: trashed, trashedDestinations: trashedDestinations, failed: failed)
+    }
+
+    static func duplicate(_ urls: [URL]) throws -> [URL] {
+        var created: [URL] = []
+        for url in urls {
+            guard exists(url) else { throw FileError.missing(url.path) }
+            let parent = url.deletingLastPathComponent()
+            let targetName = uniqueName(in: parent, name: url.lastPathComponent)
+            let dest = parent.appendingPathComponent(targetName)
+            try fm.copyItem(at: url, to: dest)
+            created.append(dest.standardizedFileURL)
+        }
+        return created
+    }
+
+    static func makeSymlink(for url: URL) throws -> URL {
+        guard exists(url) else { throw FileError.missing(url.path) }
+        let parent = url.deletingLastPathComponent()
+        let baseName = url.lastPathComponent + " 替身"
+        let targetName = uniqueName(in: parent, name: baseName)
+        let dest = parent.appendingPathComponent(targetName)
+        try fm.createSymbolicLink(at: dest, withDestinationURL: url)
+        return dest.standardizedFileURL
+    }
+
+    static func isExtractableArchive(_ url: URL) -> Bool {
+        let lower = url.lastPathComponent.lowercased()
+        return lower.hasSuffix(".zip")
+            || lower.hasSuffix(".tar")
+            || lower.hasSuffix(".tar.gz")
+            || lower.hasSuffix(".tgz")
+            || lower.hasSuffix(".tar.bz2")
+            || lower.hasSuffix(".tar.xz")
+    }
+
+    static func compress(_ urls: [URL], in directory: URL) async throws -> URL {
+        guard !urls.isEmpty else { throw FileError.failed("先选择要压缩的项目") }
+        let baseName: String
+        if urls.count == 1 {
+            let name = (urls[0].lastPathComponent as NSString).deletingPathExtension
+            baseName = (name.isEmpty ? urls[0].lastPathComponent : name) + ".zip"
+        } else {
+            baseName = "归档.zip"
+        }
+        let archiveName = uniqueName(in: directory, name: baseName)
+        let archiveURL = directory.appendingPathComponent(archiveName).standardizedFileURL
+
+        if urls.count == 1 {
+            try await runTool(
+                executable: "/usr/bin/ditto",
+                arguments: ["-c", "-k", "--sequesterRsrc", "--keepParent", urls[0].path, archiveURL.path]
+            )
+            return archiveURL
+        }
+
+        // Multiple items: stage hard/copied links in a temp directory so ditto produces a clean archive without extra paths
+        let staging = fm.temporaryDirectory.appendingPathComponent("xfinder-zip-\(UUID().uuidString)", isDirectory: true)
+        try fm.createDirectory(at: staging, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: staging) }
+        for url in urls {
+            let target = staging.appendingPathComponent(uniqueName(in: staging, name: url.lastPathComponent))
+            try fm.copyItem(at: url, to: target)
+        }
+        try await runTool(
+            executable: "/usr/bin/ditto",
+            arguments: ["-c", "-k", "--sequesterRsrc", staging.path, archiveURL.path]
+        )
+        return archiveURL
+    }
+
+    static func extract(_ archiveURL: URL) async throws -> URL {
+        guard exists(archiveURL) else { throw FileError.missing(archiveURL.path) }
+        let parent = archiveURL.deletingLastPathComponent()
+        let lower = archiveURL.lastPathComponent.lowercased()
+        var stem = archiveURL.lastPathComponent
+        for suffix in [".tar.gz", ".tar.bz2", ".tar.xz", ".tgz", ".tar", ".zip"] where lower.hasSuffix(suffix) {
+            stem = String(stem.dropLast(suffix.count))
+            break
+        }
+        if stem.isEmpty { stem = "已解压" }
+        let folderName = uniqueName(in: parent, name: stem)
+        let dest = parent.appendingPathComponent(folderName, isDirectory: true).standardizedFileURL
+        try fm.createDirectory(at: dest, withIntermediateDirectories: true)
+        do {
+            if lower.hasSuffix(".zip") {
+                try await runTool(executable: "/usr/bin/ditto", arguments: ["-x", "-k", archiveURL.path, dest.path])
+            } else {
+                try await runTool(executable: "/usr/bin/tar", arguments: ["-xf", archiveURL.path, "-C", dest.path])
+            }
+            return dest
+        } catch {
+            try? fm.removeItem(at: dest)
+            throw error
+        }
+    }
+
+    static func setTagResourceNames(_ tags: [String], on url: URL) throws {
+        // 1. Try modern URLResourceValues API (macOS 26+)
+        if #available(macOS 26.0, *) {
+            do {
+                var mutableUrl = url
+                var values = URLResourceValues()
+                values.tagNames = tags
+                try mutableUrl.setResourceValues(values)
+                return
+            } catch {
+                // Fall through to NSURL / xattr fallback
+            }
+        }
+        // 2. Try NSURL.setResourceValues (macOS 13+)
+        do {
+            try (url as NSURL).setResourceValues([URLResourceKey.tagNamesKey: tags])
+            return
+        } catch let resourceError {
+            // 3. Fallback to writing/removing Finder tag xattr directly via POSIX setxattr/removexattr
+            let attribute = "com.apple.metadata:_kMDItemUserTags"
+            if tags.isEmpty {
+                let rc = removexattr(url.path, attribute, XATTR_NOFOLLOW)
+                if rc == 0 || errno == ENOATTR {
+                    return
+                }
+                throw resourceError
+            }
+            let data = try PropertyListSerialization.data(fromPropertyList: tags, format: .binary, options: 0)
+            let rc = data.withUnsafeBytes { buffer in
+                setxattr(url.path, attribute, buffer.baseAddress, data.count, 0, XATTR_NOFOLLOW)
+            }
+            if rc == 0 {
+                return
+            }
+            throw resourceError
+        }
+    }
+
+    static func toggleTag(_ tag: FinderTag, on urls: [URL]) async throws {
+        try await Task.detached(priority: .utility) {
+            for url in urls {
+                let fallback = (try? url.resourceValues(forKeys: [.tagNamesKey]).tagNames) ?? []
+                var existing = tagResourceNames(for: url, fallback: fallback).map(FinderTag.init(resourceName:))
+                if existing.contains(where: { $0.name == tag.name }) {
+                    existing.removeAll { $0.name == tag.name }
+                } else {
+                    existing.append(tag)
+                }
+                let encoded = existing.map(\.resourceName)
+                try setTagResourceNames(encoded, on: url)
+            }
+        }.value
+    }
+
+    private static func runTool(executable: String, arguments: [String]) async throws {
+        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
+            ioQueue.async {
+                let process = Process()
+                process.executableURL = URL(fileURLWithPath: executable)
+                process.arguments = arguments
+                let errPipe = Pipe()
+                process.standardError = errPipe
+                process.standardOutput = FileHandle.nullDevice
+                process.terminationHandler = { proc in
+                    let errData = errPipe.fileHandleForReading.readDataToEndOfFile()
+                    if proc.terminationStatus == 0 {
+                        continuation.resume()
+                    } else {
+                        let msg = String(decoding: errData, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+                        continuation.resume(throwing: FileError.failed(msg.isEmpty ? "命令执行失败（退出码 \(proc.terminationStatus)）" : msg))
+                    }
+                }
+                do {
+                    try process.run()
+                } catch {
+                    continuation.resume(throwing: error)
+                }
+            }
+        }
+    }
+
+    static func applyBatchRename(_ pairs: [(from: URL, to: URL)]) throws -> [(from: URL, to: URL)] {
+        let actionable = pairs.filter { $0.from.standardizedFileURL.path != $0.to.standardizedFileURL.path }
+        guard !actionable.isEmpty else { return [] }
+
+        // Two-phase temporary rename prevents collisions when pairs form a cycle or chain (e.g. a->b, b->a).
+        var staged: [(original: URL, temp: URL, final: URL)] = []
+        staged.reserveCapacity(actionable.count)
+        do {
+            for pair in actionable {
+                guard exists(pair.from) else { throw FileError.missing(pair.from.lastPathComponent) }
+                let parent = pair.from.deletingLastPathComponent()
+                let tempURL = parent.appendingPathComponent(".xfinder-rename-\(UUID().uuidString)")
+                try fm.moveItem(at: pair.from, to: tempURL)
+                staged.append((original: pair.from, temp: tempURL, final: pair.to))
+            }
+            var completed: [(from: URL, to: URL)] = []
+            for item in staged {
+                try fm.moveItem(at: item.temp, to: item.final)
+                completed.append((from: item.original, to: item.final))
+            }
+            return completed
+        } catch {
+            // Roll back any staged items still at temporary paths
+            for item in staged {
+                if exists(item.temp), !exists(item.original) {
+                    try? fm.moveItem(at: item.temp, to: item.original)
+                }
+            }
+            throw error
+        }
+    }
+
+    static func spotlightSearch(root: URL, query: String, includeContent: Bool) async -> [FileEntry] {
+        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return [] }
+        do {
+            let urls = try await SpotlightTagQuery.searchURLs(in: root, query: trimmed, includeContent: includeContent)
+            if !urls.isEmpty {
+                return await Task.detached(priority: .utility) {
+                    var entries: [FileEntry] = []
+                    entries.reserveCapacity(min(urls.count, 500))
+                    var seen: Set<String> = []
+                    for item in urls.prefix(500) {
+                        if Task.isCancelled { return [] }
+                        let path = item.standardizedFileURL.path
+                        guard seen.insert(path).inserted else { continue }
+                        let values = (try? item.resourceValues(forKeys: entryKeys))
+                            ?? (try? item.resourceValues(forKeys: coreEntryKeys))
+                        guard let values, let entry = makeEntry(item: item, values: values) else { continue }
+                        entries.append(entry)
+                    }
+                    return entries
+                }.value
+            }
+        } catch is CancellationError {
+            return []
+        } catch {
+            // Fall through to local bounded traversal
+        }
+        return await Task.detached(priority: .utility) {
+            search(root: root, query: trimmed)
+        }.value
     }
 
     static func search(root: URL, query: String) -> [FileEntry] {
         let needle = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        guard !needle.isEmpty, root.path != "/" else { return [] }
+        let resolvedRoot = root.resolvingSymlinksInPath().standardizedFileURL
+        guard !needle.isEmpty, resolvedRoot.path != "/" else { return [] }
         var hits: [FileEntry] = []
-        guard let walker = fm.enumerator(at: root, includingPropertiesForKeys: [.isDirectoryKey], options: [.skipsHiddenFiles]) else {
+        guard let walker = fm.enumerator(at: resolvedRoot, includingPropertiesForKeys: [.isDirectoryKey], options: [.skipsHiddenFiles]) else {
             return []
         }
         var visited = 0
+        let prefixCount = resolvedRoot.path.count
         while let item = walker.nextObject() as? URL {
             visited += 1
             if Task.isCancelled || visited > 4000 || hits.count >= 200 { break }
-            let depth = item.path.dropFirst(root.path.count).split(separator: "/").count
+            let itemPath = item.resolvingSymlinksInPath().standardizedFileURL.path
+            let depth = itemPath.hasPrefix(resolvedRoot.path)
+                ? itemPath.dropFirst(prefixCount).split(separator: "/").count
+                : 0
             if depth > 4 {
                 walker.skipDescendants()
                 continue
@@ -852,10 +1230,12 @@ enum FileService {
                 walker.skipDescendants()
                 continue
             }
-            if item.lastPathComponent.lowercased().contains(needle),
-               let values = try? item.resourceValues(forKeys: entryKeys),
-               let entry = makeEntry(item: item, values: values) {
-                hits.append(entry)
+            if item.lastPathComponent.lowercased().contains(needle) {
+                let values = (try? item.resourceValues(forKeys: entryKeys))
+                    ?? (try? item.resourceValues(forKeys: coreEntryKeys))
+                if let values, let entry = makeEntry(item: item, values: values) {
+                    hits.append(entry)
+                }
             }
         }
         return hits
@@ -870,6 +1250,68 @@ enum FileService {
     static func isReadOnly(_ url: URL) -> Bool {
         let values = try? url.resourceValues(forKeys: [.volumeIsReadOnlyKey])
         return values?.volumeIsReadOnly ?? false
+    }
+
+    static func folderMetrics(at root: URL) throws -> FolderMetrics {
+        let resolvedRoot = root.resolvingSymlinksInPath().standardizedFileURL
+        guard let enumerator = fm.enumerator(
+            at: resolvedRoot,
+            includingPropertiesForKeys: [.isDirectoryKey, .fileSizeKey],
+            options: [.skipsPackageDescendants]
+        ) else {
+            throw FileError.unreadable(root.path)
+        }
+        var totalBytes: Int64 = 0
+        var count = 0
+        for case let url as URL in enumerator {
+            if count.isMultiple(of: 256) {
+                try Task.checkCancellation()
+            }
+            count += 1
+            if let values = try? url.resourceValues(forKeys: [.isDirectoryKey, .fileSizeKey]),
+               values.isDirectory != true {
+                totalBytes += Int64(values.fileSize ?? 0)
+            }
+        }
+        return FolderMetrics(totalBytes: totalBytes, itemCount: count)
+    }
+
+    static func sha256(of url: URL) throws -> String {
+        let handle = try FileHandle(forReadingFrom: url)
+        defer { try? handle.close() }
+        var hasher = SHA256()
+        var chunkIndex = 0
+        while true {
+            if chunkIndex.isMultiple(of: 16) {
+                try Task.checkCancellation()
+            }
+            let chunk = try handle.read(upToCount: 65_536) ?? Data()
+            if chunk.isEmpty { break }
+            hasher.update(data: chunk)
+            chunkIndex += 1
+        }
+        return hasher.finalize().map { String(format: "%02x", $0) }.joined()
+    }
+
+    static func posixPermissions(of url: URL) -> UInt16? {
+        guard let attrs = try? fm.attributesOfItem(atPath: url.path),
+              let number = attrs[.posixPermissions] as? NSNumber else { return nil }
+        return number.uint16Value
+    }
+
+    static func setPosixPermissions(_ mode: UInt16, of url: URL) throws {
+        try fm.setAttributes([.posixPermissions: NSNumber(value: mode)], ofItemAtPath: url.path)
+    }
+
+    static func isLocked(_ url: URL) -> Bool {
+        (try? url.resourceValues(forKeys: [.isUserImmutableKey]).isUserImmutable) ?? false
+    }
+
+    static func setLocked(_ locked: Bool, of url: URL) throws {
+        var mutable = url
+        var values = URLResourceValues()
+        values.isUserImmutable = locked
+        try mutable.setResourceValues(values)
     }
 
     static func uniqueName(in dir: URL, name: String) -> String {

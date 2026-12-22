@@ -30,6 +30,7 @@ private struct WorkspaceWindow: View {
 
 @MainActor
 struct XFinderCommands: Commands {
+    private static let fallbackVersion = "0.4.0"
     @FocusedObject private var model: WorkspaceModel?
 
     var body: some Commands {
@@ -40,6 +41,14 @@ struct XFinderCommands: Commands {
             }
         }
         CommandGroup(after: .newItem) {
+            Button("新建标签页") { model?.current.addTab() }
+                .keyboardShortcut("t")
+                .disabled(model == nil)
+            Button("关闭标签页") {
+                if let pane = model?.current { pane.closeTab(pane.activeTabID) }
+            }
+            .keyboardShortcut("w", modifiers: [.command, .shift])
+            .disabled((model?.current.tabs.count ?? 0) <= 1)
             Button("新建文件夹") { model?.create(folder: true) }
                 .keyboardShortcut("n", modifiers: [.command, .shift])
                 .disabled(model == nil)
@@ -50,6 +59,15 @@ struct XFinderCommands: Commands {
             Button("打开") { model?.openSelected() }
                 .keyboardShortcut("o")
                 .disabled(model == nil)
+            Button("复制副本") { model?.duplicateSelection() }
+                .keyboardShortcut("d")
+                .disabled(model == nil)
+            Button("制作替身") { model?.makeSymlinkSelection() }
+                .disabled(model == nil)
+            Button("压缩为 ZIP") { model?.compressSelection() }
+                .disabled(model == nil)
+            Button("批量重命名…") { model?.startBatchRename() }
+                .disabled((model?.current.selection.count ?? 0) < 2)
             Button("复制路径") { model?.copyPaths() }
                 .keyboardShortcut("c", modifiers: [.command, .shift])
                 .disabled(model == nil)
@@ -63,6 +81,14 @@ struct XFinderCommands: Commands {
             }
             .keyboardShortcut("t", modifiers: [.command, .shift])
             .disabled(model == nil)
+        }
+        CommandGroup(replacing: .undoRedo) {
+            Button(model?.undoStack.undoTitle ?? "撤销") { model?.undoLastAction() }
+                .keyboardShortcut("z")
+                .disabled(!(model?.undoStack.canUndo ?? false))
+            Button(model?.undoStack.redoTitle ?? "重做") { model?.redoLastAction() }
+                .keyboardShortcut("z", modifiers: [.command, .shift])
+                .disabled(!(model?.undoStack.canRedo ?? false))
         }
         CommandGroup(after: .pasteboard) {
             Divider()
@@ -90,6 +116,7 @@ struct XFinderCommands: Commands {
                     .keyboardShortcut("p", modifiers: [.command, .option])
                 Button(model.showStatus ? "隐藏状态栏" : "显示状态栏") { model.showStatus.toggle(); model.save() }
                 Button(model.showInspector ? "隐藏检查器" : "显示检查器") { model.showInspector.toggle(); model.save() }
+                    .keyboardShortcut("i")
                 Button(model.current.showHidden ? "隐藏隐藏文件" : "显示隐藏文件") { model.current.showHidden.toggle() }
                     .keyboardShortcut(".", modifiers: [.command, .shift])
                 Divider()
@@ -116,6 +143,9 @@ struct XFinderCommands: Commands {
         }
         CommandGroup(after: .windowArrangement) {
             if let model {
+                Button("切换下一个标签页") { model.current.nextTab() }
+                    .keyboardShortcut(.tab, modifiers: [.control])
+                    .disabled(model.current.tabs.count <= 1)
                 Divider()
                 Button("添加目录栏") { model.addPane() }.keyboardShortcut("=", modifiers: [.command, .option])
                 Button("关闭当前目录栏") { model.closePane() }
@@ -139,7 +169,7 @@ struct XFinderCommands: Commands {
 
     private func showAboutPanel() {
         let info = Bundle.main.infoDictionary ?? [:]
-        let version = info["CFBundleShortVersionString"] as? String ?? "0.3.1"
+        let version = info["CFBundleShortVersionString"] as? String ?? Self.fallbackVersion
         let build = info["CFBundleVersion"] as? String ?? "1"
         let creditsFont = NSFont.systemFont(ofSize: NSFont.smallSystemFontSize)
         let credits = NSMutableAttributedString(
@@ -169,7 +199,7 @@ struct XFinderCommands: Commands {
     }
 
     private func checkForUpdates() async {
-        let currentVersion = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0.3.1"
+        let currentVersion = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? Self.fallbackVersion
 
         do {
             let release = try await UpdateChecker.latestRelease()

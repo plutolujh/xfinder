@@ -1,0 +1,943 @@
+import AppKit
+import SwiftUI
+import UniformTypeIdentifiers
+
+@MainActor
+struct OutlineFileListView: NSViewRepresentable {
+    @ObservedObject var pane: PaneModel
+    let index: Int
+    let model: WorkspaceModel
+
+    func makeCoordinator() -> Coordinator {
+        Coordinator(pane: pane, index: index, model: model)
+    }
+
+    func makeNSView(context: Context) -> NSScrollView {
+        let scrollView = NSScrollView()
+        scrollView.hasVerticalScroller = true
+        scrollView.hasHorizontalScroller = false
+        scrollView.autohidesScrollers = true
+        scrollView.borderType = .noBorder
+        scrollView.drawsBackground = false
+
+        let outline = FileOutlineView()
+        outline.style = .inset
+        outline.usesAlternatingRowBackgroundColors = true
+        outline.allowsMultipleSelection = true
+        outline.allowsColumnReordering = true
+        outline.allowsColumnResizing = true
+        outline.allowsEmptySelection = true
+        outline.autosaveTableColumns = false
+        outline.focusRingType = .none
+        outline.intercellSpacing = NSSize(width: 6, height: 2)
+        outline.setDraggingSourceOperationMask([.copy, .move], forLocal: true)
+        outline.setDraggingSourceOperationMask([.copy], forLocal: false)
+        outline.registerForDraggedTypes([
+            .fileURL,
+            NSPasteboard.PasteboardType(WorkspaceModel.fileDrag.identifier),
+            NSPasteboard.PasteboardType(WorkspaceModel.directoryProxy.identifier),
+        ])
+
+        let coordinator = context.coordinator
+        coordinator.outlineView = outline
+        outline.dataSource = coordinator
+        outline.delegate = coordinator
+        outline.target = coordinator
+        outline.doubleAction = #selector(Coordinator.handleDoubleClick(_:))
+        outline.onFocus = { [weak coordinator] in
+            coordinator?.focusPane()
+        }
+
+        let contextMenu = NSMenu()
+        contextMenu.delegate = coordinator
+        outline.menu = contextMenu
+
+        let headerMenu = NSMenu(title: "columns")
+        headerMenu.delegate = coordinator
+        outline.headerView?.menu = headerMenu
+
+        coordinator.configureColumns(outline: outline, isSearchMode: pane.searchHits != nil)
+        coordinator.reloadData(from: pane, cutSet: Set(model.cut))
+
+        scrollView.documentView = outline
+        return scrollView
+    }
+
+    func updateNSView(_ scrollView: NSScrollView, context: Context) {
+        let coordinator = context.coordinator
+        coordinator.pane = pane
+        coordinator.index = index
+        coordinator.model = model
+        guard let outline = coordinator.outlineView else { return }
+
+        let isSearchMode = pane.searchHits != nil
+        coordinator.configureColumns(outline: outline, isSearchMode: isSearchMode)
+        coordinator.syncRowHeight(outline: outline)
+        coordinator.reloadIfNeeded(from: pane, cutSet: Set(model.cut))
+        coordinator.syncSortIndicator(outline: outline)
+        coordinator.syncSelectionFromModel(outline: outline)
+        coordinator.syncScrollTarget(outline: outline)
+        coordinator.syncInlineRenameIfNeeded(outline: outline)
+    }
+
+    @MainActor
+    final class OutlineNode: NSObject {
+        var entry: FileEntry
+        var children: [OutlineNode]?
+        var isLoading = false
+
+        init(entry: FileEntry) {
+            self.entry = entry
+        }
+    }
+
+    @MainActor
+    final class Coordinator: NSObject, NSOutlineViewDataSource, NSOutlineViewDelegate, NSMenuDelegate, NSTextFieldDelegate {
+        var pane: PaneModel
+        var index: Int
+        var model: WorkspaceModel
+        weak var outlineView: FileOutlineView?
+
+        private var rootNodes: [OutlineNode] = []
+        private var nodesByURL: [URL: OutlineNode] = [:]
+        private var lastRootSignature: [FileEntry] = []
+        private var lastCutSet: Set<URL> = []
+        private var lastSearchMode: Bool?
+        private var lastVisibleColumns: Set<ListColumn> = []
+        private var lastScrollRequestCount = 0
+        private var activeRenamingURL: URL?
+        private var isSyncingSelection = false
+        private var isUpdatingColumns = false
+        private var springLoadURL: URL?
+        private var springLoadWork: DispatchWorkItem?
+
+        private static let colName = NSUserInterfaceItemIdentifier("name")
+        private static let colPath = NSUserInterfaceItemIdentifier("path")
+        private static let colModified = NSUserInterfaceItemIdentifier(ListColumn.modified.rawValue)
+        private static let colCreated = NSUserInterfaceItemIdentifier(ListColumn.created.rawValue)
+        private static let colSize = NSUserInterfaceItemIdentifier(ListColumn.size.rawValue)
+        private static let colKind = NSUserInterfaceItemIdentifier(ListColumn.kind.rawValue)
+
+        private static let dateFormatter: DateFormatter = {
+            let f = DateFormatter()
+            f.dateStyle = .medium
+            f.timeStyle = .short
+            return f
+        }()
+
+        init(pane: PaneModel, index: Int, model: WorkspaceModel) {
+            self.pane = pane
+            self.index = index
+            self.model = model
+        }
+
+        func focusPane() {
+            model.focus(index)
+        }
+
+        func syncRowHeight(outline: NSOutlineView) {
+            let desired = max(pane.compactRows ? 20 : 24, CGFloat(pane.iconSize) + (pane.compactRows ? 4 : 8))
+            if abs(outline.rowHeight - desired) > 0.5 {
+                outline.rowHeight = desired
+            }
+        }
+
+        func configureColumns(outline: NSOutlineView, isSearchMode: Bool) {
+            let cols = pane.visibleColumns
+            guard lastSearchMode != isSearchMode || lastVisibleColumns != cols || outline.tableColumns.isEmpty else {
+                return
+            }
+            isUpdatingColumns = true
+            defer { isUpdatingColumns = false }
+            lastSearchMode = isSearchMode
+            lastVisibleColumns = cols
+
+            for col in outline.tableColumns.reversed() {
+                outline.removeTableColumn(col)
+            }
+
+            let nameCol = NSTableColumn(identifier: Self.colName)
+            nameCol.title = "名称"
+            nameCol.minWidth = 140
+            nameCol.width = 240
+            nameCol.resizingMask = [.autoresizingMask, .userResizingMask]
+            nameCol.sortDescriptorPrototype = NSSortDescriptor(key: "name", ascending: true)
+            outline.addTableColumn(nameCol)
+            outline.outlineTableColumn = nameCol
+
+            if isSearchMode {
+                let pathCol = NSTableColumn(identifier: Self.colPath)
+                pathCol.title = "路径"
+                pathCol.minWidth = 120
+                pathCol.width = 240
+                pathCol.resizingMask = [.autoresizingMask, .userResizingMask]
+                outline.addTableColumn(pathCol)
+            } else {
+                if cols.contains(.modified) {
+                    let c = NSTableColumn(identifier: Self.colModified)
+                    c.title = ListColumn.modified.title
+                    c.minWidth = 110
+                    c.maxWidth = 260
+                    c.width = max(148, CGFloat(pane.dateColumnWidth))
+                    c.resizingMask = .userResizingMask
+                    c.sortDescriptorPrototype = NSSortDescriptor(key: "mtime", ascending: true)
+                    outline.addTableColumn(c)
+                }
+                if cols.contains(.created) {
+                    let c = NSTableColumn(identifier: Self.colCreated)
+                    c.title = ListColumn.created.title
+                    c.minWidth = 110
+                    c.maxWidth = 260
+                    c.width = 148
+                    c.resizingMask = .userResizingMask
+                    c.sortDescriptorPrototype = NSSortDescriptor(key: "ctime", ascending: true)
+                    outline.addTableColumn(c)
+                }
+                if cols.contains(.size) {
+                    let c = NSTableColumn(identifier: Self.colSize)
+                    c.title = ListColumn.size.title
+                    c.minWidth = 50
+                    c.maxWidth = 140
+                    c.width = max(55, CGFloat(pane.sizeColumnWidth))
+                    c.resizingMask = .userResizingMask
+                    c.headerCell.alignment = .right
+                    c.sortDescriptorPrototype = NSSortDescriptor(key: "size", ascending: true)
+                    outline.addTableColumn(c)
+                }
+                if cols.contains(.kind) {
+                    let c = NSTableColumn(identifier: Self.colKind)
+                    c.title = ListColumn.kind.title
+                    c.minWidth = 70
+                    c.maxWidth = 200
+                    c.width = 110
+                    c.resizingMask = .userResizingMask
+                    c.sortDescriptorPrototype = NSSortDescriptor(key: "kind", ascending: true)
+                    outline.addTableColumn(c)
+                }
+            }
+            outline.reloadData()
+        }
+
+        func reloadIfNeeded(from pane: PaneModel, cutSet: Set<URL>) {
+            let entriesChanged = pane.visible != lastRootSignature
+            let cutChanged = cutSet != lastCutSet
+            guard entriesChanged || cutChanged else { return }
+            reloadData(from: pane, cutSet: cutSet)
+        }
+
+        func reloadData(from pane: PaneModel, cutSet: Set<URL>) {
+            lastRootSignature = pane.visible
+            lastCutSet = cutSet
+
+            var nextNodes: [OutlineNode] = []
+            nextNodes.reserveCapacity(pane.visible.count)
+            var nextMap: [URL: OutlineNode] = [:]
+            nextMap.reserveCapacity(pane.visible.count)
+
+            for entry in pane.visible {
+                let node: OutlineNode
+                if let existing = nodesByURL[entry.url] {
+                    existing.entry = entry
+                    node = existing
+                } else {
+                    node = OutlineNode(entry: entry)
+                }
+                nextNodes.append(node)
+                nextMap[entry.url] = node
+            }
+            rootNodes = nextNodes
+            nodesByURL = nextMap
+            outlineView?.reloadData()
+            syncSelectionFromModel(outline: outlineView)
+        }
+
+        func syncSortIndicator(outline: NSOutlineView) {
+            let sortKey = pane.sortKey
+            let ascending = pane.sortAscending
+            for col in outline.tableColumns {
+                if col.sortDescriptorPrototype?.key == sortKey {
+                    let indicator = NSImage(
+                        systemSymbolName: ascending ? "chevron.up" : "chevron.down",
+                        accessibilityDescription: nil
+                    )
+                    outline.setIndicatorImage(indicator, in: col)
+                } else {
+                    outline.setIndicatorImage(nil, in: col)
+                }
+            }
+        }
+
+        func syncSelectionFromModel(outline: NSOutlineView?) {
+            guard let outline else { return }
+            isSyncingSelection = true
+            defer { isSyncingSelection = false }
+
+            let desired = pane.selection
+            var indexSet = IndexSet()
+            for row in 0..<outline.numberOfRows {
+                if let node = outline.item(atRow: row) as? OutlineNode,
+                   desired.contains(node.entry.url) {
+                    indexSet.insert(row)
+                }
+            }
+            if outline.selectedRowIndexes != indexSet {
+                outline.selectRowIndexes(indexSet, byExtendingSelection: false)
+            }
+        }
+
+        func syncScrollTarget(outline: NSOutlineView) {
+            guard pane.scrollRequestCount != lastScrollRequestCount,
+                  let target = pane.scrollTarget else { return }
+            lastScrollRequestCount = pane.scrollRequestCount
+            for row in 0..<outline.numberOfRows {
+                if let node = outline.item(atRow: row) as? OutlineNode,
+                   node.entry.url == target {
+                    outline.scrollRowToVisible(row)
+                    break
+                }
+            }
+        }
+
+        func syncInlineRenameIfNeeded(outline: NSOutlineView) {
+            guard let target = pane.renaming else {
+                activeRenamingURL = nil
+                return
+            }
+            guard activeRenamingURL != target else { return }
+            for row in 0..<outline.numberOfRows {
+                guard let node = outline.item(atRow: row) as? OutlineNode,
+                      node.entry.url == target else { continue }
+                activeRenamingURL = target
+                outline.scrollRowToVisible(row)
+                DispatchQueue.main.async { [weak self, weak outline] in
+                    guard let self, let outline else { return }
+                    let currentRow = outline.row(forItem: node)
+                    guard currentRow >= 0,
+                          let cell = outline.view(atColumn: 0, row: currentRow, makeIfNecessary: false) as? FileNameCellView else {
+                        return
+                    }
+                    cell.textField?.isEditable = true
+                    cell.textField?.delegate = self
+                    cell.textField?.stringValue = self.pane.renameText
+                    outline.window?.makeFirstResponder(cell.textField)
+                    if let editor = cell.textField?.currentEditor() {
+                        let name = node.entry.name as NSString
+                        let ext = name.pathExtension
+                        let suffix = node.entry.isDirectory || ext.isEmpty ? 0 : (ext as NSString).length + 1
+                        editor.selectedRange = NSRange(location: 0, length: max(0, name.length - suffix))
+                    }
+                }
+                break
+            }
+        }
+
+        // MARK: - NSOutlineViewDataSource
+
+        func outlineView(_ outlineView: NSOutlineView, numberOfChildrenOfItem item: Any?) -> Int {
+            guard let node = item as? OutlineNode else { return rootNodes.count }
+            return node.children?.count ?? 0
+        }
+
+        func outlineView(_ outlineView: NSOutlineView, child index: Int, ofItem item: Any?) -> Any {
+            guard let node = item as? OutlineNode else { return rootNodes[index] }
+            return node.children![index]
+        }
+
+        func outlineView(_ outlineView: NSOutlineView, isItemExpandable item: Any) -> Bool {
+            guard pane.searchHits == nil, let node = item as? OutlineNode else { return false }
+            return node.entry.isDirectory
+        }
+
+        func outlineView(_ outlineView: NSOutlineView, shouldExpandItem item: Any) -> Bool {
+            guard let node = item as? OutlineNode, node.entry.isDirectory else { return false }
+            if node.children == nil && !node.isLoading {
+                loadChildren(for: node, in: outlineView)
+            }
+            return true
+        }
+
+        private func loadChildren(for node: OutlineNode, in outlineView: NSOutlineView) {
+            node.isLoading = true
+            let folderURL = node.entry.targetPath.map { URL(fileURLWithPath: $0) } ?? node.entry.url
+            let showHidden = pane.showHidden
+            let sortKey = pane.sortKey
+            let ascending = pane.sortAscending
+            Task { [weak self, weak outlineView] in
+                let loaded: [FileEntry] = await Task.detached(priority: .userInitiated) {
+                    let raw = (try? FileService.list(folderURL)) ?? []
+                    let filtered = showHidden ? raw : raw.filter { !$0.hidden }
+                    return PaneModel.ordered(filtered, foldersFirst: true, key: sortKey, ascending: ascending).0
+                }.value
+                guard let self, let outlineView else { return }
+                node.isLoading = false
+                let childNodes = loaded.map { OutlineNode(entry: $0) }
+                node.children = childNodes
+                for child in childNodes {
+                    self.nodesByURL[child.entry.url] = child
+                }
+                self.pane.registerNestedEntries(loaded)
+                outlineView.reloadItem(node, reloadChildren: true)
+            }
+        }
+
+        // MARK: - Drag & Drop
+
+        func outlineView(_ outlineView: NSOutlineView, pasteboardWriterForItem item: Any) -> NSPasteboardWriting? {
+            guard let node = item as? OutlineNode else { return nil }
+            let urls: [URL]
+            if pane.selection.contains(node.entry.url) {
+                urls = pane.selectedEntries.map(\.url)
+            } else {
+                urls = [node.entry.url]
+            }
+            let pbItem = NSPasteboardItem()
+            pbItem.setString(node.entry.url.absoluteString, forType: .fileURL)
+            if let data = try? JSONEncoder().encode(urls) {
+                pbItem.setData(data, forType: NSPasteboard.PasteboardType(WorkspaceModel.fileDrag.identifier))
+            }
+            return pbItem
+        }
+
+        func outlineView(
+            _ outlineView: NSOutlineView,
+            validateDrop info: NSDraggingInfo,
+            proposedItem item: Any?,
+            proposedChildIndex index: Int
+        ) -> NSDragOperation {
+            let pb = info.draggingPasteboard
+            let fileDragType = NSPasteboard.PasteboardType(WorkspaceModel.fileDrag.identifier)
+            let proxyType = NSPasteboard.PasteboardType(WorkspaceModel.directoryProxy.identifier)
+            let hasInternal = pb.types?.contains(fileDragType) == true
+            let hasProxy = pb.types?.contains(proxyType) == true
+            let hasFileURL = pb.canReadObject(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true])
+            guard hasInternal || hasProxy || hasFileURL else { return [] }
+
+            if let node = item as? OutlineNode {
+                if node.entry.isDirectory {
+                    outlineView.setDropItem(node, dropChildIndex: NSOutlineViewDropOnItemIndex)
+                    scheduleSpringLoad(for: node, in: outlineView)
+                } else {
+                    cancelSpringLoad()
+                    outlineView.setDropItem(nil, dropChildIndex: NSOutlineViewDropOnItemIndex)
+                }
+            } else {
+                cancelSpringLoad()
+                outlineView.setDropItem(nil, dropChildIndex: NSOutlineViewDropOnItemIndex)
+            }
+
+            if hasProxy { return .link }
+            if hasInternal {
+                return NSEvent.modifierFlags.contains(.option) ? .copy : .move
+            }
+            return .copy
+        }
+
+        func outlineView(
+            _ outlineView: NSOutlineView,
+            acceptDrop info: NSDraggingInfo,
+            item: Any?,
+            childIndex index: Int
+        ) -> Bool {
+            cancelSpringLoad()
+            let pb = info.draggingPasteboard
+            let fileDragType = NSPasteboard.PasteboardType(WorkspaceModel.fileDrag.identifier)
+            let proxyType = NSPasteboard.PasteboardType(WorkspaceModel.directoryProxy.identifier)
+
+            let targetFolder: URL
+            if let node = item as? OutlineNode, node.entry.isDirectory {
+                targetFolder = node.entry.targetPath.map { URL(fileURLWithPath: $0) } ?? node.entry.url
+            } else {
+                targetFolder = pane.url
+            }
+
+            if let data = pb.data(forType: proxyType),
+               let urls = try? JSONDecoder().decode([URL].self, from: data),
+               let first = urls.first {
+                model.focus(pane)
+                pane.navigate(first)
+                return true
+            }
+
+            if let items = pb.pasteboardItems {
+                var internalURLs: [URL] = []
+                for pbItem in items {
+                    if let data = pbItem.data(forType: fileDragType),
+                       let decoded = try? JSONDecoder().decode([URL].self, from: data) {
+                        internalURLs.append(contentsOf: decoded)
+                    }
+                }
+                if !internalURLs.isEmpty {
+                    var seen = Set<URL>()
+                    let unique = internalURLs.filter { seen.insert($0.standardizedFileURL).inserted }
+                    let op: TransferOp = NSEvent.modifierFlags.contains(.option) ? .copy : .move
+                    model.transfer(op: op, sources: unique, dest: targetFolder)
+                    return true
+                }
+            }
+
+            if let urls = pb.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL],
+               !urls.isEmpty {
+                model.transfer(op: .copy, sources: urls, dest: targetFolder)
+                return true
+            }
+            return false
+        }
+
+        func outlineView(_ outlineView: NSOutlineView, draggingSession session: NSDraggingSession, endedAt screenPoint: NSPoint, operation: NSDragOperation) {
+            cancelSpringLoad()
+        }
+
+        private func scheduleSpringLoad(for node: OutlineNode, in outlineView: NSOutlineView) {
+            let targetURL = node.entry.targetPath.map { URL(fileURLWithPath: $0) } ?? node.entry.url
+            guard springLoadURL != targetURL else { return }
+            cancelSpringLoad()
+            springLoadURL = targetURL
+            let work = DispatchWorkItem { [weak self, weak outlineView] in
+                guard let self, let outlineView, self.springLoadURL == targetURL else { return }
+                self.springLoadURL = nil
+                self.springLoadWork = nil
+                if !outlineView.isItemExpanded(node) {
+                    if node.children == nil && !node.isLoading {
+                        self.loadChildren(for: node, in: outlineView)
+                    }
+                    outlineView.expandItem(node)
+                }
+            }
+            springLoadWork = work
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.7, execute: work)
+        }
+
+        private func cancelSpringLoad() {
+            springLoadWork?.cancel()
+            springLoadWork = nil
+            springLoadURL = nil
+        }
+
+        // MARK: - NSOutlineViewDelegate
+
+        func outlineView(_ outlineView: NSOutlineView, viewFor tableColumn: NSTableColumn?, item: Any) -> NSView? {
+            guard let tableColumn, let node = item as? OutlineNode else { return nil }
+            let entry = node.entry
+            let isCut = lastCutSet.contains(entry.url)
+
+            if tableColumn.identifier == Self.colName {
+                let cellID = NSUserInterfaceItemIdentifier("FileNameCell")
+                let cell = (outlineView.makeView(withIdentifier: cellID, owner: self) as? FileNameCellView)
+                    ?? FileNameCellView(identifier: cellID)
+                cell.configure(entry: entry, iconSize: CGFloat(pane.iconSize), isCut: isCut)
+                return cell
+            }
+
+            let cellID = NSUserInterfaceItemIdentifier("FileTextCell")
+            let cell = (outlineView.makeView(withIdentifier: cellID, owner: self) as? NSTableCellView) ?? {
+                let v = NSTableCellView()
+                v.identifier = cellID
+                let tf = NSTextField(labelWithString: "")
+                tf.lineBreakMode = .byTruncatingMiddle
+                tf.translatesAutoresizingMaskIntoConstraints = false
+                v.addSubview(tf)
+                v.textField = tf
+                NSLayoutConstraint.activate([
+                    tf.leadingAnchor.constraint(equalTo: v.leadingAnchor, constant: 4),
+                    tf.trailingAnchor.constraint(equalTo: v.trailingAnchor, constant: -4),
+                    tf.centerYAnchor.constraint(equalTo: v.centerYAnchor),
+                ])
+                return v
+            }()
+
+            guard let tf = cell.textField else { return cell }
+            tf.alphaValue = isCut ? 0.4 : 1.0
+
+            switch tableColumn.identifier {
+            case Self.colPath:
+                tf.stringValue = entry.url.path
+                tf.font = .monospacedSystemFont(ofSize: 11, weight: .regular)
+                tf.textColor = .controlAccentColor
+                tf.alignment = .left
+            case Self.colModified:
+                tf.stringValue = entry.modified == .distantPast ? "—" : Self.dateFormatter.string(from: entry.modified)
+                tf.font = .systemFont(ofSize: 12)
+                tf.textColor = .secondaryLabelColor
+                tf.alignment = .left
+            case Self.colCreated:
+                tf.stringValue = entry.created == .distantPast ? "—" : Self.dateFormatter.string(from: entry.created)
+                tf.font = .systemFont(ofSize: 12)
+                tf.textColor = .secondaryLabelColor
+                tf.alignment = .left
+            case Self.colSize:
+                tf.stringValue = (entry.isDirectory && entry.targetPath == nil) ? "目录" : FileService.formatBytes(entry.size)
+                tf.font = .monospacedDigitSystemFont(ofSize: 12, weight: .regular)
+                tf.textColor = .secondaryLabelColor
+                tf.alignment = .right
+            case Self.colKind:
+                tf.stringValue = entry.kind
+                tf.font = .systemFont(ofSize: 12)
+                tf.textColor = .secondaryLabelColor
+                tf.alignment = .left
+            default:
+                tf.stringValue = ""
+            }
+            return cell
+        }
+
+        func outlineViewSelectionDidChange(_ notification: Notification) {
+            guard !isSyncingSelection, let outline = outlineView else { return }
+            model.focus(index)
+            var nextSelection: Set<URL> = []
+            for row in outline.selectedRowIndexes {
+                if let node = outline.item(atRow: row) as? OutlineNode {
+                    nextSelection.insert(node.entry.url)
+                }
+            }
+            if pane.selection != nextSelection {
+                pane.selection = nextSelection
+            }
+        }
+
+        func outlineView(_ outlineView: NSOutlineView, didClick tableColumn: NSTableColumn) {
+            guard let key = tableColumn.sortDescriptorPrototype?.key else { return }
+            model.focus(index)
+            if pane.sortKey == key {
+                pane.sortAscending.toggle()
+            } else {
+                pane.sortKey = key
+                pane.sortAscending = true
+            }
+        }
+
+        func outlineViewColumnDidResize(_ notification: Notification) {
+            guard !isUpdatingColumns,
+                  let col = notification.userInfo?["NSTableColumn"] as? NSTableColumn else { return }
+            if col.identifier == Self.colModified {
+                pane.dateColumnWidth = Double(col.width)
+            } else if col.identifier == Self.colSize {
+                pane.sizeColumnWidth = Double(col.width)
+            }
+        }
+
+        @objc func handleDoubleClick(_ sender: Any?) {
+            guard let outline = outlineView else { return }
+            let row = outline.clickedRow
+            guard row >= 0, let node = outline.item(atRow: row) as? OutlineNode else { return }
+            model.open(node.entry, in: pane)
+        }
+
+        // MARK: - Inline Rename (NSTextFieldDelegate)
+
+        func control(_ control: NSControl, textView: NSTextView, doCommandBy commandSelector: Selector) -> Bool {
+            if commandSelector == #selector(NSResponder.insertNewline(_:)) {
+                pane.renameText = textView.string
+                activeRenamingURL = nil
+                (control as? NSTextField)?.isEditable = false
+                model.focus(pane)
+                model.commitRename()
+                outlineView?.window?.makeFirstResponder(outlineView)
+                return true
+            }
+            if commandSelector == #selector(NSResponder.cancelOperation(_:)) {
+                activeRenamingURL = nil
+                (control as? NSTextField)?.isEditable = false
+                pane.renaming = nil
+                outlineView?.reloadData()
+                outlineView?.window?.makeFirstResponder(outlineView)
+                return true
+            }
+            return false
+        }
+
+        func controlTextDidEndEditing(_ obj: Notification) {
+            guard let tf = obj.object as? NSTextField else { return }
+            tf.isEditable = false
+            if pane.renaming != nil {
+                activeRenamingURL = nil
+                pane.renaming = nil
+                outlineView?.reloadData()
+            }
+        }
+
+        // MARK: - Context Menus (Row + Column Header)
+
+        func menuNeedsUpdate(_ menu: NSMenu) {
+            menu.removeAllItems()
+            if menu.title == "columns" {
+                for column in ListColumn.allCases {
+                    let item = NSMenuItem(title: column.title, action: #selector(toggleColumn(_:)), keyEquivalent: "")
+                    item.target = self
+                    item.representedObject = column.rawValue
+                    item.state = pane.visibleColumns.contains(column) ? .on : .off
+                    menu.addItem(item)
+                }
+                return
+            }
+
+            guard let outline = outlineView else { return }
+            let row = outline.clickedRow
+            guard row >= 0, let node = outline.item(atRow: row) as? OutlineNode else {
+                menu.addItem(makeItem("新建文件夹", action: #selector(ctxNewFolder)))
+                menu.addItem(makeItem("新建文件", action: #selector(ctxNewFile)))
+                menu.addItem(.separator())
+                menu.addItem(makeItem("在终端中打开", action: #selector(ctxOpenTerminalHere)))
+                return
+            }
+
+            let entry = node.entry
+            if !pane.selection.contains(entry.url) {
+                outline.selectRowIndexes(IndexSet(integer: row), byExtendingSelection: false)
+                pane.selection = [entry.url]
+            }
+            model.focus(index)
+
+            menu.addItem(makeItem("打开", action: #selector(ctxOpen(_:)), object: entry))
+            if entry.isPackage {
+                menu.addItem(makeItem("显示包内容", action: #selector(ctxShowPackageContents(_:)), object: entry))
+            }
+            if !entry.isDirectory && !entry.isPackage {
+                let apps = model.applications(for: entry.url)
+                if !apps.isEmpty {
+                    let openWithItem = NSMenuItem(title: "打开方式", action: nil, keyEquivalent: "")
+                    let sub = NSMenu()
+                    for appURL in apps {
+                        sub.addItem(makeItem(appURL.deletingPathExtension().lastPathComponent, action: #selector(ctxOpenWith(_:)), object: appURL))
+                    }
+                    openWithItem.submenu = sub
+                    menu.addItem(openWithItem)
+                }
+            }
+            if pane.searchHits != nil {
+                menu.addItem(makeItem("在所在文件夹中显示", action: #selector(ctxReveal(_:)), object: entry.url))
+            }
+            menu.addItem(makeItem("复制副本", action: #selector(ctxDuplicate)))
+            menu.addItem(makeItem("制作替身", action: #selector(ctxMakeSymlink)))
+            menu.addItem(makeItem("压缩为 ZIP", action: #selector(ctxCompress)))
+            if FileService.isExtractableArchive(entry.url) {
+                menu.addItem(makeItem("解压到此位置", action: #selector(ctxExtract(_:)), object: entry.url))
+            }
+
+            let targetURLs = pane.selection.contains(entry.url) && !pane.selection.isEmpty
+                ? Array(pane.selection)
+                : [entry.url]
+            menu.addItem(.separator())
+            let tagMenuItem = NSMenuItem(title: "标签", action: nil, keyEquivalent: "")
+            let tagSub = NSMenu()
+            let existingTagNames = Set(entry.tags.map(\.name))
+            for color in TagColor.allCases {
+                let item = makeItem(
+                    color.displayName,
+                    action: #selector(ctxToggleTag(_:)),
+                    object: (color, targetURLs)
+                )
+                item.image = TagColorSwatch.image(for: color)
+                if existingTagNames.contains(color.displayName) {
+                    item.state = .on
+                }
+                tagSub.addItem(item)
+            }
+            tagSub.addItem(.separator())
+            tagSub.addItem(makeItem("编辑标签…", action: #selector(ctxEditTags(_:)), object: targetURLs))
+            tagMenuItem.submenu = tagSub
+            menu.addItem(tagMenuItem)
+
+            menu.addItem(makeItem("复制路径", action: #selector(ctxCopyPaths)))
+            menu.addItem(makeItem("复制为 URL", action: #selector(ctxCopyURLs)))
+            if model.paneCount > 1 {
+                menu.addItem(makeItem("复制到另一栏", action: #selector(ctxCopyToOther)))
+                menu.addItem(makeItem("移动到另一栏", action: #selector(ctxMoveToOther)))
+            }
+
+            menu.addItem(.separator())
+            menu.addItem(makeItem("快速查看", action: #selector(ctxQuickLook)))
+            if pane.selection.count >= 2 {
+                menu.addItem(makeItem("批量重命名…", action: #selector(ctxBatchRename)))
+            } else {
+                menu.addItem(makeItem("重新命名", action: #selector(ctxRename(_:)), object: entry))
+            }
+            menu.addItem(makeItem("新建文件", action: #selector(ctxNewFile)))
+            menu.addItem(makeItem("在终端中打开", action: #selector(ctxOpenTerminal(_:)), object: entry))
+            menu.addItem(makeItem("移到废纸篓", action: #selector(ctxTrash)))
+        }
+
+        private func makeItem(_ title: String, action: Selector, object: Any? = nil) -> NSMenuItem {
+            let item = NSMenuItem(title: title, action: action, keyEquivalent: "")
+            item.target = self
+            item.representedObject = object
+            return item
+        }
+
+        @objc private func toggleColumn(_ sender: NSMenuItem) {
+            guard let raw = sender.representedObject as? String, let col = ListColumn(rawValue: raw) else { return }
+            if pane.visibleColumns.contains(col) {
+                pane.visibleColumns.remove(col)
+            } else {
+                pane.visibleColumns.insert(col)
+            }
+        }
+
+        @objc private func ctxOpen(_ sender: NSMenuItem) {
+            if let entry = sender.representedObject as? FileEntry { model.open(entry, in: pane) }
+        }
+        @objc private func ctxShowPackageContents(_ sender: NSMenuItem) {
+            if let entry = sender.representedObject as? FileEntry {
+                let target = entry.targetPath.map { URL(fileURLWithPath: $0) } ?? entry.url
+                model.focus(pane)
+                pane.navigate(target)
+            }
+        }
+        @objc private func ctxOpenWith(_ sender: NSMenuItem) {
+            if let appURL = sender.representedObject as? URL {
+                model.open(pane.selectedEntries.map(\.url), withApplication: appURL)
+            }
+        }
+        @objc private func ctxReveal(_ sender: NSMenuItem) {
+            if let url = sender.representedObject as? URL { model.reveal(url) }
+        }
+        @objc private func ctxDuplicate() { model.duplicateSelection() }
+        @objc private func ctxMakeSymlink() { model.makeSymlinkSelection() }
+        @objc private func ctxCompress() { model.compressSelection() }
+        @objc private func ctxExtract(_ sender: NSMenuItem) {
+            if let url = sender.representedObject as? URL { model.extractArchive(url) }
+        }
+        @objc private func ctxToggleTag(_ sender: NSMenuItem) {
+            if let (color, urls) = sender.representedObject as? (TagColor, [URL]) {
+                model.toggleQuickTag(color, on: urls)
+            }
+        }
+        @objc private func ctxEditTags(_ sender: NSMenuItem) {
+            let urls = sender.representedObject as? [URL]
+            model.editTags(for: urls)
+        }
+        @objc private func ctxCopyPaths() { model.copyPaths() }
+        @objc private func ctxCopyURLs() { model.copyPaths(asURL: true) }
+        @objc private func ctxCopyToOther() { model.sendToOther(.copy) }
+        @objc private func ctxMoveToOther() { model.sendToOther(.move) }
+        @objc private func ctxQuickLook() {
+            let urls = pane.selectedEntries.map(\.url)
+            if !urls.isEmpty { model.preview(urls) }
+        }
+        @objc private func ctxBatchRename() { model.startBatchRename() }
+        @objc private func ctxRename(_ sender: NSMenuItem) {
+            guard let entry = sender.representedObject as? FileEntry else { return }
+            pane.renameText = entry.name
+            pane.renaming = entry.url
+        }
+        @objc private func ctxNewFolder() { model.create(folder: true) }
+        @objc private func ctxNewFile() { model.create(folder: false) }
+        @objc private func ctxOpenTerminal(_ sender: NSMenuItem) {
+            if let entry = sender.representedObject as? FileEntry {
+                model.openTerminal(at: entry.isDirectory ? entry.url : entry.url.deletingLastPathComponent())
+            }
+        }
+        @objc private func ctxOpenTerminalHere() { model.openTerminal(at: pane.url) }
+        @objc private func ctxTrash() { model.trashSelection() }
+    }
+}
+
+final class FileOutlineView: NSOutlineView {
+    var onFocus: (() -> Void)?
+
+    override func mouseDown(with event: NSEvent) {
+        onFocus?()
+        super.mouseDown(with: event)
+    }
+
+    override func rightMouseDown(with event: NSEvent) {
+        onFocus?()
+        super.rightMouseDown(with: event)
+    }
+}
+
+@MainActor
+private final class FileNameCellView: NSTableCellView {
+    private let iconImageView = NSImageView()
+    private let nameField = NSTextField(labelWithString: "")
+    private let tagsStack = NSStackView()
+    private var iconWidthConstraint: NSLayoutConstraint!
+    private var iconHeightConstraint: NSLayoutConstraint!
+
+    init(identifier: NSUserInterfaceItemIdentifier) {
+        super.init(frame: .zero)
+        self.identifier = identifier
+
+        iconImageView.imageScaling = .scaleProportionallyUpOrDown
+        iconImageView.translatesAutoresizingMaskIntoConstraints = false
+
+        nameField.lineBreakMode = .byTruncatingMiddle
+        nameField.font = .systemFont(ofSize: 13)
+        nameField.isEditable = false
+        nameField.isBordered = false
+        nameField.drawsBackground = false
+        nameField.translatesAutoresizingMaskIntoConstraints = false
+        nameField.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+
+        tagsStack.orientation = .horizontal
+        tagsStack.spacing = 3
+        tagsStack.alignment = .centerY
+        tagsStack.translatesAutoresizingMaskIntoConstraints = false
+        tagsStack.setContentHuggingPriority(.required, for: .horizontal)
+
+        addSubview(iconImageView)
+        addSubview(nameField)
+        addSubview(tagsStack)
+        self.imageView = iconImageView
+        self.textField = nameField
+
+        iconWidthConstraint = iconImageView.widthAnchor.constraint(equalToConstant: 18)
+        iconHeightConstraint = iconImageView.heightAnchor.constraint(equalToConstant: 18)
+
+        NSLayoutConstraint.activate([
+            iconImageView.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 2),
+            iconImageView.centerYAnchor.constraint(equalTo: centerYAnchor),
+            iconWidthConstraint,
+            iconHeightConstraint,
+
+            nameField.leadingAnchor.constraint(equalTo: iconImageView.trailingAnchor, constant: 6),
+            nameField.centerYAnchor.constraint(equalTo: centerYAnchor),
+
+            tagsStack.leadingAnchor.constraint(greaterThanOrEqualTo: nameField.trailingAnchor, constant: 6),
+            tagsStack.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -4),
+            tagsStack.centerYAnchor.constraint(equalTo: centerYAnchor),
+        ])
+    }
+
+    required init?(coder: NSCoder) { nil }
+
+    func configure(entry: FileEntry, iconSize: CGFloat, isCut: Bool) {
+        iconWidthConstraint.constant = iconSize
+        iconHeightConstraint.constant = iconSize
+        iconImageView.image = fileIcon(for: entry)
+        if !nameField.isEditable {
+            nameField.stringValue = entry.name
+        }
+        toolTip = entry.url.path
+        alphaValue = isCut ? 0.4 : 1.0
+
+        for view in tagsStack.arrangedSubviews {
+            tagsStack.removeArrangedSubview(view)
+            view.removeFromSuperview()
+        }
+        for tag in entry.tags.prefix(3) {
+            let dot = NSView(frame: NSRect(x: 0, y: 0, width: 8, height: 8))
+            dot.wantsLayer = true
+            dot.layer?.cornerRadius = 4
+            dot.layer?.backgroundColor = nsColor(for: tag.color).cgColor
+            dot.translatesAutoresizingMaskIntoConstraints = false
+            NSLayoutConstraint.activate([
+                dot.widthAnchor.constraint(equalToConstant: 8),
+                dot.heightAnchor.constraint(equalToConstant: 8),
+            ])
+            dot.toolTip = tag.name
+            tagsStack.addArrangedSubview(dot)
+        }
+    }
+
+    private func nsColor(for color: TagColor) -> NSColor {
+        switch color {
+        case .red: return .systemRed
+        case .orange: return .systemOrange
+        case .yellow: return .systemYellow
+        case .green: return .systemGreen
+        case .blue: return .systemBlue
+        case .purple: return .systemPurple
+        case .gray: return .systemGray
+        }
+    }
+}

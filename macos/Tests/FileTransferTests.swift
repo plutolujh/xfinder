@@ -81,4 +81,115 @@ final class FileTransferTests: XCTestCase {
         XCTAssertTrue(result.trashed.isEmpty)
         XCTAssertEqual(result.failed.map(\.url), [missingA, missingB])
     }
+
+    func testTransferConflictPoliciesAndNestedDirectoryMerge() throws {
+        let fm = FileManager.default
+        let root = fm.temporaryDirectory
+            .appendingPathComponent("xfinder-conflicts-\(UUID().uuidString)", isDirectory: true)
+        let srcDir = root.appendingPathComponent("src", isDirectory: true)
+        let dstDir = root.appendingPathComponent("dst", isDirectory: true)
+        try fm.createDirectory(at: srcDir, withIntermediateDirectories: true)
+        try fm.createDirectory(at: dstDir, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: root) }
+
+        let srcFile = srcDir.appendingPathComponent("doc.txt")
+        let dstFile = dstDir.appendingPathComponent("doc.txt")
+        try Data("new-content".utf8).write(to: srcFile)
+        try Data("old-content".utf8).write(to: dstFile)
+
+        // .ask throws conflict
+        XCTAssertThrowsError(try FileService.transfer(op: .copy, sources: [srcFile], dest: dstDir, policy: .ask)) { error in
+            guard case FileError.conflict(let conflicts) = error else {
+                XCTFail("Expected FileError.conflict, got \(error)")
+                return
+            }
+            XCTAssertEqual(conflicts.count, 1)
+        }
+
+        // .skip leaves destination unchanged
+        XCTAssertFalse(try FileService.transfer(op: .copy, sources: [srcFile], dest: dstDir, policy: .skip))
+        XCTAssertEqual(try String(contentsOf: dstFile), "old-content")
+
+        // .keep creates numbered duplicate
+        XCTAssertTrue(try FileService.transfer(op: .copy, sources: [srcFile], dest: dstDir, policy: .keep))
+        XCTAssertTrue(fm.fileExists(atPath: dstDir.appendingPathComponent("doc 2.txt").path))
+
+        // .replace atomically overwrites destination
+        XCTAssertTrue(try FileService.transfer(op: .copy, sources: [srcFile], dest: dstDir, policy: .replace))
+        XCTAssertEqual(try String(contentsOf: dstFile), "new-content")
+
+        // .merge recursively merges nested directories without duplicating subfolder names
+        let srcFolder = srcDir.appendingPathComponent("Bundle", isDirectory: true)
+        let srcNested = srcFolder.appendingPathComponent("Sub", isDirectory: true)
+        let dstFolder = dstDir.appendingPathComponent("Bundle", isDirectory: true)
+        let dstNested = dstFolder.appendingPathComponent("Sub", isDirectory: true)
+        try fm.createDirectory(at: srcNested, withIntermediateDirectories: true)
+        try fm.createDirectory(at: dstNested, withIntermediateDirectories: true)
+        try Data("from-src".utf8).write(to: srcNested.appendingPathComponent("a.txt"))
+        try Data("from-dst".utf8).write(to: dstNested.appendingPathComponent("b.txt"))
+
+        XCTAssertTrue(try FileService.transfer(op: .move, sources: [srcFolder], dest: dstDir, policy: .merge))
+        XCTAssertFalse(fm.fileExists(atPath: srcFolder.path), "Empty moved source folder should be removed after merge")
+        XCTAssertTrue(fm.fileExists(atPath: dstNested.appendingPathComponent("a.txt").path))
+        XCTAssertTrue(fm.fileExists(atPath: dstNested.appendingPathComponent("b.txt").path))
+        XCTAssertFalse(fm.fileExists(atPath: dstFolder.appendingPathComponent("Sub 2").path))
+    }
+
+    func testTransferCancellationAndProgressReporting() throws {
+        let fm = FileManager.default
+        let root = fm.temporaryDirectory
+            .appendingPathComponent("xfinder-cancel-\(UUID().uuidString)", isDirectory: true)
+        let srcDir = root.appendingPathComponent("src", isDirectory: true)
+        let dstDir = root.appendingPathComponent("dst", isDirectory: true)
+        try fm.createDirectory(at: srcDir, withIntermediateDirectories: true)
+        try fm.createDirectory(at: dstDir, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: root) }
+
+        let fileA = srcDir.appendingPathComponent("a.txt")
+        let fileB = srcDir.appendingPathComponent("b.txt")
+        try Data("a".utf8).write(to: fileA)
+        try Data("b".utf8).write(to: fileB)
+
+        final class ProgressRecorder: @unchecked Sendable {
+            private let lock = NSLock()
+            private var items: [TransferProgress] = []
+            func append(_ progress: TransferProgress) {
+                lock.lock()
+                items.append(progress)
+                lock.unlock()
+            }
+            var first: TransferProgress? {
+                lock.lock()
+                defer { lock.unlock() }
+                return items.first
+            }
+        }
+
+        let token = TransferCancelToken()
+        let recorder = ProgressRecorder()
+
+        XCTAssertThrowsError(
+            try FileService.transfer(
+                op: .copy,
+                sources: [fileA, fileB],
+                dest: dstDir,
+                policy: .ask,
+                cancelToken: token,
+                onProgress: { progress in
+                    recorder.append(progress)
+                    token.cancel()
+                }
+            )
+        ) { error in
+            guard case FileError.cancelled = error else {
+                XCTFail("Expected FileError.cancelled, got \(error)")
+                return
+            }
+        }
+
+        XCTAssertEqual(recorder.first?.total, 2)
+        XCTAssertEqual(recorder.first?.currentName, "a.txt")
+        XCTAssertTrue(fm.fileExists(atPath: dstDir.appendingPathComponent("a.txt").path))
+        XCTAssertFalse(fm.fileExists(atPath: dstDir.appendingPathComponent("b.txt").path))
+    }
 }

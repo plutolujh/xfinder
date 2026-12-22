@@ -13,14 +13,23 @@ if ! command -v swift >/dev/null 2>&1; then
   exit 1
 fi
 
+BUMP_VERSION=0
+for arg in "$@"; do
+  if [[ "$arg" == "--bump-version" ]]; then
+    BUMP_VERSION=1
+  fi
+done
+
 swift build -c release
-BUILD_VERSION=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' Info.plist)
-if [[ ! "$BUILD_VERSION" =~ ^[0-9]+$ ]]; then
-  echo "CFBundleVersion 必须是整数，当前值：$BUILD_VERSION"
-  exit 1
+if [[ "$BUMP_VERSION" -eq 1 ]]; then
+  BUILD_VERSION=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' Info.plist)
+  if [[ ! "$BUILD_VERSION" =~ ^[0-9]+$ ]]; then
+    echo "CFBundleVersion 必须是整数，当前值：$BUILD_VERSION"
+    exit 1
+  fi
+  NEXT_BUILD_VERSION=$((BUILD_VERSION + 1))
+  /usr/libexec/PlistBuddy -c "Set :CFBundleVersion $NEXT_BUILD_VERSION" Info.plist
 fi
-NEXT_BUILD_VERSION=$((BUILD_VERSION + 1))
-/usr/libexec/PlistBuddy -c "Set :CFBundleVersion $NEXT_BUILD_VERSION" Info.plist
 
 BIN="$(swift build -c release --show-bin-path)/XFinder"
 APP="xfinder.app"

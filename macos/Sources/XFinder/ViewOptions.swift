@@ -26,6 +26,17 @@ struct ViewOptions: View {
                     Text("舒适").tag(false)
                     Text("紧凑").tag(true)
                 }
+                Section("显示列") {
+                    ForEach(ListColumn.allCases) { column in
+                        Toggle(column.title, isOn: Binding(
+                            get: { pane.visibleColumns.contains(column) },
+                            set: { enabled in
+                                if enabled { pane.visibleColumns.insert(column) }
+                                else { pane.visibleColumns.remove(column) }
+                            }
+                        ))
+                    }
+                }
             }
             Toggle("显示隐藏文件", isOn: $pane.showHidden)
             HStack {
@@ -66,13 +77,39 @@ struct TagsSheet: View {
                 .textFieldStyle(.roundedBorder)
             Picker("新标签颜色", selection: $newTagColor) {
                 ForEach(TagColor.allCases, id: \.self) { color in
-                    HStack(spacing: 7) {
+                    Label {
                         Text(color.displayName)
-                        Circle()
-                            .fill(tagColor(color))
-                            .frame(width: 10, height: 10)
+                    } icon: {
+                        Image(nsImage: TagColorSwatch.image(for: color))
                     }
                     .tag(color)
+                }
+            }
+            HStack(spacing: 10) {
+                ForEach(TagColor.allCases, id: \.self) { color in
+                    Button {
+                        selectColorSwatch(color)
+                    } label: {
+                        HStack(spacing: 4) {
+                            Text(color.displayName)
+                                .font(.caption)
+                            Circle()
+                                .fill(tagColor(color))
+                                .frame(width: 10, height: 10)
+                        }
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 3)
+                        .background(
+                            newTagColor == color ? Color.accentColor.opacity(0.18) : Color(nsColor: .controlBackgroundColor),
+                            in: Capsule()
+                        )
+                        .overlay {
+                            Capsule()
+                                .stroke(newTagColor == color ? Color.accentColor : Color(nsColor: .separatorColor), lineWidth: newTagColor == color ? 1.2 : 0.5)
+                        }
+                    }
+                    .buttonStyle(.plain)
+                    .help(color.displayName)
                 }
             }
             if let error { Text(error).foregroundStyle(.red) }
@@ -83,9 +120,18 @@ struct TagsSheet: View {
             }
         }
         .padding(16)
-        .frame(width: 390)
+        .frame(width: 470)
         .onAppear {
             text = request.tags.map { FinderTag(resourceName: $0).name }.joined(separator: "，")
+        }
+    }
+
+    private func selectColorSwatch(_ color: TagColor) {
+        newTagColor = color
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        let defaultColorNames = Set(TagColor.allCases.map(\.displayName))
+        if trimmed.isEmpty || defaultColorNames.contains(trimmed) {
+            text = color.displayName
         }
     }
 
@@ -104,16 +150,7 @@ struct TagsSheet: View {
             let result = await Task.detached(priority: .utility) {
                 Result {
                     for url in urls {
-                        if #available(macOS 26.0, *) {
-                            var mutableUrl = url
-                            var values = URLResourceValues()
-                            values.tagNames = tags
-                            try mutableUrl.setResourceValues(values)
-                        } else {
-                            // macOS 13-25: use NSURL.setResourceValues with URLResourceKey.tagNamesKey
-                            let nsurl = url as NSURL
-                            try nsurl.setResourceValues([URLResourceKey.tagNamesKey: tags])
-                        }
+                        try FileService.setTagResourceNames(tags, on: url)
                     }
                 }
             }.value
@@ -121,6 +158,7 @@ struct TagsSheet: View {
             switch result {
             case .success:
                 dismiss()
+                model.notifyDirectories(urls.map { $0.deletingLastPathComponent() })
                 model.show("已更新 Finder 标签")
                 model.refreshPlaces()
             case .failure(let error):

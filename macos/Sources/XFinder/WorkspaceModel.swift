@@ -2,6 +2,25 @@ import AppKit
 import Combine
 import Foundation
 
+struct PaneTab: Identifiable, Equatable, Codable, Sendable {
+    var id: UUID
+    var url: URL
+    var history: [URL]
+    var hist: Int
+
+    init(id: UUID = UUID(), url: URL) {
+        let normalized = url.standardizedFileURL
+        self.id = id
+        self.url = normalized
+        self.history = [normalized]
+        self.hist = 0
+    }
+
+    var title: String {
+        FileService.displayName(for: url)
+    }
+}
+
 struct SavedPane: Codable {
     var path: String
     var showHidden: Bool
@@ -10,6 +29,9 @@ struct SavedPane: Codable {
     var compactRows: Bool?
     var dateColumnWidth: Double?
     var sizeColumnWidth: Double?
+    var visibleColumns: [ListColumn]?
+    var tabPaths: [String]?
+    var activeTabIndex: Int?
 }
 
 struct SavedWorkspace: Codable {
@@ -38,7 +60,10 @@ final class PaneModel: ObservableObject, Identifiable {
     }
     @Published var filterFocus = 0
     @Published var filter = "" { didSet { filterEntries() } }
+    @Published var searchIncludeContent = false
     @Published var searchHits: [FileEntry]? { didSet { sortEntries() } }
+    @Published var scrollTarget: URL?
+    @Published private(set) var scrollRequestCount = 0
     @Published var showHidden = false { didSet { filterEntries(); onLocationChange?() } }
     @Published var sortKey = "name" { didSet { sortEntries() } }
     @Published var sortAscending = true { didSet { sortEntries() } }
@@ -51,8 +76,11 @@ final class PaneModel: ObservableObject, Identifiable {
     @Published var iconSize: Double { didSet { onLayoutChange?() } }
     @Published var compactRows: Bool { didSet { onLocationChange?() } }
     /// 列表视图列宽（可拖拽调整）
-    @Published var dateColumnWidth: Double = 85 { didSet { onLayoutChange?() } }
+    @Published var dateColumnWidth: Double = 148 { didSet { onLayoutChange?() } }
     @Published var sizeColumnWidth: Double = 52 { didSet { onLayoutChange?() } }
+    @Published var visibleColumns: Set<ListColumn> = [.modified, .size] { didSet { onLayoutChange?() } }
+    @Published private(set) var tabs: [PaneTab] = []
+    @Published private(set) var activeTabID: UUID = UUID()
     @Published var error: String?
     @Published var loading = false
     @Published var editingPath = false
@@ -71,21 +99,98 @@ final class PaneModel: ObservableObject, Identifiable {
     private var searchTask: Task<[FileEntry], Never>?
     private var sortTask: Task<([FileEntry], [URL: Int]), Never>?
     private var filterTask: Task<[FileEntry], Never>?
+    private let watcher = DirectoryWatcher()
+    private var watchedPath: String?
     private var pendingReload = false
     private var lastClickedURL: URL?
     private var lastClickTime: TimeInterval = 0
+    private(set) var selectionAnchor: URL?
+    private var selectionCursor: URL?
+    private var typeAheadBuffer = ""
+    private var lastTypeAheadTime: TimeInterval = 0
+    var iconGridColumns = 1
 
     private var history: [URL]
     private var hist = 0
 
 
     init(url: URL) {
-        self.url = url.standardizedFileURL
-        history = [url.standardizedFileURL]
+        let normalized = url.standardizedFileURL
+        self.url = normalized
+        history = [normalized]
+        let initialTab = PaneTab(url: normalized)
+        self.tabs = [initialTab]
+        self.activeTabID = initialTab.id
         let view = UserDefaults.standard.string(forKey: "xfinder.defaultView") ?? "list"
         self.view = view
         iconSize = Self.defaultSize(for: view)
         compactRows = UserDefaults.standard.bool(forKey: "xfinder.defaultCompactRows")
+    }
+
+    func addTab(at tabURL: URL? = nil, select: Bool = true) {
+        syncActiveTabState()
+        let tab = PaneTab(url: tabURL ?? url)
+        tabs.append(tab)
+        if select {
+            switchToTab(tab.id)
+        } else {
+            onLocationChange?()
+        }
+    }
+
+    func selectTab(_ id: UUID) {
+        guard id != activeTabID, tabs.contains(where: { $0.id == id }) else { return }
+        syncActiveTabState()
+        switchToTab(id)
+    }
+
+    func closeTab(_ id: UUID) {
+        guard tabs.count > 1, let index = tabs.firstIndex(where: { $0.id == id }) else { return }
+        let closingActive = (id == activeTabID)
+        tabs.remove(at: index)
+        if closingActive {
+            let nextIndex = min(index, tabs.count - 1)
+            switchToTab(tabs[nextIndex].id)
+        } else {
+            onLocationChange?()
+        }
+    }
+
+    func nextTab() {
+        guard tabs.count > 1, let index = tabs.firstIndex(where: { $0.id == activeTabID }) else { return }
+        let next = tabs[(index + 1) % tabs.count]
+        selectTab(next.id)
+    }
+
+    var activeTabIndex: Int? {
+        tabs.firstIndex { $0.id == activeTabID }
+    }
+
+    func restoreTabs(paths: [String], activeIndex: Int) {
+        let urls = paths.map { URL(fileURLWithPath: $0).standardizedFileURL }
+        guard !urls.isEmpty else { return }
+        tabs = urls.map { PaneTab(url: $0) }
+        let clamped = min(max(0, activeIndex), tabs.count - 1)
+        let target = tabs[clamped]
+        activeTabID = target.id
+        url = target.url
+        history = target.history
+        hist = target.hist
+    }
+
+    private func syncActiveTabState() {
+        guard let index = tabs.firstIndex(where: { $0.id == activeTabID }) else { return }
+        tabs[index].url = url
+        tabs[index].history = history
+        tabs[index].hist = hist
+    }
+
+    private func switchToTab(_ id: UUID) {
+        guard let target = tabs.first(where: { $0.id == id }) else { return }
+        activeTabID = id
+        history = target.history
+        hist = target.hist
+        navigate(target.url, push: false)
     }
 
     private static func defaultSize(for view: String) -> Double {
@@ -95,6 +200,123 @@ final class PaneModel: ObservableObject, Identifiable {
 
     var canBack: Bool { hist > 0 }
     var canForward: Bool { hist < history.count - 1 }
+
+    func select(url: URL, extendRange: Bool, toggle: Bool) {
+        if extendRange {
+            let anchor = selectionAnchor ?? selectedEntries.first?.url ?? url
+            if let anchorIndex = visible.firstIndex(where: { $0.url == anchor }),
+               let targetIndex = visible.firstIndex(where: { $0.url == url }) {
+                let lower = min(anchorIndex, targetIndex)
+                let upper = max(anchorIndex, targetIndex)
+                let rangeURLs = visible[lower...upper].map(\.url)
+                if toggle {
+                    selection.formUnion(rangeURLs)
+                } else {
+                    selection = Set(rangeURLs)
+                }
+                selectionAnchor = anchor
+                selectionCursor = url
+                return
+            }
+        }
+        if toggle {
+            if selection.contains(url) {
+                selection.remove(url)
+            } else {
+                selection.insert(url)
+            }
+            selectionAnchor = url
+            selectionCursor = url
+        } else {
+            selection = [url]
+            selectionAnchor = url
+            selectionCursor = url
+        }
+    }
+
+    func moveSelection(by delta: Int, extend: Bool = false) {
+        guard !visible.isEmpty else { return }
+        let currentIndex: Int?
+        if let cursor = selectionCursor, let idx = visible.firstIndex(where: { $0.url == cursor }) {
+            currentIndex = idx
+        } else if let anchor = selectionAnchor, let idx = visible.firstIndex(where: { $0.url == anchor }) {
+            currentIndex = idx
+        } else if let firstSelected = visible.firstIndex(where: { selection.contains($0.url) }) {
+            currentIndex = firstSelected
+        } else {
+            currentIndex = nil
+        }
+
+        let nextIndex: Int
+        if let currentIndex {
+            nextIndex = min(max(0, currentIndex + delta), visible.count - 1)
+        } else {
+            nextIndex = delta >= 0 ? 0 : visible.count - 1
+        }
+        let targetURL = visible[nextIndex].url
+
+        if extend {
+            let anchor = selectionAnchor ?? (currentIndex.map { visible[$0].url } ?? targetURL)
+            selectionAnchor = anchor
+            selectionCursor = targetURL
+            if let anchorIndex = visible.firstIndex(where: { $0.url == anchor }) {
+                let lower = min(anchorIndex, nextIndex)
+                let upper = max(anchorIndex, nextIndex)
+                selection = Set(visible[lower...upper].map(\.url))
+            } else {
+                selection = [targetURL]
+            }
+        } else {
+            selection = [targetURL]
+            selectionAnchor = targetURL
+            selectionCursor = targetURL
+        }
+        scrollTarget = targetURL
+        scrollRequestCount += 1
+    }
+
+    @discardableResult
+    func typeAhead(
+        _ characters: String,
+        at now: TimeInterval = ProcessInfo.processInfo.systemUptime,
+        resetInterval: TimeInterval = 0.8
+    ) -> URL? {
+        guard !visible.isEmpty, !characters.isEmpty else { return nil }
+        let normalized = characters.lowercased()
+        let isExpired = now < lastTypeAheadTime || (now - lastTypeAheadTime) > resetInterval
+        let isRepeatedSingleChar = !isExpired && typeAheadBuffer == normalized && normalized.count == 1
+        if isExpired {
+            typeAheadBuffer = normalized
+        } else if !isRepeatedSingleChar {
+            typeAheadBuffer += normalized
+        }
+        lastTypeAheadTime = now
+
+        let prefix = typeAheadBuffer
+        let startIndex: Int
+        if isRepeatedSingleChar,
+           let current = selectionCursor ?? selectedEntries.first?.url,
+           let idx = visible.firstIndex(where: { $0.url == current }) {
+            startIndex = (idx + 1) % visible.count
+        } else {
+            startIndex = 0
+        }
+
+        let count = visible.count
+        for offset in 0..<count {
+            let entry = visible[(startIndex + offset) % count]
+            if entry.name.lowercased().hasPrefix(prefix) {
+                selection = [entry.url]
+                selectionAnchor = entry.url
+                selectionCursor = entry.url
+                scrollTarget = entry.url
+                scrollRequestCount += 1
+                return entry.url
+            }
+        }
+        return nil
+    }
+
     func isDoubleClick(
         on url: URL,
         at time: TimeInterval = ProcessInfo.processInfo.systemUptime,
@@ -142,7 +364,7 @@ final class PaneModel: ObservableObject, Identifiable {
         }
     }
 
-    nonisolated private static func ordered(_ source: [FileEntry], foldersFirst: Bool, key: String, ascending: Bool) -> ([FileEntry], [URL: Int]) {
+    nonisolated static func ordered(_ source: [FileEntry], foldersFirst: Bool, key: String, ascending: Bool) -> ([FileEntry], [URL: Int]) {
         let rows = source.sorted { a, b in
             if foldersFirst && a.isDirectory != b.isDirectory { return a.isDirectory }
             let order: ComparisonResult
@@ -150,6 +372,7 @@ final class PaneModel: ObservableObject, Identifiable {
             case "size":
                 order = a.size == b.size ? .orderedSame : (a.size < b.size ? .orderedAscending : .orderedDescending)
             case "mtime": order = a.modified.compare(b.modified)
+            case "ctime": order = a.created.compare(b.created)
             case "kind": order = a.kind.localizedStandardCompare(b.kind)
             default: order = a.name.localizedStandardCompare(b.name)
             }
@@ -218,14 +441,32 @@ final class PaneModel: ObservableObject, Identifiable {
 
     var selectedEntries: [FileEntry] {
         guard !selection.isEmpty else { return [] }
-        return selection.compactMap { rowIndices[$0] }.sorted().map { sorted[$0] }
+        let topLevel = selection.compactMap { rowIndices[$0] }.sorted().map { sorted[$0] }
+        if topLevel.count == selection.count { return topLevel }
+        let nested = selection
+            .filter { rowIndices[$0] == nil }
+            .compactMap { nestedEntries[$0] }
+            .sorted { $0.url.path.localizedStandardCompare($1.url.path) == .orderedAscending }
+        return topLevel + nested
     }
 
-    func reload() {
+    /// Entries shown inside expanded folders of the outline list (not part of `entries`).
+    private(set) var nestedEntries: [URL: FileEntry] = [:]
+
+    func registerNestedEntries(_ items: [FileEntry]) {
+        for item in items {
+            nestedEntries[item.url] = item
+        }
+    }
+
+    func reload(showSpinner: Bool = true) {
         readTask?.cancel()
         let target = url
-        pendingReload = true
-        loading = true
+        startWatchingIfNeeded(target)
+        if showSpinner {
+            pendingReload = true
+            loading = true
+        }
         error = nil
         let task = Task.detached(priority: .userInitiated) {
             let entries = try FileService.list(target)
@@ -242,7 +483,8 @@ final class PaneModel: ObservableObject, Identifiable {
                 self.freeSpace = contents.freeSpace
                 self.breadcrumb = contents.breadcrumb
                 if self.searchHits == nil, !self.selection.isEmpty {
-                    self.selection.formIntersection(contents.entries.map(\.url))
+                    let keep = Set(contents.entries.map(\.url)).union(self.nestedEntries.keys)
+                    self.selection.formIntersection(keep)
                 }
                 self.entries = contents.entries
             case .failure(let error):
@@ -256,11 +498,29 @@ final class PaneModel: ObservableObject, Identifiable {
         }
     }
 
+    private func startWatchingIfNeeded(_ target: URL) {
+        let normalizedPath = target.standardizedFileURL.path
+        guard watchedPath != normalizedPath else { return }
+        watchedPath = normalizedPath
+        watcher.watch(url: target) { [weak self] in
+            Task { @MainActor [weak self] in
+                guard let self, self.url.standardizedFileURL.path == normalizedPath else { return }
+                self.reload(showSpinner: false)
+                if self.searchHits != nil {
+                    self.search()
+                }
+            }
+        }
+    }
+
     func search() {
         searchTask?.cancel()
         let root = url
         let query = filter
-        let task = Task.detached(priority: .utility) { FileService.search(root: root, query: query) }
+        let includeContent = searchIncludeContent
+        let task = Task.detached(priority: .utility) {
+            await FileService.spotlightSearch(root: root, query: query, includeContent: includeContent)
+        }
         searchTask = task
         Task { [weak self] in
             let hits = await task.value
@@ -277,6 +537,7 @@ final class PaneModel: ObservableObject, Identifiable {
     }
 
     deinit {
+        watcher.stop()
         readTask?.cancel()
         searchTask?.cancel()
         sortTask?.cancel()
@@ -290,10 +551,13 @@ final class PaneModel: ObservableObject, Identifiable {
         editingPath = false
         renaming = nil
         selection = []
+        selectionAnchor = nil
+        selectionCursor = nil
         if next.path != url.path {
             freeSpace = nil
             breadcrumb = []
             entries = []
+            nestedEntries = [:]
         }
         if push && next != url {
             history = Array(history.prefix(hist + 1))
@@ -301,6 +565,7 @@ final class PaneModel: ObservableObject, Identifiable {
             hist = history.count - 1
         }
         url = next
+        syncActiveTabState()
         onLocationChange?()
         reload()
     }
@@ -345,7 +610,8 @@ final class WorkspaceModel: ObservableObject {
     @Published private(set) var previewURLs: [URL] = []
     @Published var showInspector = false
     @Published var showToolbar = true
-    @Published private(set) var transferLabel: String?
+    @Published var transferLabel: String?
+    @Published private(set) var transferProgress: TransferProgress?
     @Published var transferTarget: TransferTarget?
     @Published var comparison: ComparisonRequest?
     @Published var active = 0
@@ -355,9 +621,18 @@ final class WorkspaceModel: ObservableObject {
     private static let saveDebounceNanoseconds: UInt64 = 250_000_000
     private var placesTask: Task<Void, Never>?
     private var saveTask: Task<Void, Never>?
+    private var transferTask: Task<Void, Never>?
+    private var transferCancelToken: TransferCancelToken?
+    private var favoriteExistenceTask: Task<Void, Never>?
+    private var undoCancellable: AnyCancellable?
 
     deinit {
         saveTask?.cancel()
+        placesTask?.cancel()
+        tagSearchTask?.cancel()
+        transferTask?.cancel()
+        transferCancelToken?.cancel()
+        favoriteExistenceTask?.cancel()
     }
     @Published var showSidebar = true
     @Published var showPathBar = true
@@ -368,13 +643,17 @@ final class WorkspaceModel: ObservableObject {
     }
     @Published var showViewOptions = false
     @Published var tagEdit: TagEdit?
+    @Published var batchRename: BatchRenameRequest?
     @Published var cut: [URL] = []
+    let undoStack = WorkspaceUndoStack()
+    private(set) var trashedOriginals: [URL: URL] = [:]
     private static weak var cutOwner: WorkspaceModel?
     private var clipboardChange = -1
     @Published var conflict: ConflictRequest?
     @Published var toast: String?
     @Published var favorites: [Place] = []
     @Published private(set) var sidebarFavorites: [SidebarFavorite] = []
+    @Published private(set) var sidebarFavoriteExistence: [UUID: Bool] = [:]
     @Published private(set) var sidebarFavoriteGroups: [String] = []
     @Published private(set) var sidebarSectionOrder: [SidebarSection] = []
     @Published var volumes: [VolumeInfo] = []
@@ -467,6 +746,9 @@ final class WorkspaceModel: ObservableObject {
             sidebarSectionOrder = Self.defaultSidebarSectionOrder(groups: sidebarFavoriteGroups)
         }
         attach(PaneModel(url: FileService.home))
+        undoCancellable = undoStack.objectWillChange.sink { [weak self] _ in
+            self?.objectWillChange.send()
+        }
     }
 
     private static func defaultSidebarSectionOrder(groups: [String]) -> [SidebarSection] {
@@ -540,6 +822,7 @@ final class WorkspaceModel: ObservableObject {
         } else {
             persistSidebarPreferences()
         }
+        refreshSidebarFavoriteExistence()
     }
 
     func updateSidebarFavorite(_ favorite: SidebarFavorite) {
@@ -560,11 +843,36 @@ final class WorkspaceModel: ObservableObject {
         } else {
             persistSidebarPreferences()
         }
+        refreshSidebarFavoriteExistence()
     }
 
     func removeSidebarFavorite(_ id: UUID) {
         sidebarFavorites.removeAll { $0.id == id }
+        sidebarFavoriteExistence.removeValue(forKey: id)
         persistSidebarPreferences()
+    }
+
+    func sidebarFavoriteExists(_ favorite: SidebarFavorite) -> Bool {
+        sidebarFavoriteExistence[favorite.id] ?? true
+    }
+
+    func refreshSidebarFavoriteExistence() {
+        favoriteExistenceTask?.cancel()
+        let snapshot = sidebarFavorites.map { ($0.id, $0.url.path) }
+        favoriteExistenceTask = Task { [weak self] in
+            let statuses = await Task.detached(priority: .utility) {
+                var result: [UUID: Bool] = [:]
+                result.reserveCapacity(snapshot.count)
+                let fm = FileManager.default
+                for (id, path) in snapshot {
+                    if Task.isCancelled { return result }
+                    result[id] = fm.fileExists(atPath: path)
+                }
+                return result
+            }.value
+            guard let self, !Task.isCancelled else { return }
+            self.sidebarFavoriteExistence = statuses
+        }
     }
 
     func addSidebarFavoriteGroup(_ name: String) {
@@ -770,6 +1078,12 @@ final class WorkspaceModel: ObservableObject {
                 pane.compactRows = item.compactRows ?? false
                 pane.dateColumnWidth = item.dateColumnWidth ?? pane.dateColumnWidth
                 pane.sizeColumnWidth = item.sizeColumnWidth ?? pane.sizeColumnWidth
+                if let cols = item.visibleColumns, !cols.isEmpty {
+                    pane.visibleColumns = Set(cols)
+                }
+                if let tabPaths = item.tabPaths, !tabPaths.isEmpty {
+                    pane.restoreTabs(paths: tabPaths, activeIndex: item.activeTabIndex ?? 0)
+                }
                 attach(pane)
             }
             active = min(max(0, saved.active), paneCount - 1)
@@ -852,15 +1166,34 @@ final class WorkspaceModel: ObservableObject {
         guard !sources.isEmpty else { show("先选择文件"); return }
         guard transferLabel == nil else { show("此窗口已有传输任务"); return }
         let label = op == .move ? "移动" : "复制"
+        let token = TransferCancelToken()
+        transferCancelToken = token
+        transferProgress = TransferProgress(completed: 0, total: sources.count, currentName: sources[0].lastPathComponent)
         transferLabel = "\(label) \(sources.count) 项到 \(dest.path)"
-        Task {
-            defer { transferLabel = nil }
+        transferTask = Task { [weak self] in
+            defer {
+                self?.transferLabel = nil
+                self?.transferProgress = nil
+                self?.transferCancelToken = nil
+                self?.transferTask = nil
+            }
+            guard let self else { return }
             do {
                 let didTransfer = try await FileService.transferInBackground(
                     op: op,
                     sources: sources,
                     dest: dest,
-                    policy: policy
+                    policy: policy,
+                    cancelToken: token,
+                    onProgress: { [weak self] progress in
+                        Task { @MainActor [weak self] in
+                            guard let self, self.transferCancelToken === token else { return }
+                            self.transferProgress = progress
+                            if !progress.currentName.isEmpty {
+                                self.transferLabel = "\(label) \(progress.completed + 1)/\(progress.total) · \(progress.currentName)"
+                            }
+                        }
+                    }
                 )
                 guard didTransfer else {
                     if op == .move && sources.allSatisfy({ FileService.sameDirectory($0.deletingLastPathComponent(), dest) }) {
@@ -873,16 +1206,31 @@ final class WorkspaceModel: ObservableObject {
                     return
                 }
                 if op == .move, let owner = Self.cutOwner, owner.cut == sources { owner.cancelCut() }
+                if op == .move, policy == .ask {
+                    let pairs = sources
+                        .filter { !FileService.sameDirectory($0.deletingLastPathComponent(), dest) }
+                        .map { (from: $0, to: dest.appendingPathComponent($0.lastPathComponent).standardizedFileURL) }
+                    if !pairs.isEmpty {
+                        undoStack.record(.move(pairs), label: "移动")
+                    }
+                }
                 show("已\(label)")
             } catch FileError.conflict(let items) {
                 conflict = ConflictRequest(op: op, sources: sources, dest: dest, items: items)
                 return
+            } catch FileError.cancelled {
+                show("已取消\(label)")
             } catch {
                 show(error.localizedDescription)
             }
             let folders = [dest] + sources.map { $0.deletingLastPathComponent() }
             notifyDirectories(folders)
         }
+    }
+
+    func cancelTransfer() {
+        transferCancelToken?.cancel()
+        transferTask?.cancel()
     }
 
     func sendToOther(_ op: TransferOp) {
@@ -896,7 +1244,7 @@ final class WorkspaceModel: ObservableObject {
         }
     }
 
-    private func notifyDirectories(_ folders: [URL]) {
+    func notifyDirectories(_ folders: [URL]) {
         NotificationCenter.default.post(name: .xfinderFilesChanged, object: nil, userInfo: ["folders": folders])
     }
 
@@ -985,6 +1333,7 @@ final class WorkspaceModel: ObservableObject {
     func create(folder: Bool) {
         do {
             let url = try folder ? FileService.createFolder(in: current.url) : FileService.createFile(in: current.url)
+            undoStack.record(.create([url.standardizedFileURL]), label: folder ? "新建文件夹" : "新建文件")
             notifyDirectories([url.deletingLastPathComponent()])
             current.selection = [url]
             current.renaming = url
@@ -1000,10 +1349,42 @@ final class WorkspaceModel: ObservableObject {
         current.renaming = nil
         do {
             let dest = try FileService.rename(url, to: name)
+            if dest.standardizedFileURL.path != url.standardizedFileURL.path {
+                undoStack.record(.rename([(from: url.standardizedFileURL, to: dest.standardizedFileURL)]), label: "重命名")
+            }
             notifyDirectories([dest.deletingLastPathComponent()])
             current.selection = [dest]
         } catch {
             show(error.localizedDescription)
+        }
+    }
+
+    func startBatchRename() {
+        let entries = current.selectedEntries
+        guard entries.count >= 2 else {
+            show("请选择 2 个或更多项目进行批量重命名")
+            return
+        }
+        batchRename = BatchRenameRequest(entries: entries)
+    }
+
+    func applyBatchRename(_ pairs: [(from: URL, to: URL)]) {
+        guard !pairs.isEmpty else { return }
+        let pane = current
+        Task {
+            do {
+                let applied = try await Task.detached(priority: .userInitiated) {
+                    try FileService.applyBatchRename(pairs)
+                }.value
+                guard !applied.isEmpty else { return }
+                undoStack.record(.rename(applied), label: "批量重命名")
+                let folders = applied.flatMap { [$0.from.deletingLastPathComponent(), $0.to.deletingLastPathComponent()] }
+                notifyDirectories(folders)
+                pane.selection = Set(applied.map(\.to))
+                show("已重命名 \(applied.count) 项")
+            } catch {
+                show(error.localizedDescription)
+            }
         }
     }
 
@@ -1012,8 +1393,17 @@ final class WorkspaceModel: ObservableObject {
         guard !urls.isEmpty else { return }
         let result = FileService.trash(urls)
         if !result.trashed.isEmpty {
+            let pairs = result.trashed.compactMap { original -> (original: URL, trashed: URL)? in
+                guard let trashedURL = result.trashedDestinations[original] else { return nil }
+                trashedOriginals[trashedURL] = original
+                return (original: original, trashed: trashedURL)
+            }
+            if !pairs.isEmpty {
+                undoStack.record(.trash(pairs), label: "移到废纸篓")
+            }
             current.selection.subtract(result.trashed)
-            notifyDirectories(result.trashed.map { $0.deletingLastPathComponent() })
+            let folders = result.trashed.map { $0.deletingLastPathComponent() } + Array(result.trashedDestinations.values.map { $0.deletingLastPathComponent() })
+            notifyDirectories(folders)
         }
         if !result.failed.isEmpty {
             if result.trashed.isEmpty {
@@ -1023,6 +1413,84 @@ final class WorkspaceModel: ObservableObject {
                 show(message)
             } else {
                 show("已移到废纸篓 \(result.trashed.count) 项，\(result.failed.count) 项失败")
+            }
+        }
+    }
+
+    func undoLastAction() {
+        guard undoStack.canUndo else { return }
+        Task {
+            do {
+                let result = try await undoStack.undo()
+                notifyDirectories(result.affectedFolders)
+                show("已撤销\(result.label)")
+            } catch {
+                show("无法撤销：" + error.localizedDescription)
+            }
+        }
+    }
+
+    func redoLastAction() {
+        guard undoStack.canRedo else { return }
+        Task {
+            do {
+                let result = try await undoStack.redo()
+                notifyDirectories(result.affectedFolders)
+                show("已重做\(result.label)")
+            } catch {
+                show("无法重做：" + error.localizedDescription)
+            }
+        }
+    }
+
+    func putBackFromTrash(_ urls: [URL]) {
+        let pairs = urls.compactMap { trashed -> (from: URL, to: URL)? in
+            guard let original = trashedOriginals[trashed.standardizedFileURL] else { return nil }
+            return (from: trashed.standardizedFileURL, to: original.standardizedFileURL)
+        }
+        guard !pairs.isEmpty else {
+            show("未记录所选项目的原始位置")
+            return
+        }
+        Task {
+            do {
+                try await Task.detached(priority: .userInitiated) {
+                    let fm = FileManager.default
+                    for pair in pairs {
+                        if fm.fileExists(atPath: pair.to.path) {
+                            throw FileError.failed("原位置已有同名项目：\(pair.to.lastPathComponent)")
+                        }
+                        try fm.moveItem(at: pair.from, to: pair.to)
+                    }
+                }.value
+                for pair in pairs {
+                    trashedOriginals.removeValue(forKey: pair.from)
+                }
+                let folders = pairs.flatMap { [$0.from.deletingLastPathComponent(), $0.to.deletingLastPathComponent()] }
+                notifyDirectories(folders)
+                show("已放回原处 \(pairs.count) 项")
+            } catch {
+                show(error.localizedDescription)
+            }
+        }
+    }
+
+    func emptyTrash() {
+        let trashURL = FileService.home.appendingPathComponent(".Trash")
+        Task {
+            do {
+                try await Task.detached(priority: .utility) {
+                    let fm = FileManager.default
+                    let items = try fm.contentsOfDirectory(at: trashURL, includingPropertiesForKeys: nil)
+                    for item in items {
+                        try fm.removeItem(at: item)
+                    }
+                }.value
+                trashedOriginals.removeAll()
+                notifyDirectories([trashURL])
+                show("已清倒废纸篓")
+            } catch {
+                show("清倒废纸篓失败：" + error.localizedDescription)
             }
         }
     }
@@ -1044,6 +1512,7 @@ final class WorkspaceModel: ObservableObject {
     }
 
     func refreshPlaces() {
+        refreshSidebarFavoriteExistence()
         guard placesTask == nil else { return }
         placesTask = Task { [weak self] in
             let locationsTask = Task.detached(priority: .utility) {
@@ -1098,8 +1567,8 @@ final class WorkspaceModel: ObservableObject {
         panes[other].navigate(current.url)
     }
 
-    func editTags() {
-        let urls = current.selectedEntries.map(\.url)
+    func editTags(for explicitURLs: [URL]? = nil) {
+        let urls = explicitURLs ?? current.selectedEntries.map(\.url)
         guard !urls.isEmpty else { show("先选择文件"); return }
         Task {
             let tags = await Task.detached(priority: .utility) {
@@ -1149,7 +1618,10 @@ final class WorkspaceModel: ObservableObject {
                     iconSize: $0.iconSize,
                     compactRows: $0.compactRows,
                     dateColumnWidth: $0.dateColumnWidth,
-                    sizeColumnWidth: $0.sizeColumnWidth
+                    sizeColumnWidth: $0.sizeColumnWidth,
+                    visibleColumns: Array($0.visibleColumns),
+                    tabPaths: $0.tabs.count > 1 ? $0.tabs.map(\.url.path) : nil,
+                    activeTabIndex: $0.tabs.count > 1 ? $0.activeTabIndex : nil
                 )
             },
             paneCount: paneCount,

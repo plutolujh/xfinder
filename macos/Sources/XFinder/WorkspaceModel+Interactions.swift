@@ -1,0 +1,264 @@
+import AppKit
+import Foundation
+import UniformTypeIdentifiers
+
+extension WorkspaceModel {
+    static let directoryProxy = UTType(exportedAs: "app.xfinder.directory-proxy")
+    static let fileDrag = UTType(exportedAs: "app.xfinder.file-drag")
+    static let sidebarFavoriteDrag = UTType(exportedAs: "app.xfinder.sidebar-favorite")
+    static let sidebarSectionDrag = UTType(exportedAs: "app.xfinder.sidebar-section")
+
+    func sidebarFavoriteProvider(for favorite: SidebarFavorite) -> NSItemProvider {
+        let provider = NSItemProvider()
+        let payload = Data(favorite.id.uuidString.utf8)
+        provider.registerDataRepresentation(
+            forTypeIdentifier: Self.sidebarFavoriteDrag.identifier,
+            visibility: .ownProcess
+        ) { completion in
+            completion(payload, nil)
+            return nil
+        }
+        return provider
+    }
+
+    func sidebarSectionProvider(for section: SidebarSection) -> NSItemProvider {
+        let provider = NSItemProvider()
+        do {
+            let payload = try JSONEncoder().encode(section)
+            provider.registerDataRepresentation(
+                forTypeIdentifier: Self.sidebarSectionDrag.identifier,
+                visibility: .ownProcess
+            ) { completion in
+                completion(payload, nil)
+                return nil
+            }
+        } catch {
+            show("无法拖动侧栏分组：" + error.localizedDescription)
+        }
+        return provider
+    }
+
+    func open(_ entry: FileEntry, in pane: PaneModel) {
+        focus(pane)
+        let url = entry.targetPath.map { URL(fileURLWithPath: $0) } ?? entry.url
+        if entry.isDirectory {
+            pane.navigate(url)
+        } else {
+            NSWorkspace.shared.open(url)
+        }
+    }
+
+    func openSelected() {
+        guard let entry = current.selectedEntries.first else { return }
+        open(entry, in: current)
+    }
+
+    func applications(for url: URL) -> [URL] {
+        NSWorkspace.shared.urlsForApplications(toOpen: url)
+            .sorted { $0.deletingPathExtension().lastPathComponent.localizedStandardCompare($1.deletingPathExtension().lastPathComponent) == .orderedAscending }
+    }
+
+    func open(_ urls: [URL], withApplication appURL: URL) {
+        let config = NSWorkspace.OpenConfiguration()
+        NSWorkspace.shared.open(urls, withApplicationAt: appURL, configuration: config) { [weak self] _, error in
+            if let error {
+                Task { @MainActor [weak self] in
+                    self?.show("无法打开：" + error.localizedDescription)
+                }
+            }
+        }
+    }
+
+    func duplicateSelection() {
+        let urls = current.selectedEntries.map(\.url)
+        guard !urls.isEmpty else { show("先选择文件"); return }
+        let targetPane = current
+        Task {
+            do {
+                let created = try await Task.detached(priority: .userInitiated) {
+                    try FileService.duplicate(urls)
+                }.value
+                undoStack.record(.create(created), label: "复制副本")
+                notifyDirectories(created.map { $0.deletingLastPathComponent() })
+                targetPane.selection = Set(created)
+                show("已创建副本")
+            } catch {
+                show(error.localizedDescription)
+            }
+        }
+    }
+
+    func makeSymlinkSelection() {
+        let urls = current.selectedEntries.map(\.url)
+        guard !urls.isEmpty else { show("先选择文件"); return }
+        let targetPane = current
+        Task {
+            do {
+                let created = try await Task.detached(priority: .userInitiated) {
+                    try urls.map { try FileService.makeSymlink(for: $0) }
+                }.value
+                undoStack.record(.create(created), label: "制作替身")
+                notifyDirectories(created.map { $0.deletingLastPathComponent() })
+                targetPane.selection = Set(created)
+                show("已制作替身")
+            } catch {
+                show(error.localizedDescription)
+            }
+        }
+    }
+
+    func compressSelection() {
+        let urls = current.selectedEntries.map(\.url)
+        guard !urls.isEmpty else { show("先选择文件"); return }
+        let directory = current.url
+        let targetPane = current
+        transferLabel = "正在压缩 \(urls.count) 项…"
+        Task {
+            defer { transferLabel = nil }
+            do {
+                let archive = try await FileService.compress(urls, in: directory)
+                notifyDirectories([directory])
+                targetPane.selection = [archive]
+                show("已压缩为 \(archive.lastPathComponent)")
+            } catch {
+                show(error.localizedDescription)
+            }
+        }
+    }
+
+    func extractArchive(_ url: URL) {
+        let directory = url.deletingLastPathComponent()
+        let targetPane = current
+        transferLabel = "正在解压 \(url.lastPathComponent)…"
+        Task {
+            defer { transferLabel = nil }
+            do {
+                let folder = try await FileService.extract(url)
+                notifyDirectories([directory])
+                targetPane.selection = [folder]
+                show("已解压到 \(folder.lastPathComponent)")
+            } catch {
+                show(error.localizedDescription)
+            }
+        }
+    }
+
+    func toggleQuickTag(_ color: TagColor, on urls: [URL]? = nil) {
+        let targets = urls ?? current.selectedEntries.map(\.url)
+        guard !targets.isEmpty else { show("先选择文件"); return }
+        let tag = FinderTag(name: color.displayName, color: color)
+        let folders = targets.map { $0.deletingLastPathComponent() }
+        Task {
+            do {
+                try await FileService.toggleTag(tag, on: targets)
+                notifyDirectories(folders)
+                refreshPlaces()
+                show("已更新「\(color.displayName)」标签")
+            } catch {
+                show(error.localizedDescription)
+            }
+        }
+    }
+
+    func openTerminal(at url: URL) {
+        let quoted = "'" + url.path.replacingOccurrences(of: "'", with: "'\\''") + "'"
+        let cmd = "cd " + quoted
+        let escaped = cmd.replacingOccurrences(of: "\\", with: "\\\\")
+            .replacingOccurrences(of: "\"", with: "\\\"")
+        let source = "tell application \"Terminal\" to do script \"\(escaped)\""
+        var error: NSDictionary?
+        NSAppleScript(source: source)?.executeAndReturnError(&error)
+        if error != nil {
+            cancelCut()
+            NSPasteboard.general.clearContents()
+            NSPasteboard.general.setString(cmd, forType: .string)
+            show("已复制 cd 命令")
+        }
+    }
+
+    func fileProvider(for entry: FileEntry, in pane: PaneModel) -> NSItemProvider {
+        let urls = pane.selection.contains(entry.url) ? pane.selectedEntries.map(\.url) : [entry.url]
+        return dragProvider(urls, type: Self.fileDrag)
+    }
+
+    func proxyProvider(for url: URL) -> NSItemProvider {
+        dragProvider([url], type: Self.directoryProxy)
+    }
+
+    private func dragProvider(_ urls: [URL], type: UTType) -> NSItemProvider {
+        guard let first = urls.first else { return NSItemProvider() }
+        let provider = NSItemProvider(object: first as NSURL)
+        if let data = try? JSONEncoder().encode(urls) {
+            provider.registerDataRepresentation(forTypeIdentifier: type.identifier, visibility: .ownProcess) { completion in
+                completion(data, nil)
+                return nil
+            }
+        }
+        return provider
+    }
+
+    func acceptDrop(_ providers: [NSItemProvider], pane: PaneModel, into destination: URL? = nil) {
+        guard let provider = providers.first else { return }
+        let isProxy = provider.hasItemConformingToTypeIdentifier(Self.directoryProxy.identifier)
+        let isInternal = provider.hasItemConformingToTypeIdentifier(Self.fileDrag.identifier)
+        let dest = destination ?? pane.url
+        if isProxy || isInternal {
+            let type = isProxy ? Self.directoryProxy : Self.fileDrag
+            let op: TransferOp = NSEvent.modifierFlags.contains(.option) ? .copy : .move
+            let group = DispatchGroup()
+            let results = DroppedURLs()
+            for item in providers where item.hasItemConformingToTypeIdentifier(type.identifier) {
+                group.enter()
+                item.loadDataRepresentation(forTypeIdentifier: type.identifier) { data, _ in
+                    defer { group.leave() }
+                    guard let data, let urls = try? JSONDecoder().decode([URL].self, from: data) else { return }
+                    urls.forEach(results.append)
+                }
+            }
+            group.notify(queue: .main) { [weak self, weak pane] in
+                guard let self, let pane, self.panes.contains(where: { $0.id == pane.id }) else { return }
+                var seen = Set<URL>()
+                let urls = results.urls.filter { seen.insert($0.standardizedFileURL).inserted }
+                guard !urls.isEmpty else { return }
+                if isProxy, destination == nil, let first = urls.first {
+                    self.focus(pane)
+                    pane.navigate(first)
+                } else {
+                    self.transfer(op: op, sources: urls, dest: dest)
+                }
+            }
+            return
+        }
+
+        let group = DispatchGroup()
+        let results = DroppedURLs()
+        for provider in providers where provider.hasItemConformingToTypeIdentifier(UTType.fileURL.identifier) {
+            group.enter()
+            provider.loadDataRepresentation(forTypeIdentifier: UTType.fileURL.identifier) { data, _ in
+                defer { group.leave() }
+                guard let data, let url = URL(dataRepresentation: data, relativeTo: nil), url.isFileURL else { return }
+                results.append(url)
+            }
+        }
+        group.notify(queue: .main) { [weak self] in
+            self?.transfer(op: .copy, sources: results.urls, dest: dest)
+        }
+    }
+}
+
+private final class DroppedURLs: @unchecked Sendable {
+    private let lock = NSLock()
+    private var values: [URL] = []
+
+    func append(_ url: URL) {
+        lock.lock()
+        defer { lock.unlock() }
+        values.append(url)
+    }
+
+    var urls: [URL] {
+        lock.lock()
+        defer { lock.unlock() }
+        return values
+    }
+}
