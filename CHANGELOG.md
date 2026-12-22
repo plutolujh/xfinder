@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.3.2 - 2026-12-22
+
+### Fixes
+- Debounce workspace layout saves so adjusting column widths or the icon size slider no longer writes to disk on every change.
+- Keep the loading state accurate while a directory reload is still pending.
+- Report clearer messages when a transfer skips same-named items or moves files into the folder they are already in.
+- Re-encode edited Finder tag names so raw colour suffixes no longer accumulate across repeated edits.
+- Only fall back to scanning common folders for tags when Spotlight fails or returns no results, and skip noisy directories such as `.git` and `node_modules`.
+- Fix the test suite crashing on teardown when a test creates an `NSWindow`.
+
+### Tests
+- Add coverage for file transfer outcomes, sidebar behaviour and layout-save debouncing.
+
 ## 0.3.1 - 2026-12-21
 
 ### Fixes
