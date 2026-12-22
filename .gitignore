@@ -4,3 +4,5 @@ __pycache__/
 macos/.build/
 macos/Alongside.app/
 macos/xfinder.app/
+
+.worktrees/
