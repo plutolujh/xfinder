@@ -32,7 +32,7 @@ private struct WorkspaceWindow: View {
 
 @MainActor
 struct XFinderCommands: Commands {
-    private static let fallbackVersion = "0.5.1"
+    private static let fallbackVersion = "0.6.1"
     @FocusedObject private var model: WorkspaceModel?
     @ObservedObject private var localization = AppLocalization.shared
 
@@ -103,6 +103,9 @@ struct XFinderCommands: Commands {
                 .disabled(!(model?.undoStack.canRedo ?? false))
         }
         CommandGroup(after: .pasteboard) {
+            Button(L("将项目移动到此处", "Move Item Here")) { model?.pasteMove() }
+                .keyboardShortcut("v", modifiers: [.command, .option])
+                .disabled(model == nil)
             Divider()
             Button(L("复制到另一栏")) { model?.sendToOther(.copy) }
                 .keyboardShortcut(.rightArrow, modifiers: [.command, .shift])
@@ -167,6 +170,15 @@ struct XFinderCommands: Commands {
                 Button(L("前往链接目标")) { model.followTarget() }.keyboardShortcut(.rightArrow)
                 Divider()
                 Button(L("电脑")) { model.openPlace(URL(fileURLWithPath: "/")) }
+                Button(L("个人", "Home")) { model.openPlace(FileService.home) }
+                    .keyboardShortcut("h", modifiers: [.command, .shift])
+                Button(L("桌面", "Desktop")) { model.openPlace(FileService.home.appendingPathComponent("Desktop")) }
+                    .keyboardShortcut("d", modifiers: [.command, .shift])
+                Button(L("应用程序", "Applications")) { model.openPlace(URL(fileURLWithPath: "/Applications")) }
+                    .keyboardShortcut("a", modifiers: [.command, .shift])
+                Button(L("下载", "Downloads")) { model.openPlace(FileService.home.appendingPathComponent("Downloads")) }
+                    .keyboardShortcut("l", modifiers: [.command, .option])
+                Divider()
                 ForEach(model.favorites) { place in
                     Button(L(place.name)) { model.openPlace(place.url) }
                 }

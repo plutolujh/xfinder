@@ -49,6 +49,11 @@ struct SavedWorkspace: Codable, Equatable {
     var splitOrientation: PaneSplitOrientation?
 }
 
+enum OutlineExpandAction: Equatable {
+    case expand
+    case collapse
+}
+
 @MainActor
 final class PaneModel: ObservableObject, Identifiable {
     let id = UUID()
@@ -106,7 +111,14 @@ final class PaneModel: ObservableObject, Identifiable {
     @Published private(set) var freeSpace: Int64?
     @Published private(set) var breadcrumb: [Place] = []
     @Published private(set) var gitStatus: GitRepoStatus?
+    @Published private(set) var outlineExpandRequestID = 0
+    private(set) var outlineExpandAction: OutlineExpandAction?
     private var gitStatusTask: Task<Void, Never>?
+
+    func requestOutlineExpand(_ action: OutlineExpandAction) {
+        outlineExpandAction = action
+        outlineExpandRequestID += 1
+    }
 
     var onLocationChange: (() -> Void)?
     var onLayoutChange: (() -> Void)?
@@ -1652,6 +1664,15 @@ final class WorkspaceModel: ObservableObject {
         }
     }
 
+    var hasClipboardFiles: Bool {
+        if let owner = Self.cutOwner, owner.clipboardChange == NSPasteboard.general.changeCount, !owner.cut.isEmpty {
+            return true
+        }
+        let urls = NSPasteboard.general.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true])?
+            .compactMap { ($0 as? NSURL).map { $0 as URL } } ?? []
+        return !urls.isEmpty
+    }
+
     func paste() {
         if let owner = Self.cutOwner {
             if owner.clipboardChange == NSPasteboard.general.changeCount {
@@ -1664,6 +1685,26 @@ final class WorkspaceModel: ObservableObject {
             .compactMap { ($0 as? NSURL).map { $0 as URL } } ?? []
         guard !urls.isEmpty else { show("剪贴板里没有文件"); return }
         transfer(op: .copy, sources: urls, dest: current.url)
+    }
+
+    /// Finder-style Option-Command-V: move files currently on the clipboard into the active directory.
+    func pasteMove(sources overrideURLs: [URL]? = nil) {
+        if let overrideURLs {
+            guard !overrideURLs.isEmpty else { show("剪贴板里没有文件"); return }
+            transfer(op: .move, sources: overrideURLs, dest: current.url)
+            return
+        }
+        if let owner = Self.cutOwner {
+            if owner.clipboardChange == NSPasteboard.general.changeCount, !owner.cut.isEmpty {
+                transfer(op: .move, sources: owner.cut, dest: current.url)
+                return
+            }
+            cancelCut()
+        }
+        let urls = NSPasteboard.general.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true])?
+            .compactMap { ($0 as? NSURL).map { $0 as URL } } ?? []
+        guard !urls.isEmpty else { show("剪贴板里没有文件"); return }
+        transfer(op: .move, sources: urls, dest: current.url)
     }
 
     func copyPaths(asURL: Bool = false) {

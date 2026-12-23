@@ -78,6 +78,7 @@ struct OutlineFileListView: NSViewRepresentable {
         coordinator.syncSortIndicator(outline: outline)
         coordinator.syncSelectionFromModel(outline: outline)
         coordinator.syncScrollTarget(outline: outline)
+        coordinator.syncOutlineExpandRequest(outline: outline)
         coordinator.syncInlineRenameIfNeeded(outline: outline)
     }
 
@@ -110,6 +111,7 @@ struct OutlineFileListView: NSViewRepresentable {
         private var lastIconSize: CGFloat = -1
         private var lastSyncedSelection: Set<URL>?
         private var lastScrollRequestCount = 0
+        private var lastOutlineExpandRequestID = 0
         private var activeRenamingURL: URL?
         private var isSyncingSelection = false
         private var isUpdatingColumns = false
@@ -319,6 +321,49 @@ struct OutlineFileListView: NSViewRepresentable {
                    node.entry.url == target {
                     outline.scrollRowToVisible(row)
                     break
+                }
+            }
+        }
+
+        func syncOutlineExpandRequest(outline: NSOutlineView) {
+            guard pane.outlineExpandRequestID != lastOutlineExpandRequestID,
+                  let action = pane.outlineExpandAction else { return }
+            lastOutlineExpandRequestID = pane.outlineExpandRequestID
+
+            let selectedRows = outline.selectedRowIndexes
+            guard !selectedRows.isEmpty else { return }
+
+            switch action {
+            case .expand:
+                for row in selectedRows {
+                    guard let node = outline.item(atRow: row) as? OutlineNode,
+                          node.entry.isDirectory else { continue }
+                    if !outline.isItemExpanded(node) {
+                        if node.children == nil && !node.isLoading {
+                            loadChildren(for: node, in: outline)
+                        }
+                        outline.expandItem(node)
+                    }
+                }
+            case .collapse:
+                var collapsedAny = false
+                for row in selectedRows {
+                    guard let node = outline.item(atRow: row) as? OutlineNode,
+                          node.entry.isDirectory,
+                          outline.isItemExpanded(node) else { continue }
+                    outline.collapseItem(node)
+                    collapsedAny = true
+                }
+                if !collapsedAny,
+                   let firstRow = selectedRows.first,
+                   let node = outline.item(atRow: firstRow) as? OutlineNode,
+                   let parent = outline.parent(forItem: node) as? OutlineNode {
+                    let parentRow = outline.row(forItem: parent)
+                    if parentRow >= 0 {
+                        outline.selectRowIndexes(IndexSet(integer: parentRow), byExtendingSelection: false)
+                        outline.scrollRowToVisible(parentRow)
+                        pane.selection = [parent.entry.url]
+                    }
                 }
             }
         }
@@ -770,6 +815,15 @@ struct OutlineFileListView: NSViewRepresentable {
                 menu.addItem(makeItem(L("新建文件夹"), action: #selector(ctxNewFolder)))
                 menu.addItem(makeItem(L("新建文件"), action: #selector(ctxNewFile)))
                 menu.addItem(.separator())
+                let hasFiles = model.hasClipboardFiles
+                let pasteItem = makeItem(L("粘贴项目", "Paste Item"), action: #selector(ctxPaste))
+                pasteItem.isEnabled = hasFiles
+                menu.addItem(pasteItem)
+                let moveItem = makeItem(L("将项目移动到此处", "Move Item Here"), action: #selector(ctxPasteMove))
+                moveItem.isEnabled = hasFiles
+                menu.addItem(moveItem)
+                menu.addItem(.separator())
+                menu.addItem(makeItem(L("显示视图选项"), action: #selector(ctxViewOptions)))
                 menu.addItem(makeItem(L("在终端中打开"), action: #selector(ctxOpenTerminalHere)))
                 return
             }
@@ -803,6 +857,7 @@ struct OutlineFileListView: NSViewRepresentable {
             if pane.searchHits != nil {
                 menu.addItem(makeItem(L("在所在文件夹中显示"), action: #selector(ctxReveal(_:)), object: entry.url))
             }
+            menu.addItem(makeItem(L("拷贝", "Copy"), action: #selector(ctxCopy)))
             menu.addItem(makeItem(L("复制副本"), action: #selector(ctxDuplicate)))
             menu.addItem(makeItem(L("制作替身"), action: #selector(ctxMakeSymlink)))
             menu.addItem(makeItem(L("压缩为 ZIP"), action: #selector(ctxCompress)))
@@ -845,6 +900,7 @@ struct OutlineFileListView: NSViewRepresentable {
 
             menu.addItem(.separator())
             menu.addItem(makeItem(L("快速查看"), action: #selector(ctxQuickLook)))
+            menu.addItem(makeItem(L("显示简介", "Get Info"), action: #selector(ctxShowInspector)))
             if pane.selection.count >= 2 {
                 menu.addItem(makeItem(L("批量重命名…"), action: #selector(ctxBatchRename)))
             } else {
@@ -895,6 +951,11 @@ struct OutlineFileListView: NSViewRepresentable {
         @objc private func ctxReveal(_ sender: NSMenuItem) {
             if let url = sender.representedObject as? URL { model.reveal(url) }
         }
+        @objc private func ctxCopy() { model.copySelection() }
+        @objc private func ctxPaste() { model.focus(pane); model.paste() }
+        @objc private func ctxPasteMove() { model.focus(pane); model.pasteMove() }
+        @objc private func ctxViewOptions() { model.focus(pane); model.showViewOptions = true }
+        @objc private func ctxShowInspector() { model.focus(pane); model.showInspector = true; model.save() }
         @objc private func ctxDuplicate() { model.duplicateSelection() }
         @objc private func ctxMakeSymlink() { model.makeSymlinkSelection() }
         @objc private func ctxCompress() { model.compressSelection() }

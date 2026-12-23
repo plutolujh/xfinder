@@ -432,118 +432,266 @@ struct ConflictSheet: View {
 @MainActor
 struct ShortcutsSheet: View {
     @Environment(\.dismiss) private var dismiss
+    @State private var query = ""
 
     private struct ShortcutItem: Identifiable {
         let id = UUID()
-        let keys: String
+        let keys: [String]
         let action: String
+        let note: String?
+
+        init(keys: [String], action: String, note: String? = nil) {
+            self.keys = keys
+            self.action = action
+            self.note = note
+        }
     }
 
     private struct ShortcutSection: Identifiable {
         let id = UUID()
         let title: String
+        let symbol: String
+        let tint: Color
         let items: [ShortcutItem]
     }
 
-    private var sections: [ShortcutSection] {
+    private var allSections: [ShortcutSection] {
         [
             ShortcutSection(
-                title: L("窗口与多栏标签页", "Windows, Panes & Tabs"),
+                title: L("导航与前往", "Navigation & Go To"),
+                symbol: "safari",
+                tint: .blue,
                 items: [
-                    ShortcutItem(keys: "⌘N", action: L("新建窗口", "New Window")),
-                    ShortcutItem(keys: "⌥⌘= / ⌥⌘−", action: L("添加 / 关闭当前目录栏", "Add / Close Current Pane")),
-                    ShortcutItem(keys: "⌃⌘← / ⌃⌘→", action: L("聚焦左 / 右目录栏", "Focus Left / Right Pane")),
-                    ShortcutItem(keys: "⌘T / ⇧⌘W", action: L("新建 / 关闭标签页", "New / Close Tab")),
-                    ShortcutItem(keys: "⌃Tab", action: L("切换下一个标签页", "Show Next Tab")),
+                    ShortcutItem(keys: ["⌘K", "⇧⌘O"], action: L("快速打开", "Quick Open"), note: L("收藏 / 标签 / 命令", "Favorites, Tabs & Commands")),
+                    ShortcutItem(keys: ["⌘L", "⇧⌘G"], action: L("编辑路径 / 前往文件夹", "Edit Path / Go to Folder")),
+                    ShortcutItem(keys: ["⌘↑"], action: L("前往上一级目录", "Enclosing Folder")),
+                    ShortcutItem(keys: ["⌘[", "⌘]"], action: L("后退 / 前进", "Back / Forward")),
+                    ShortcutItem(keys: ["→", "←"], action: L("展开 / 折叠文件夹", "Expand / Collapse Folder"), note: L("列表视图", "List View")),
+                    ShortcutItem(keys: ["⇧⌘H"], action: L("个人目录", "Home")),
+                    ShortcutItem(keys: ["⇧⌘D"], action: L("桌面", "Desktop")),
+                    ShortcutItem(keys: ["⇧⌘A"], action: L("应用程序", "Applications")),
+                    ShortcutItem(keys: ["⌥⌘L"], action: L("下载", "Downloads")),
+                    ShortcutItem(keys: ["⌘→"], action: L("前往替身/符号链接目标", "Follow Symlink Target")),
+                    ShortcutItem(keys: ["⌘R"], action: L("刷新全部目录", "Reload All Panes")),
                 ]
             ),
             ShortcutSection(
-                title: L("视图与面板", "Views & Panels"),
+                title: L("文件操作", "File Operations"),
+                symbol: "doc.on.doc",
+                tint: .green,
                 items: [
-                    ShortcutItem(keys: "⌘1 / ⌘2 / ⌘3 / ⌘4", action: L("图标 / 列表 / 分栏 / 画廊视图", "Icon / List / Column / Gallery View")),
-                    ShortcutItem(keys: "⌘J", action: L("视图选项（含文件夹大小开关）", "View Options (incl. Folder Sizes)")),
-                    ShortcutItem(keys: "⌘I", action: L("检查器与实时内容预览", "Inspector & Live Content Preview")),
-                    ShortcutItem(keys: "⌥⌘S / ⌥⌘P / ⌥⌘T", action: L("显示或隐藏边栏 / 路径栏 / 工具栏", "Toggle Sidebar / Path Bar / Toolbar")),
-                    ShortcutItem(keys: "⌥⌘D / ⌥⌘A", action: L("暂存篮 / 活动日志", "Drop Stack / Activity Log")),
-                    ShortcutItem(keys: "⇧⌘.", action: L("显示 / 隐藏隐藏文件", "Toggle Hidden Files")),
+                    ShortcutItem(keys: ["Space"], action: L("快速查看", "Quick Look Preview")),
+                    ShortcutItem(keys: ["Return", "F2"], action: L("重命名", "Rename"), note: L("多选时打开批量重命名", "Batch Rename on multi-select")),
+                    ShortcutItem(keys: ["⌘C", "⌘V"], action: L("拷贝 / 粘贴", "Copy / Paste")),
+                    ShortcutItem(keys: ["⌥⌘V"], action: L("将项目移动到此处", "Move Item Here"), note: L("与 Finder 一致", "Finder-style Move")),
+                    ShortcutItem(keys: ["⌘Z", "⇧⌘Z"], action: L("撤销 / 重做", "Undo / Redo")),
+                    ShortcutItem(keys: ["⌘D"], action: L("复制副本", "Duplicate")),
+                    ShortcutItem(keys: ["⇧⌘N"], action: L("新建文件夹", "New Folder")),
+                    ShortcutItem(keys: ["⌥⌘N"], action: L("新建空白文件", "New File")),
+                    ShortcutItem(keys: ["⌘⌫"], action: L("移到废纸篓", "Move to Trash")),
+                    ShortcutItem(keys: ["⇧⌘C"], action: L("复制完整路径", "Copy POSIX Path")),
+                    ShortcutItem(keys: ["Esc"], action: L("清除搜索与过滤 / 取消操作", "Clear Search, Filters & Cancel")),
                 ]
             ),
             ShortcutSection(
-                title: L("导航与检索", "Navigation & Search"),
+                title: L("窗口、分栏与标签页", "Windows, Panes & Tabs"),
+                symbol: "macwindow.on.rectangle",
+                tint: .purple,
                 items: [
-                    ShortcutItem(keys: "⌘K / ⇧⌘O", action: L("快速打开（收藏 / 标签页 / 工作区 / 命令）", "Quick Open (Favorites, Tabs, Presets, Commands)")),
-                    ShortcutItem(keys: "⌘L / ⇧⌘G", action: L("编辑路径 / 前往文件夹", "Edit Path / Go to Folder")),
-                    ShortcutItem(keys: "⌘↑ / ⌘[ / ⌘]", action: L("上一级 / 后退 / 前进", "Enclosing Folder / Back / Forward")),
-                    ShortcutItem(keys: "⌘→", action: L("前往链接目标", "Follow Symlink Target")),
-                    ShortcutItem(keys: "⌘R", action: L("刷新全部目录", "Reload All Panes")),
-                    ShortcutItem(keys: L("键入首字母", "Type Letters"), action: L("即打即选定位文件", "Type-ahead Jump to File")),
+                    ShortcutItem(keys: ["⌘N"], action: L("新建窗口", "New Window")),
+                    ShortcutItem(keys: ["⌘T"], action: L("新建标签页", "New Tab")),
+                    ShortcutItem(keys: ["⌘W"], action: L("关闭标签页", "Close Tab"), note: L("仅剩 1 个标签时关闭窗口", "Closes window on last tab")),
+                    ShortcutItem(keys: ["⌃Tab"], action: L("切换下一个标签页", "Next Tab")),
+                    ShortcutItem(keys: ["⌥⌘=", "⌥⌘−"], action: L("添加 / 关闭目录栏", "Add / Close Pane")),
+                    ShortcutItem(keys: ["⌃⌘←", "⌃⌘→"], action: L("聚焦左 / 右目录栏", "Focus Left / Right Pane")),
+                    ShortcutItem(keys: ["⇧⌘→"], action: L("复制到另一栏", "Copy to Other Pane")),
+                    ShortcutItem(keys: ["⌥⇧⌘→"], action: L("移动到另一栏", "Move to Other Pane")),
+                    ShortcutItem(keys: ["⇧⌘S"], action: L("开启 / 关闭同步浏览", "Toggle Sync Browsing")),
                 ]
             ),
             ShortcutSection(
-                title: L("文件操作与进阶工具", "File Actions & Power Tools"),
+                title: L("视图、面板与效率工具", "Views, Panels & Power Tools"),
+                symbol: "sparkles",
+                tint: .orange,
                 items: [
-                    ShortcutItem(keys: "Space", action: L("Quick Look 快速查看", "Quick Look Preview")),
-                    ShortcutItem(keys: "Return / F2", action: L("重命名（多选时触发批量重命名）", "Rename (Batch Rename for multi-select)")),
-                    ShortcutItem(keys: "⌘Z / ⇧⌘Z", action: L("撤销 / 重做", "Undo / Redo")),
-                    ShortcutItem(keys: "⇧⌘N / ⌥⌘N", action: L("新建文件夹 / 新建文件", "New Folder / New File")),
-                    ShortcutItem(keys: "⌘D", action: L("复制副本", "Duplicate")),
-                    ShortcutItem(keys: "⇧⌘→ / ⌥⇧⌘→", action: L("复制 / 移动到另一栏", "Copy / Move to Other Pane")),
-                    ShortcutItem(keys: "⇧⌘S", action: L("开启 / 关闭同步浏览", "Toggle Sync Browsing")),
-                    ShortcutItem(keys: "⇧⌘U", action: L("分析目录占用空间", "Disk Usage Analyzer")),
-                    ShortcutItem(keys: "⌥⌘F", action: L("查找重复文件", "Find Duplicate Files")),
-                    ShortcutItem(keys: "⇧⌘C / ⇧⌘T", action: L("复制路径 / 在终端中打开", "Copy Path / Open in Terminal")),
-                    ShortcutItem(keys: "Delete", action: L("移到废纸篓", "Move to Trash")),
-                    ShortcutItem(keys: "Esc", action: L("取消剪切 / 清空搜索与快捷过滤", "Cancel Cut / Clear Search & Quick Filters")),
+                    ShortcutItem(keys: ["⌘1", "⌘2", "⌘3", "⌘4"], action: L("图标 / 列表 / 分栏 / 画廊", "Icon / List / Column / Gallery")),
+                    ShortcutItem(keys: ["⌘I"], action: L("检查器与实时预览", "Inspector & Live Preview")),
+                    ShortcutItem(keys: ["⌘J"], action: L("视图选项", "View Options"), note: L("含文件夹大小计算开关", "Incl. Folder Size Toggle")),
+                    ShortcutItem(keys: ["⇧⌘."], action: L("显示 / 隐藏隐藏文件", "Toggle Hidden Files")),
+                    ShortcutItem(keys: ["⌥⌘S", "⌥⌘P", "⌥⌘T"], action: L("切换边栏 / 路径栏 / 工具栏", "Toggle Sidebar / Path / Toolbar")),
+                    ShortcutItem(keys: ["⌥⌘D"], action: L("显示 / 隐藏暂存篮", "Toggle Drop Stack")),
+                    ShortcutItem(keys: ["⌥⌘A"], action: L("活动日志", "Activity Log")),
+                    ShortcutItem(keys: ["⇧⌘U"], action: L("分析目录占用空间", "Disk Usage Analyzer")),
+                    ShortcutItem(keys: ["⌥⌘F"], action: L("查找重复文件", "Duplicate File Finder")),
+                    ShortcutItem(keys: ["⇧⌘T"], action: L("在终端中打开", "Open in Terminal")),
                 ]
             ),
         ]
     }
 
+    private var filteredSections: [ShortcutSection] {
+        let q = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard !q.isEmpty else { return allSections }
+        return allSections.compactMap { section in
+            let matches = section.items.filter { item in
+                item.action.lowercased().contains(q)
+                    || (item.note?.lowercased().contains(q) ?? false)
+                    || item.keys.joined(separator: " ").lowercased().contains(q)
+                    || section.title.lowercased().contains(q)
+            }
+            guard !matches.isEmpty else { return nil }
+            return ShortcutSection(title: section.title, symbol: section.symbol, tint: section.tint, items: matches)
+        }
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            HStack {
-                Image(systemName: "keyboard")
+            HStack(spacing: 10) {
+                Image(systemName: "keyboard.fill")
+                    .font(.system(size: 16))
                     .foregroundStyle(Color.accentColor)
-                Text(L("xfinder 快捷键"))
-                    .font(.headline)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(L("xfinder 快捷键指南", "xfinder Keyboard Shortcuts"))
+                        .font(.headline)
+                    Text(L("与 macOS Finder 操作习惯一致，并内置多栏与效率增强", "Aligned with macOS Finder with multi-pane & power-user enhancements"))
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
                 Spacer()
+                HStack(spacing: 5) {
+                    Image(systemName: "magnifyingglass")
+                        .font(.system(size: 11))
+                        .foregroundStyle(.secondary)
+                    TextField(L("搜索快捷键或功能…", "Filter shortcuts…"), text: $query)
+                        .textFieldStyle(.plain)
+                        .font(.system(size: 12))
+                        .frame(width: 170)
+                    if !query.isEmpty {
+                        Button { query = "" } label: {
+                            Image(systemName: "xmark.circle.fill")
+                                .font(.system(size: 11))
+                                .foregroundStyle(.secondary)
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+                .padding(.horizontal, 8)
+                .padding(.vertical, 5)
+                .background(Color(nsColor: .textBackgroundColor), in: RoundedRectangle(cornerRadius: 7))
+                .overlay(RoundedRectangle(cornerRadius: 7).stroke(Color(nsColor: .separatorColor), lineWidth: 0.75))
+
                 Button(L("完成")) { dismiss() }
                     .keyboardShortcut(.cancelAction)
             }
 
             Divider()
 
-            ScrollView {
-                VStack(alignment: .leading, spacing: 16) {
-                    ForEach(sections) { section in
-                        VStack(alignment: .leading, spacing: 6) {
-                            Text(section.title)
-                                .font(.subheadline.weight(.semibold))
-                                .foregroundStyle(.secondary)
-                            VStack(spacing: 4) {
-                                ForEach(section.items) { item in
-                                    HStack(spacing: 12) {
-                                        Text(item.action)
-                                            .font(.system(size: 12.5))
-                                            .frame(maxWidth: .infinity, alignment: .leading)
-                                        Text(item.keys)
-                                            .font(.system(size: 11.5, weight: .medium, design: .monospaced))
-                                            .padding(.horizontal, 8)
-                                            .padding(.vertical, 3)
-                                            .background(Color.primary.opacity(0.07), in: RoundedRectangle(cornerRadius: 5))
-                                    }
-                                    .padding(.horizontal, 8)
-                                    .padding(.vertical, 4)
-                                    .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 6))
+            if filteredSections.isEmpty {
+                VStack(spacing: 6) {
+                    Image(systemName: "magnifyingglass")
+                        .font(.system(size: 24))
+                        .foregroundStyle(.secondary)
+                    Text(L("没有匹配的快捷键", "No matching shortcuts"))
+                        .font(.subheadline.weight(.medium))
+                    Text(L("试试搜索“标签”、“移动”、“预览”或“⌘”", "Try searching for \"Tab\", \"Move\", \"Preview\", or \"⌘\""))
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else {
+                ScrollView {
+                    LazyVGrid(
+                        columns: [
+                            GridItem(.flexible(minimum: 320), spacing: 14, alignment: .top),
+                            GridItem(.flexible(minimum: 320), spacing: 14, alignment: .top),
+                        ],
+                        alignment: .leading,
+                        spacing: 14
+                    ) {
+                        ForEach(filteredSections) { section in
+                            VStack(alignment: .leading, spacing: 8) {
+                                HStack(spacing: 6) {
+                                    Image(systemName: section.symbol)
+                                        .font(.system(size: 12, weight: .semibold))
+                                        .foregroundStyle(section.tint)
+                                        .frame(width: 22, height: 22)
+                                        .background(section.tint.opacity(0.14), in: RoundedRectangle(cornerRadius: 6))
+                                    Text(section.title)
+                                        .font(.system(size: 13, weight: .semibold))
+                                    Spacer()
                                 }
+
+                                VStack(spacing: 0) {
+                                    ForEach(Array(section.items.enumerated()), id: \.element.id) { idx, item in
+                                        HStack(spacing: 8) {
+                                            VStack(alignment: .leading, spacing: 1) {
+                                                Text(item.action)
+                                                    .font(.system(size: 12.5))
+                                                    .lineLimit(1)
+                                                if let note = item.note {
+                                                    Text(note)
+                                                        .font(.system(size: 10.5))
+                                                        .foregroundStyle(.secondary)
+                                                        .lineLimit(1)
+                                                }
+                                            }
+                                            .frame(maxWidth: .infinity, alignment: .leading)
+
+                                            HStack(spacing: 4) {
+                                                ForEach(item.keys, id: \.self) { key in
+                                                    ShortcutKeycap(label: key)
+                                                }
+                                            }
+                                            .fixedSize()
+                                        }
+                                        .padding(.horizontal, 10)
+                                        .padding(.vertical, 6)
+                                        if idx < section.items.count - 1 {
+                                            Divider().padding(.leading, 10)
+                                        }
+                                    }
+                                }
+                                .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 9))
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: 9)
+                                        .stroke(Color(nsColor: .separatorColor).opacity(0.6), lineWidth: 0.75)
+                                )
                             }
                         }
                     }
+                    .padding(.vertical, 2)
                 }
-                .padding(.vertical, 2)
             }
+
+            Divider()
+
+            HStack(spacing: 14) {
+                Label(L("按住 ⌥ 拖动文件可拷贝（同目录自动生成副本）", "Hold ⌥ while dragging to copy (auto-duplicates in same folder)"), systemImage: "lightbulb")
+                Spacer()
+                Label(L("直接键入字母可快速定位文件", "Type letters directly to jump to files"), systemImage: "character.cursor.ibeam")
+            }
+            .font(.caption)
+            .foregroundStyle(.secondary)
         }
-        .padding(16)
-        .frame(width: 560, height: 520)
+        .padding(18)
+        .frame(width: 760, height: 590)
+    }
+}
+
+private struct ShortcutKeycap: View {
+    let label: String
+
+    var body: some View {
+        Text(label)
+            .font(.system(size: 11, weight: .semibold, design: .rounded))
+            .foregroundStyle(.primary)
+            .padding(.horizontal, 6)
+            .padding(.vertical, 2.5)
+            .background(Color(nsColor: .windowBackgroundColor), in: RoundedRectangle(cornerRadius: 5))
+            .overlay(
+                RoundedRectangle(cornerRadius: 5)
+                    .stroke(Color(nsColor: .separatorColor), lineWidth: 0.8)
+            )
+            .shadow(color: .black.opacity(0.08), radius: 0.5, x: 0, y: 1)
     }
 }

@@ -172,6 +172,12 @@ struct WorkspaceView: View {
             return nil
         }
         guard !editing else { return event }
+        if flags.contains(.command), flags.contains(.option), !flags.contains(.control), !flags.contains(.shift) {
+            if event.charactersIgnoringModifiers?.lowercased() == "v" {
+                model.pasteMove()
+                return nil
+            }
+        }
         if flags.contains(.command), !flags.contains(.option), !flags.contains(.control) {
             let key = event.charactersIgnoringModifiers?.lowercased()
             if flags.contains(.shift), key == "z" {
@@ -186,9 +192,16 @@ struct WorkspaceView: View {
                 case "c": model.copySelection(); return nil
                 case "v": model.paste(); return nil
                 case "a": model.current.selection = Set(model.current.visible.map(\.url)); return nil
+                case "w":
+                    if model.current.tabs.count > 1 {
+                        model.current.closeTab(model.current.activeTabID)
+                        return nil
+                    }
+                    return event
                 default: break
                 }
                 if event.keyCode == 125 { model.openSelected(); return nil }
+                if event.keyCode == 51 { model.trashSelection(); return nil }
             }
         }
         if flags.contains(.command) || flags.contains(.option) || flags.contains(.control) { return event }
@@ -198,6 +211,7 @@ struct WorkspaceView: View {
         let isIconGrid = pane.view == "icon" && pane.searchHits == nil
         let isGallery = pane.view == "gallery" && pane.searchHits == nil
         let isColumn = pane.view == "column" && pane.searchHits == nil
+        let isList = pane.view == "list" && pane.searchHits == nil
         switch event.keyCode {
         case 126: // Up arrow
             pane.moveSelection(by: isIconGrid ? -max(1, pane.iconGridColumns) : -1, extend: extend)
@@ -207,6 +221,10 @@ struct WorkspaceView: View {
             pane.moveSelection(by: -1, extend: extend)
         case 124 where isIconGrid || isGallery: // Right arrow
             pane.moveSelection(by: 1, extend: extend)
+        case 123 where isList && !extend:
+            pane.requestOutlineExpand(.collapse)
+        case 124 where isList && !extend:
+            pane.requestOutlineExpand(.expand)
         case 123 where isColumn:
             pane.goUp()
         case 124 where isColumn:
@@ -225,8 +243,6 @@ struct WorkspaceView: View {
             guard pane.selectedEntries.count == 1, let entry = pane.selectedEntries.first else { return event }
             pane.renameText = entry.name
             pane.renaming = entry.url
-        case 51, 117:
-            model.trashSelection()
         default:
             if let chars = event.characters,
                chars.count == 1,
