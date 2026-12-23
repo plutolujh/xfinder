@@ -154,7 +154,12 @@ extension WorkspaceModel {
     func compressSelection() {
         let urls = current.selectedEntries.map(\.url)
         guard !urls.isEmpty else { show("先选择文件"); return }
-        compressURLs(urls, in: current.url)
+        let firstParent = urls[0].deletingLastPathComponent().standardizedFileURL
+        let allShareParent = urls.allSatisfy {
+            FileService.sameDirectory($0.deletingLastPathComponent(), firstParent)
+        }
+        let targetDirectory = allShareParent ? firstParent : current.url
+        compressURLs(urls, in: targetDirectory)
     }
 
     func compressURLs(_ urls: [URL], in directory: URL) {
@@ -172,7 +177,7 @@ extension WorkspaceModel {
             do {
                 let archive = try await FileService.compress(urls, in: directory)
                 ActivityLogStore.shared.update(id: logID, status: .success, detail: archive.path)
-                notifyDirectories([directory])
+                notifyDirectories([directory, targetPane.url])
                 targetPane.selection = [archive]
                 show("已压缩为 \(archive.lastPathComponent)")
             } catch {

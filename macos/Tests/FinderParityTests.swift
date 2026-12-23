@@ -130,4 +130,54 @@ final class FinderParityTests: XCTestCase {
         model.trashSelection()
         XCTAssertTrue(fm.fileExists(atPath: file.path), "Trash must be blocked while inline rename is active")
     }
+
+    func testCompressPlacesArchiveBesideItemInSubfolderAndPreservesDottedFolderName() async throws {
+        let fm = FileManager.default
+        let root = fm.temporaryDirectory.appendingPathComponent("xfinder-compress-lvl-\(UUID().uuidString)", isDirectory: true)
+        let sub = root.appendingPathComponent("Sub", isDirectory: true)
+        let dottedFolder = sub.appendingPathComponent("release.0.7", isDirectory: true)
+        try fm.createDirectory(at: dottedFolder, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: root) }
+
+        let nestedFile = sub.appendingPathComponent("notes.txt")
+        try Data("zip me".utf8).write(to: nestedFile)
+        try Data("inside".utf8).write(to: dottedFolder.appendingPathComponent("a.txt"))
+
+        let model = WorkspaceModel()
+        model.current.navigate(root)
+        let nestedEntry = FileEntry(
+            url: nestedFile.standardizedFileURL,
+            name: "notes.txt",
+            isDirectory: false,
+            isSymlink: false,
+            targetPath: nil,
+            size: 6,
+            modified: Date(),
+            kind: "文本文稿",
+            hidden: false
+        )
+        model.current.registerNestedEntries([nestedEntry])
+        model.current.selection = [nestedEntry.url]
+
+        model.compressSelection()
+
+        let expectedInSub = sub.appendingPathComponent("notes.zip")
+        for _ in 0..<60 {
+            if fm.fileExists(atPath: expectedInSub.path) { break }
+            try await Task.sleep(nanoseconds: 25_000_000)
+        }
+        XCTAssertTrue(fm.fileExists(atPath: expectedInSub.path), "Archive should be created inside Sub, beside notes.txt")
+        XCTAssertFalse(fm.fileExists(atPath: root.appendingPathComponent("notes.zip").path), "Archive should NOT be created at pane root")
+
+        let folderZip = try await FileService.compress([dottedFolder], in: sub)
+        XCTAssertEqual(folderZip.lastPathComponent, "release.0.7.zip")
+        XCTAssertTrue(fm.fileExists(atPath: folderZip.path))
+
+        let appBundle = sub.appendingPathComponent("xfinder1.app", isDirectory: true)
+        try fm.createDirectory(at: appBundle, withIntermediateDirectories: true)
+        try Data("bin".utf8).write(to: appBundle.appendingPathComponent("Info.plist"))
+        let appZip = try await FileService.compress([appBundle], in: sub)
+        XCTAssertEqual(appZip.lastPathComponent, "xfinder1.zip")
+        XCTAssertTrue(fm.fileExists(atPath: appZip.path))
+    }
 }

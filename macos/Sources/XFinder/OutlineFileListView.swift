@@ -117,6 +117,7 @@ struct OutlineFileListView: NSViewRepresentable {
         private var isUpdatingColumns = false
         private var springLoadURL: URL?
         private var springLoadWork: DispatchWorkItem?
+        private var filesChangedObserver: NSObjectProtocol?
 
         private static let colName = NSUserInterfaceItemIdentifier("name")
         private static let colPath = NSUserInterfaceItemIdentifier("path")
@@ -136,6 +137,38 @@ struct OutlineFileListView: NSViewRepresentable {
             self.pane = pane
             self.index = index
             self.model = model
+            super.init()
+            filesChangedObserver = NotificationCenter.default.addObserver(
+                forName: .xfinderFilesChanged,
+                object: nil,
+                queue: .main
+            ) { [weak self] note in
+                let folders = (note.userInfo?["folders"] as? [URL]) ?? []
+                Task { @MainActor [weak self] in
+                    self?.reloadExpandedFolders(matching: folders)
+                }
+            }
+        }
+
+        deinit {
+            if let filesChangedObserver {
+                NotificationCenter.default.removeObserver(filesChangedObserver)
+            }
+        }
+
+        private func reloadExpandedFolders(matching folders: [URL]) {
+            guard !folders.isEmpty, let outline = outlineView else { return }
+            let changedPaths = Set(folders.map { $0.resolvingSymlinksInPath().standardizedFileURL.path })
+            for row in 0..<outline.numberOfRows {
+                guard let node = outline.item(atRow: row) as? OutlineNode,
+                      node.entry.isDirectory,
+                      outline.isItemExpanded(node) else { continue }
+                let nodePath = (node.entry.targetPath.map { URL(fileURLWithPath: $0) } ?? node.entry.url)
+                    .resolvingSymlinksInPath().standardizedFileURL.path
+                if changedPaths.contains(nodePath) {
+                    loadChildren(for: node, in: outline)
+                }
+            }
         }
 
         func focusPane() {

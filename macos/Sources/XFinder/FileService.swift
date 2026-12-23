@@ -1087,8 +1087,15 @@ enum FileService {
         guard !urls.isEmpty else { throw FileError.failed("先选择要压缩的项目") }
         let baseName: String
         if urls.count == 1 {
-            let name = (urls[0].lastPathComponent as NSString).deletingPathExtension
-            baseName = (name.isEmpty ? urls[0].lastPathComponent : name) + ".zip"
+            let item = urls[0]
+            let isPackage = (try? item.resourceValues(forKeys: [.isPackageKey]).isPackage) == true
+                || item.pathExtension.lowercased() == "app"
+            if isRegularDirectory(item) && !isPackage {
+                baseName = item.lastPathComponent + ".zip"
+            } else {
+                let name = (item.lastPathComponent as NSString).deletingPathExtension
+                baseName = (name.isEmpty ? item.lastPathComponent : name) + ".zip"
+            }
         } else {
             baseName = "归档.zip"
         }
