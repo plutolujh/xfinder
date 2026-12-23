@@ -569,6 +569,18 @@ struct OutlineFileListView: NSViewRepresentable {
             return (nil, pane.url)
         }
 
+        /// Resolves the drop target directly from the row under the mouse cursor so hovering near
+        /// the top/bottom edge of a folder row (where NSOutlineView proposes between-row insertion
+        /// with `item == nil`) still accurately targets that folder instead of falling back to root.
+        private func resolveDropTarget(from info: NSDraggingInfo, proposedItem item: Any?, in outlineView: NSOutlineView) -> (hoveredNode: OutlineNode?, dropNode: OutlineNode?, folder: URL) {
+            let point = outlineView.convert(info.draggingLocation, from: nil)
+            let row = outlineView.row(at: point)
+            let effectiveItem: Any? = row >= 0 ? outlineView.item(atRow: row) : item
+            let hoveredNode = effectiveItem as? OutlineNode
+            let (dropNode, folder) = resolveDropTarget(for: effectiveItem, in: outlineView)
+            return (hoveredNode, dropNode, folder)
+        }
+
         func outlineView(
             _ outlineView: NSOutlineView,
             validateDrop info: NSDraggingInfo,
@@ -583,7 +595,7 @@ struct OutlineFileListView: NSViewRepresentable {
             let hasFileURL = pb.canReadObject(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true])
             guard hasInternal || hasProxy || hasFileURL else { return [] }
 
-            let (dropNode, targetFolder) = resolveDropTarget(for: item, in: outlineView)
+            let (hoveredNode, dropNode, targetFolder) = resolveDropTarget(from: info, proposedItem: item, in: outlineView)
 
             if hasInternal, let items = pb.pasteboardItems {
                 var draggedURLs: [URL] = []
@@ -608,7 +620,7 @@ struct OutlineFileListView: NSViewRepresentable {
 
             if let dropNode {
                 outlineView.setDropItem(dropNode, dropChildIndex: NSOutlineViewDropOnItemIndex)
-                if let hoveredNode = item as? OutlineNode, hoveredNode === dropNode {
+                if let hoveredNode, hoveredNode === dropNode {
                     scheduleSpringLoad(for: dropNode, in: outlineView)
                 } else {
                     cancelSpringLoad()
