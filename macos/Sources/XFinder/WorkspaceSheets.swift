@@ -5,7 +5,9 @@ import SwiftUI
 struct StatusBar: View {
     @ObservedObject var pane: PaneModel
     @EnvironmentObject private var model: WorkspaceModel
+    @ObservedObject private var themeStore = AppThemeStore.shared
     @State private var showGitPopover = false
+    @State private var showThemePopover = false
 
     var body: some View {
         let picked = pane.selectedEntries
@@ -115,6 +117,34 @@ struct StatusBar: View {
             .buttonStyle(.borderless)
             if let freeSpace = pane.freeSpace {
                 Text(L("可用 \(FileService.formatBytes(freeSpace))", "\(FileService.formatBytes(freeSpace)) available")).foregroundStyle(.secondary)
+            }
+            let activeTheme = themeStore.activeTheme
+            if activeTheme == .winterChristmas {
+                Button {
+                    themeStore.triggerChristmasEasterEgg()
+                } label: {
+                    Image(systemName: "gift.fill")
+                        .foregroundStyle(Color(red: 0.86, green: 0.24, blue: 0.26))
+                }
+                .buttonStyle(.plain)
+                .help(L("拆开圣诞彩蛋", "Open Christmas Surprise"))
+            }
+            Button {
+                showThemePopover.toggle()
+            } label: {
+                HStack(spacing: 4) {
+                    Image(systemName: activeTheme.symbol)
+                    Text(activeTheme.displayName)
+                }
+                .padding(.horizontal, 6)
+                .padding(.vertical, 2)
+                .background(activeTheme.badgeAccent.opacity(0.13), in: Capsule())
+                .foregroundStyle(activeTheme == .native ? Color.secondary : activeTheme.badgeAccent)
+            }
+            .buttonStyle(.plain)
+            .help(L("外观皮肤", "Appearance & Theme"))
+            .popover(isPresented: $showThemePopover, arrowEdge: .top) {
+                ThemePickerPopover(themeStore: themeStore)
             }
         }
         .font(.caption)

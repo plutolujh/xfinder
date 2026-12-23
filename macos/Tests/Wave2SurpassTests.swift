@@ -274,4 +274,51 @@ final class Wave2SurpassTests: XCTestCase {
         XCTAssertEqual(L("在新标签页中打开"), "在新标签页中打开")
         XCTAssertEqual(ListColumn.modified.title, "修改日期")
     }
+
+    @MainActor
+    func testSeasonalThemeAutoDetectionAndPowerSavingGates() {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(secondsFromGMT: 0)!
+
+        func date(_ month: Int, _ day: Int) -> Date {
+            calendar.date(from: DateComponents(year: 2026, month: month, day: day, hour: 12))!
+        }
+
+        XCTAssertEqual(AppThemeStore.seasonalTheme(for: date(12, 23), calendar: calendar), .winterChristmas)
+        XCTAssertEqual(AppThemeStore.seasonalTheme(for: date(12, 5), calendar: calendar), .winterSnow)
+        XCTAssertEqual(AppThemeStore.seasonalTheme(for: date(1, 15), calendar: calendar), .winterSnow)
+        XCTAssertEqual(AppThemeStore.seasonalTheme(for: date(4, 10), calendar: calendar), .springSakura)
+        XCTAssertEqual(AppThemeStore.seasonalTheme(for: date(7, 20), calendar: calendar), .summerBreeze)
+        XCTAssertEqual(AppThemeStore.seasonalTheme(for: date(10, 15), calendar: calendar), .autumnMaple)
+
+        // Power-saving and accessibility gates
+        XCTAssertTrue(AppThemeStore.shouldAnimateEffects(particle: .christmasSnow, effectsEnabled: true, reduceMotion: false, lowPowerMode: false, isWindowActive: true))
+        XCTAssertFalse(AppThemeStore.shouldAnimateEffects(particle: .none, effectsEnabled: true, reduceMotion: false, lowPowerMode: false, isWindowActive: true))
+        XCTAssertFalse(AppThemeStore.shouldAnimateEffects(particle: .snow, effectsEnabled: false, reduceMotion: false, lowPowerMode: false, isWindowActive: true))
+        XCTAssertFalse(AppThemeStore.shouldAnimateEffects(particle: .snow, effectsEnabled: true, reduceMotion: true, lowPowerMode: false, isWindowActive: true))
+        XCTAssertFalse(AppThemeStore.shouldAnimateEffects(particle: .snow, effectsEnabled: true, reduceMotion: false, lowPowerMode: true, isWindowActive: true))
+        XCTAssertFalse(AppThemeStore.shouldAnimateEffects(particle: .snow, effectsEnabled: true, reduceMotion: false, lowPowerMode: false, isWindowActive: false))
+
+        // Persistence round-trip with isolated UserDefaults
+        let suiteName = "app.xfinder.theme.tests.\(UUID().uuidString)"
+        guard let defaults = UserDefaults(suiteName: suiteName) else {
+            XCTFail("Failed to create isolated UserDefaults")
+            return
+        }
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let store = AppThemeStore(defaults: defaults, syncNSAppAppearance: false)
+        XCTAssertEqual(store.selection, .auto)
+        XCTAssertEqual(store.appearance, .system)
+        XCTAssertTrue(store.effectsEnabled)
+        store.selection = .midnightGraphite
+        store.appearance = .light
+        store.effectsEnabled = false
+
+        let reloaded = AppThemeStore(defaults: defaults, syncNSAppAppearance: false)
+        XCTAssertEqual(reloaded.selection, .midnightGraphite)
+        XCTAssertEqual(reloaded.appearance, .light)
+        XCTAssertEqual(reloaded.appearance.colorScheme, .light)
+        XCTAssertFalse(reloaded.effectsEnabled)
+    }
 }

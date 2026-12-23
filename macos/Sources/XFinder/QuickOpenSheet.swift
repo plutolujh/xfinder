@@ -280,6 +280,10 @@ struct QuickOpenSheet: View {
             ("clonePane", L("克隆当前目录栏"), "", "doc.on.doc"),
             ("diskUsage", L("分析当前目录占用空间"), "⇧⌘U", "chart.bar.xaxis"),
             ("workspacePresets", L("管理 / 保存工作区预设"), "", "square.stack.3d.up"),
+            ("toggleAmbientEffects", AppThemeStore.shared.effectsEnabled ? L("关闭季节动态特效", "Disable Seasonal Effects") : L("开启季节动态特效", "Enable Seasonal Effects"), "", "snowflake"),
+            ("christmasEgg", L("拆开圣诞彩蛋", "Open Christmas Surprise"), "🎄", "gift.fill"),
+            ("cycleAppearance", L("切换浅色 / 深色模式", "Switch Light / Dark Appearance"), AppThemeStore.shared.appearance.displayName, "circle.lefthalf.filled"),
+            ("cycleTheme", L("切换外观皮肤", "Switch Theme"), AppThemeStore.shared.activeTheme.displayName, "paintpalette"),
             ("toggleDropStack", model.showDropStack ? L("隐藏暂存篮") : L("显示暂存篮"), "⌥⌘D", "tray.and.arrow.down"),
             ("showActivityLog", L("显示活动日志"), "⌥⌘A", "list.bullet.rectangle"),
             ("toggleInspector", model.showInspector ? L("隐藏检查器") : L("显示检查器"), "⌘I", "sidebar.right"),
@@ -339,6 +343,18 @@ struct QuickOpenSheet: View {
         case "clonePane": model.cloneCurrentPane()
         case "diskUsage": model.analyzeDiskUsage()
         case "workspacePresets": model.showWorkspacePresets = true
+        case "toggleAmbientEffects": AppThemeStore.shared.effectsEnabled.toggle()
+        case "christmasEgg": AppThemeStore.shared.triggerChristmasEasterEgg()
+        case "cycleAppearance":
+            let allModes = AppAppearanceMode.allCases
+            if let idx = allModes.firstIndex(of: AppThemeStore.shared.appearance) {
+                AppThemeStore.shared.appearance = allModes[(idx + 1) % allModes.count]
+            }
+        case "cycleTheme":
+            let all = AppThemeSelection.allCases
+            if let idx = all.firstIndex(of: AppThemeStore.shared.selection) {
+                AppThemeStore.shared.selection = all[(idx + 1) % all.count]
+            }
         case "swapPanes": model.swap()
         case "toggleSplitOrientation": model.toggleSplitOrientation()
         case "toggleSyncBrowsing": model.toggleSyncBrowsing()

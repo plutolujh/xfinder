@@ -35,6 +35,7 @@ struct XFinderCommands: Commands {
     private static let fallbackVersion = "0.5.0"
     @FocusedObject private var model: WorkspaceModel?
     @ObservedObject private var localization = AppLocalization.shared
+    @ObservedObject private var themeStore = AppThemeStore.shared
 
     var body: some Commands {
         CommandGroup(replacing: .appInfo) {
@@ -118,6 +119,23 @@ struct XFinderCommands: Commands {
                 Button(L("作为分栏")) { model.current.view = "column" }.keyboardShortcut("3")
                 Button(L("作为画廊")) { model.current.view = "gallery" }.keyboardShortcut("4")
                 Button(L("显示视图选项")) { model.showViewOptions = true }.keyboardShortcut("j")
+                Menu(L("外观皮肤", "Theme")) {
+                    Picker(L("明暗外观", "Appearance"), selection: $themeStore.appearance) {
+                        ForEach(AppAppearanceMode.allCases) { mode in
+                            Text(mode.displayName).tag(mode)
+                        }
+                    }
+                    .pickerStyle(.inline)
+                    Divider()
+                    Picker(L("季节皮肤", "Theme"), selection: $themeStore.selection) {
+                        ForEach(AppThemeSelection.allCases) { option in
+                            Text(option.menuTitle).tag(option)
+                        }
+                    }
+                    .pickerStyle(.inline)
+                    Divider()
+                    Toggle(L("动态季节氛围特效", "Seasonal Ambient Effects"), isOn: $themeStore.effectsEnabled)
+                }
                 Divider()
                 Button(L("自定工具栏…")) {
                     NSApp.keyWindow?.runToolbarCustomizationPalette(nil)

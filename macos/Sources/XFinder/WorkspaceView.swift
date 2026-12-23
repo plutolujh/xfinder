@@ -4,10 +4,12 @@ import SwiftUI
 @MainActor
 struct WorkspaceView: View {
     @EnvironmentObject private var model: WorkspaceModel
+    @ObservedObject private var themeStore = AppThemeStore.shared
     @State private var about = false
     @State private var didSetInitialSidebarDivider = false
 
     var body: some View {
+        let theme = themeStore.activeTheme
         VStack(spacing: 0) {
             HSplitView {
                 if model.showSidebar {
@@ -48,6 +50,59 @@ struct WorkspaceView: View {
             if model.showStatus { StatusBar(pane: model.current) }
         }
         .background(Color(nsColor: .windowBackgroundColor))
+        .overlay(alignment: .top) {
+            if theme != .native {
+                VStack(spacing: 0) {
+                    LinearGradient(
+                        colors: theme.topHairlineColors,
+                        startPoint: .leading,
+                        endPoint: .trailing
+                    )
+                    .frame(height: 2)
+                    LinearGradient(
+                        colors: theme.topAmbientColors,
+                        startPoint: .top,
+                        endPoint: .bottom
+                    )
+                    .frame(height: 110)
+                }
+                .allowsHitTesting(false)
+            }
+        }
+        .overlay {
+            if theme == .winterChristmas || theme == .winterSnow {
+                WinterSnowFrameOverlay(bottomInset: model.showStatus ? 30 : 0)
+            } else if theme != .native {
+                Rectangle()
+                    .strokeBorder(theme.accentColor.opacity(0.18), lineWidth: 1)
+                    .allowsHitTesting(false)
+            }
+        }
+        .overlay {
+            ChristmasEasterEggOverlay(
+                triggerToken: themeStore.christmasEggToken,
+                bottomInset: model.showStatus ? 30 : 0
+            )
+        }
+        .onChange(of: themeStore.christmasEggToken) { token in
+            if token != nil {
+                model.show(L("🎄 圣诞快乐！Merry Christmas!", "🎄 Merry Christmas!"))
+            }
+        }
+        .overlay {
+            if theme.particle != .none && themeStore.effectsEnabled {
+                AmbientEffectOverlay(
+                    particle: theme.particle,
+                    enabled: themeStore.effectsEnabled,
+                    appearance: themeStore.appearance
+                )
+                .allowsHitTesting(false)
+            }
+        }
+        .tint(theme == .native ? nil : theme.accentColor)
+        .preferredColorScheme(themeStore.appearance.colorScheme)
+        .animation(.easeInOut(duration: 0.25), value: themeStore.selection)
+        .animation(.easeInOut(duration: 0.2), value: themeStore.appearance)
         .background {
             QuickLookPreviewHost(item: $model.previewItem, items: model.previewURLs)
                 .frame(width: 0, height: 0)

@@ -7,6 +7,7 @@ struct PaneView: View {
     @ObservedObject var pane: PaneModel
     let index: Int
     @EnvironmentObject private var model: WorkspaceModel
+    @ObservedObject private var themeStore = AppThemeStore.shared
     @State private var dropTarget = false
     @State private var hoveredDropFolder: URL?
     @State private var confirmEmptyTrash = false
@@ -15,7 +16,15 @@ struct PaneView: View {
     private let folderDropTypes: [UTType] = [.fileURL, WorkspaceModel.fileDrag, WorkspaceModel.directoryProxy]
 
     var body: some View {
+        let theme = themeStore.activeTheme
+        let isActivePane = (model.active == index)
         VStack(spacing: 0) {
+            if model.paneCount > 1 {
+                Rectangle()
+                    .fill(isActivePane ? theme.accentColor.opacity(0.85) : Color.clear)
+                    .frame(height: 2)
+                    .animation(.easeInOut(duration: 0.18), value: isActivePane)
+            }
             if pane.tabs.count > 1 {
                 paneTabStrip
             }
@@ -90,6 +99,12 @@ struct PaneView: View {
                         .contentShape(Rectangle())
                 } else if pane.visible.isEmpty {
                     VStack(spacing: 6) {
+                        if theme != .native {
+                            Image(systemName: theme.symbol)
+                                .font(.system(size: 24))
+                                .foregroundStyle(theme.badgeAccent.opacity(0.55))
+                                .padding(.bottom, 2)
+                        }
                         Text(pane.filter.isEmpty ? L("此文件夹是空的") : L("没有符合筛选的项目"))
                             .font(.headline)
                         Text(pane.filter.isEmpty ? L("可以从另一栏复制文件过来。") : L("地址栏路径没有改变。"))
@@ -113,13 +128,16 @@ struct PaneView: View {
             .contentShape(Rectangle())
         }
         .background(
-            (model.active == index ? Color.accentColor.opacity(0.04) : Color(nsColor: .controlBackgroundColor))
+            (model.active == index
+                ? themeStore.activeTheme.accentColor.opacity(themeStore.activeTheme.activePaneTintOpacity)
+                : Color(nsColor: .controlBackgroundColor))
                 .contentShape(Rectangle())
         )
         .overlay {
             if dropTarget && hoveredDropFolder == nil {
                 RoundedRectangle(cornerRadius: 8)
-                    .stroke(Color.accentColor, lineWidth: 2)
+                    .stroke(theme.accentColor, lineWidth: 2)
+                    .shadow(color: theme.accentColor.opacity(0.32), radius: 5)
                     .padding(4)
             }
         }
