@@ -1256,7 +1256,7 @@ final class WorkspaceModel: ObservableObject {
     func start(restoring data: Data?) {
         guard !initialized else { return }
         initialized = true
-        let firstWindow = !Self.didOpenFirstWindow
+        let firstWindow = !Self.didOpenFirstWindow || XFinderAppDelegate.consumePendingReopenRestore()
         Self.didOpenFirstWindow = true
         let restored = data ?? (firstWindow ? UserDefaults.standard.data(forKey: "xfinder.workspace") : nil)
         if let restored, let saved = try? JSONDecoder().decode(SavedWorkspace.self, from: restored),

@@ -4,8 +4,10 @@ import SwiftUI
 @main
 @MainActor
 struct XFinderApp: App {
+    @NSApplicationDelegateAdaptor(XFinderAppDelegate.self) private var appDelegate
+
     var body: some Scene {
-        WindowGroup {
+        WindowGroup(id: "workspace") {
             WorkspaceWindow()
                 .frame(minWidth: 660, minHeight: 460)
         }
@@ -15,9 +17,57 @@ struct XFinderApp: App {
 }
 
 @MainActor
+final class XFinderAppDelegate: NSObject, NSApplicationDelegate {
+    static var openWorkspaceWindow: (() -> Void)?
+    private static let workspaceWindows = NSHashTable<NSWindow>.weakObjects()
+    private static var pendingReopenRestore = false
+
+    static func registerWorkspaceWindow(_ window: NSWindow) {
+        workspaceWindows.add(window)
+    }
+
+    static var activeWorkspaceWindows: [NSWindow] {
+        workspaceWindows.allObjects.filter { $0.isVisible || $0.isMiniaturized }
+    }
+
+    static func consumePendingReopenRestore() -> Bool {
+        defer { pendingReopenRestore = false }
+        return pendingReopenRestore
+    }
+
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        NSApp.setActivationPolicy(.regular)
+        NSApp.activate(ignoringOtherApps: true)
+    }
+
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        sender.unhide(nil)
+        sender.activate(ignoringOtherApps: true)
+
+        let live = Self.activeWorkspaceWindows
+        if let window = live.first(where: { $0.isVisible }) ?? live.first {
+            if window.isMiniaturized {
+                window.deminiaturize(nil)
+            }
+            window.makeKeyAndOrderFront(nil)
+            return false
+        }
+
+        // Only when literally zero workspace windows are visible or minimized:
+        Self.pendingReopenRestore = true
+        if let openWindow = Self.openWorkspaceWindow {
+            openWindow()
+            return false
+        }
+        return true
+    }
+}
+
+@MainActor
 private struct WorkspaceWindow: View {
     @StateObject private var model = WorkspaceModel()
     @ObservedObject private var localization = AppLocalization.shared
+    @Environment(\.openWindow) private var openWindow
     @SceneStorage("xfinder.window.layout") private var savedLayout: Data?
 
     var body: some View {
@@ -25,14 +75,17 @@ private struct WorkspaceWindow: View {
             .environmentObject(model)
             .focusedSceneObject(model)
             .id(localization.language)
-            .onAppear { model.start(restoring: savedLayout) }
+            .onAppear {
+                XFinderAppDelegate.openWorkspaceWindow = { openWindow(id: "workspace") }
+                model.start(restoring: savedLayout)
+            }
             .onChange(of: model.layoutData) { savedLayout = $0 }
     }
 }
 
 @MainActor
 struct XFinderCommands: Commands {
-    private static let fallbackVersion = "0.7.2"
+    private static let fallbackVersion = "0.7.3"
     @FocusedObject private var model: WorkspaceModel?
     @ObservedObject private var localization = AppLocalization.shared
     @AppStorage(PreferredTerminalApp.defaultsKey) private var preferredTerminal = PreferredTerminalApp.terminal.rawValue

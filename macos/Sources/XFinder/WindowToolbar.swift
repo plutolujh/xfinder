@@ -28,6 +28,7 @@ struct WindowToolbar: NSViewRepresentable {
         override func viewDidMoveToWindow() {
             super.viewDidMoveToWindow()
             guard let window else { return }
+            XFinderAppDelegate.registerWorkspaceWindow(window)
             if window.toolbar !== toolbar {
                 window.toolbar = toolbar
                 window.toolbarStyle = .unified
