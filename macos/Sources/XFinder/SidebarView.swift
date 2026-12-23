@@ -251,28 +251,30 @@ struct SidebarView: View {
 
     private func reorderableHeader(_ title: String, section: SidebarSection) -> some View {
         let hovered = hoveredGroup == section.id
+        let showChevron = hovered || isCollapsed(section)
         return HStack(spacing: 4) {
             Text(title)
                 .font(.system(size: 11, weight: .semibold))
                 .foregroundStyle(.secondary)
             Spacer(minLength: 0)
-            if hovered || isCollapsed(section) {
-                Button {
-                    withAnimation(.easeInOut(duration: 0.15)) {
-                        toggleCollapsed(section)
-                    }
-                } label: {
-                    Image(systemName: isCollapsed(section) ? "chevron.right" : "chevron.down")
-                        .font(.system(size: 9, weight: .semibold))
-                        .foregroundStyle(.secondary)
-                        .frame(width: 16, height: 16)
+            Button {
+                withAnimation(.easeInOut(duration: 0.15)) {
+                    toggleCollapsed(section)
                 }
-                .buttonStyle(.plain)
+            } label: {
+                Image(systemName: isCollapsed(section) ? "chevron.right" : "chevron.down")
+                    .font(.system(size: 9, weight: .semibold))
+                    .foregroundStyle(.secondary)
+                    .frame(width: 16, height: 16)
             }
+            .buttonStyle(.plain)
+            .opacity(showChevron ? 1 : 0)
+            .allowsHitTesting(showChevron)
+            .animation(.easeInOut(duration: 0.14), value: showChevron)
         }
         .padding(.horizontal, 8)
-        .padding(.vertical, 3)
         .frame(maxWidth: .infinity, alignment: .leading)
+        .frame(height: 24)
         .background(
             dropTargetSection == section ? Color.accentColor.opacity(0.15) : Color.clear,
             in: RoundedRectangle(cornerRadius: 5)
@@ -369,23 +371,25 @@ struct SidebarView: View {
                     }
                 )
             }
-            if showAction || isCollapsed(section) {
-                Button {
-                    withAnimation(.easeInOut(duration: 0.15)) {
-                        toggleCollapsed(section)
-                    }
-                } label: {
-                    Image(systemName: isCollapsed(section) ? "chevron.right" : "chevron.down")
-                        .font(.system(size: 9, weight: .semibold))
-                        .foregroundStyle(.secondary)
-                        .frame(width: 16, height: 16)
+            let showChevron = showAction || isCollapsed(section)
+            Button {
+                withAnimation(.easeInOut(duration: 0.15)) {
+                    toggleCollapsed(section)
                 }
-                .buttonStyle(.plain)
+            } label: {
+                Image(systemName: isCollapsed(section) ? "chevron.right" : "chevron.down")
+                    .font(.system(size: 9, weight: .semibold))
+                    .foregroundStyle(.secondary)
+                    .frame(width: 16, height: 16)
             }
+            .buttonStyle(.plain)
+            .opacity(showChevron ? 1 : 0)
+            .allowsHitTesting(showChevron)
+            .animation(.easeInOut(duration: 0.14), value: showChevron)
         }
         .padding(.horizontal, 8)
-        .padding(.vertical, 3)
         .frame(maxWidth: .infinity, alignment: .leading)
+        .frame(height: 24)
         .background(
             dropTargetSection == .favoriteGroup(group) ? Color.accentColor.opacity(0.15) : Color.clear,
             in: RoundedRectangle(cornerRadius: 5)
