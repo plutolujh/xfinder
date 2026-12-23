@@ -32,7 +32,7 @@ struct OutlineFileListView: NSViewRepresentable {
         outline.focusRingType = .none
         outline.intercellSpacing = NSSize(width: 6, height: 2)
         outline.setDraggingSourceOperationMask([.copy, .move], forLocal: true)
-        outline.setDraggingSourceOperationMask([.copy], forLocal: false)
+        outline.setDraggingSourceOperationMask([.copy, .link, .generic], forLocal: false)
         outline.registerForDraggedTypes([
             .fileURL,
             NSPasteboard.PasteboardType(WorkspaceModel.fileDrag.identifier),
@@ -450,12 +450,21 @@ struct OutlineFileListView: NSViewRepresentable {
             } else {
                 urls = [node.entry.url]
             }
-            let pbItem = NSPasteboardItem()
-            pbItem.setString(node.entry.url.absoluteString, forType: .fileURL)
-            if let data = try? JSONEncoder().encode(urls) {
-                pbItem.setData(data, forType: NSPasteboard.PasteboardType(WorkspaceModel.fileDrag.identifier))
+            return FileDragPasteboardWriter(url: node.entry.url, allURLs: urls)
+        }
+
+        private func resolveDropTarget(for item: Any?, in outlineView: NSOutlineView) -> (node: OutlineNode?, folder: URL) {
+            if let node = item as? OutlineNode {
+                if node.entry.isDirectory {
+                    let url = node.entry.targetPath.map { URL(fileURLWithPath: $0) } ?? node.entry.url
+                    return (node, url)
+                }
+                if let parent = outlineView.parent(forItem: node) as? OutlineNode {
+                    let url = parent.entry.targetPath.map { URL(fileURLWithPath: $0) } ?? parent.entry.url
+                    return (parent, url)
+                }
             }
-            return pbItem
+            return (nil, pane.url)
         }
 
         func outlineView(
@@ -472,12 +481,7 @@ struct OutlineFileListView: NSViewRepresentable {
             let hasFileURL = pb.canReadObject(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true])
             guard hasInternal || hasProxy || hasFileURL else { return [] }
 
-            let targetFolder: URL
-            if let node = item as? OutlineNode, node.entry.isDirectory {
-                targetFolder = node.entry.targetPath.map { URL(fileURLWithPath: $0) } ?? node.entry.url
-            } else {
-                targetFolder = pane.url
-            }
+            let (dropNode, targetFolder) = resolveDropTarget(for: item, in: outlineView)
 
             if hasInternal, let items = pb.pasteboardItems {
                 var draggedURLs: [URL] = []
@@ -500,13 +504,12 @@ struct OutlineFileListView: NSViewRepresentable {
                 }
             }
 
-            if let node = item as? OutlineNode {
-                if node.entry.isDirectory {
-                    outlineView.setDropItem(node, dropChildIndex: NSOutlineViewDropOnItemIndex)
-                    scheduleSpringLoad(for: node, in: outlineView)
+            if let dropNode {
+                outlineView.setDropItem(dropNode, dropChildIndex: NSOutlineViewDropOnItemIndex)
+                if let hoveredNode = item as? OutlineNode, hoveredNode === dropNode {
+                    scheduleSpringLoad(for: dropNode, in: outlineView)
                 } else {
                     cancelSpringLoad()
-                    outlineView.setDropItem(nil, dropChildIndex: NSOutlineViewDropOnItemIndex)
                 }
             } else {
                 cancelSpringLoad()
@@ -531,12 +534,7 @@ struct OutlineFileListView: NSViewRepresentable {
             let fileDragType = NSPasteboard.PasteboardType(WorkspaceModel.fileDrag.identifier)
             let proxyType = NSPasteboard.PasteboardType(WorkspaceModel.directoryProxy.identifier)
 
-            let targetFolder: URL
-            if let node = item as? OutlineNode, node.entry.isDirectory {
-                targetFolder = node.entry.targetPath.map { URL(fileURLWithPath: $0) } ?? node.entry.url
-            } else {
-                targetFolder = pane.url
-            }
+            let (_, targetFolder) = resolveDropTarget(for: item, in: outlineView)
 
             if let data = pb.data(forType: proxyType),
                let urls = try? JSONDecoder().decode([URL].self, from: data),
@@ -1059,5 +1057,46 @@ private final class FileNameCellView: NSTableCellView {
         case .purple: return .systemPurple
         case .gray: return .systemGray
         }
+    }
+}
+
+private final class FileDragPasteboardWriter: NSObject, NSPasteboardWriting {
+    private static let legacyFilenamesType = NSPasteboard.PasteboardType("NSFilenamesPboardType")
+    private static let internalDragType = NSPasteboard.PasteboardType("app.xfinder.file-drag")
+
+    private let url: NSURL
+    private let allURLs: [URL]
+
+    init(url: URL, allURLs: [URL]) {
+        self.url = url as NSURL
+        self.allURLs = allURLs
+    }
+
+    func writableTypes(for pasteboard: NSPasteboard) -> [NSPasteboard.PasteboardType] {
+        var types = url.writableTypes(for: pasteboard)
+        if !types.contains(Self.legacyFilenamesType) {
+            types.append(Self.legacyFilenamesType)
+        }
+        if !types.contains(Self.internalDragType) {
+            types.append(Self.internalDragType)
+        }
+        return types
+    }
+
+    func writingOptions(forType type: NSPasteboard.PasteboardType, pasteboard: NSPasteboard) -> NSPasteboard.WritingOptions {
+        if type == Self.legacyFilenamesType || type == Self.internalDragType {
+            return []
+        }
+        return url.writingOptions(forType: type, pasteboard: pasteboard)
+    }
+
+    func pasteboardPropertyList(forType type: NSPasteboard.PasteboardType) -> Any? {
+        if type == Self.internalDragType {
+            return try? JSONEncoder().encode(allURLs)
+        }
+        if type == Self.legacyFilenamesType {
+            return allURLs.map(\.path)
+        }
+        return url.pasteboardPropertyList(forType: type)
     }
 }
