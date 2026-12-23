@@ -10,6 +10,7 @@ struct PaneView: View {
     @State private var dropTarget = false
     @State private var hoveredDropFolder: URL?
     @State private var confirmEmptyTrash = false
+    @State private var showQuickFilters = false
     @FocusState private var filterFocused: Bool
 
     private let folderDropTypes: [UTType] = [.fileURL, WorkspaceModel.fileDrag, WorkspaceModel.directoryProxy]
@@ -39,11 +40,30 @@ struct PaneView: View {
                     .toggleStyle(.checkbox)
                     .controlSize(.small)
                     .help(L("使用 Spotlight 搜索文件内容"))
+                Button {
+                    withAnimation(.easeInOut(duration: 0.14)) {
+                        showQuickFilters.toggle()
+                    }
+                } label: {
+                    HStack(spacing: 3) {
+                        Image(systemName: pane.activeFilters.isEmpty ? "line.3.horizontal.decrease.circle" : "line.3.horizontal.decrease.circle.fill")
+                        if !pane.activeFilters.isEmpty {
+                            Text("\(pane.activeFilters.count)")
+                                .font(.caption2.monospacedDigit().weight(.semibold))
+                        }
+                    }
+                    .foregroundStyle(pane.activeFilters.isEmpty ? Color.secondary : Color.accentColor)
+                }
+                .buttonStyle(.borderless)
+                .help(L("按类型、大小或修改时间快捷筛选", "Quick filter by kind, size, or recency"))
                 Button(L("搜索")) { model.focus(index); model.searchCurrent() }
                 if pane.searchHits != nil { Button(L("清除搜索")) { pane.clearSearch() } }
             }
             .padding(.horizontal, 8)
             .padding(.vertical, 5)
+            if showQuickFilters || !pane.activeFilters.isEmpty {
+                QuickFilterBar(activeFilters: $pane.activeFilters)
+            }
             if pane.url.standardizedFileURL == FileService.home.appendingPathComponent(".Trash").standardizedFileURL {
                 HStack(spacing: 8) {
                     Text(L("废纸篓")).font(.caption.weight(.medium)).foregroundStyle(.secondary)
@@ -89,10 +109,11 @@ struct PaneView: View {
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                         .contentShape(Rectangle())
                 } else if pane.visible.isEmpty {
+                    let hasFilter = !pane.filter.isEmpty || !pane.activeFilters.isEmpty
                     VStack(spacing: 6) {
-                        Text(pane.filter.isEmpty ? L("此文件夹是空的") : L("没有符合筛选的项目"))
+                        Text(hasFilter ? L("没有符合筛选的项目") : L("此文件夹是空的"))
                             .font(.headline)
-                        Text(pane.filter.isEmpty ? L("可以从另一栏复制文件过来。") : L("地址栏路径没有改变。"))
+                        Text(hasFilter ? L("地址栏路径没有改变。") : L("可以从另一栏复制文件过来。"))
                             .foregroundStyle(.secondary)
                     }
                     .frame(maxWidth: .infinity, maxHeight: .infinity)

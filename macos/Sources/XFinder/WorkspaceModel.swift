@@ -32,6 +32,7 @@ struct SavedPane: Codable, Equatable {
     var visibleColumns: [ListColumn]?
     var tabPaths: [String]?
     var activeTabIndex: Int?
+    var calculateFolderSizes: Bool?
 }
 
 struct SavedWorkspace: Codable, Equatable {
@@ -62,6 +63,7 @@ final class PaneModel: ObservableObject, Identifiable {
     }
     @Published var filterFocus = 0
     @Published var filter = "" { didSet { filterEntries() } }
+    @Published var activeFilters: Set<QuickFilterKind> = [] { didSet { filterEntries() } }
     @Published var searchIncludeContent = false
     @Published var searchHits: [FileEntry]? { didSet { sortEntries() } }
     @Published var scrollTarget: URL?
@@ -77,6 +79,17 @@ final class PaneModel: ObservableObject, Identifiable {
     }
     @Published var iconSize: Double { didSet { onLayoutChange?() } }
     @Published var compactRows: Bool { didSet { onLocationChange?() } }
+    @Published var calculateFolderSizes: Bool {
+        didSet {
+            onLocationChange?()
+            if calculateFolderSizes {
+                computeFolderSizesIfNeeded(for: url, entries: entries)
+            } else {
+                folderSizeTask?.cancel()
+                folderSizeTask = nil
+            }
+        }
+    }
     /// 列表视图列宽（可拖拽调整）
     @Published var dateColumnWidth: Double = 148 { didSet { onLayoutChange?() } }
     @Published var sizeColumnWidth: Double = 52 { didSet { onLayoutChange?() } }
@@ -105,6 +118,7 @@ final class PaneModel: ObservableObject, Identifiable {
     private var sortTask: Task<([FileEntry], [URL: Int]), Never>?
     private var filterTask: Task<[FileEntry], Never>?
     private var packageSizeTask: Task<Void, Never>?
+    private var folderSizeTask: Task<Void, Never>?
     private let watcher = DirectoryWatcher()
     private var watchedPath: String?
     private var pendingReload = false
@@ -131,6 +145,7 @@ final class PaneModel: ObservableObject, Identifiable {
         self.view = view
         iconSize = Self.defaultSize(for: view)
         compactRows = UserDefaults.standard.bool(forKey: "xfinder.defaultCompactRows")
+        calculateFolderSizes = UserDefaults.standard.bool(forKey: "xfinder.defaultCalculateFolderSizes")
     }
 
     func addTab(at tabURL: URL? = nil, select: Bool = true) {
@@ -396,19 +411,20 @@ final class PaneModel: ObservableObject, Identifiable {
         let query = filter.trimmingCharacters(in: .whitespacesAndNewlines)
         let showHidden = self.showHidden
         let isSearch = searchHits != nil
-        if showHidden && (query.isEmpty || isSearch) {
+        let quickFilters = activeFilters
+        if showHidden && quickFilters.isEmpty && (query.isEmpty || isSearch) {
             visible = sorted
             finishReloadIfNeeded()
             return
         }
         let source = sorted
         if source.count < 500 {
-            visible = Self.filtered(source, query: query, showHidden: showHidden, isSearch: isSearch)
+            visible = Self.filtered(source, query: query, showHidden: showHidden, isSearch: isSearch, quickFilters: quickFilters)
             finishReloadIfNeeded()
             return
         }
         let task = Task.detached(priority: .userInitiated) {
-            Self.filtered(source, query: query, showHidden: showHidden, isSearch: isSearch)
+            Self.filtered(source, query: query, showHidden: showHidden, isSearch: isSearch, quickFilters: quickFilters)
         }
         filterTask = task
         Task { [weak self] in
@@ -431,14 +447,17 @@ final class PaneModel: ObservableObject, Identifiable {
         _ source: [FileEntry],
         query: String,
         showHidden: Bool,
-        isSearch: Bool
+        isSearch: Bool,
+        quickFilters: Set<QuickFilterKind>
     ) -> [FileEntry] {
         var result: [FileEntry] = []
         result.reserveCapacity(source.count)
+        let now = Date()
         for (index, entry) in source.enumerated() {
             if index.isMultiple(of: 256), Task.isCancelled { return [] }
             if (showHidden || !entry.hidden) &&
-                (query.isEmpty || isSearch || entry.name.localizedCaseInsensitiveContains(query) || entry.displayName.localizedCaseInsensitiveContains(query)) {
+                (query.isEmpty || isSearch || entry.name.localizedCaseInsensitiveContains(query) || entry.displayName.localizedCaseInsensitiveContains(query)) &&
+                QuickFilterKind.matchesAll(quickFilters, entry: entry, now: now) {
                 result.append(entry)
             }
         }
@@ -495,6 +514,9 @@ final class PaneModel: ObservableObject, Identifiable {
                 }
                 self.entries = contents.entries
                 self.computePackageSizesIfNeeded(for: target, entries: contents.entries)
+                if self.calculateFolderSizes {
+                    self.computeFolderSizesIfNeeded(for: target, entries: contents.entries)
+                }
             case .failure(let error):
                 self.pendingReload = false
                 self.loading = false
@@ -554,6 +576,43 @@ final class PaneModel: ObservableObject, Identifiable {
                 self.applyPackageSizes(batch)
             }
             self?.packageSizeTask = nil
+        }
+    }
+
+    private func computeFolderSizesIfNeeded(for directoryURL: URL, entries: [FileEntry]) {
+        folderSizeTask?.cancel()
+        guard calculateFolderSizes else {
+            folderSizeTask = nil
+            return
+        }
+        let pending = entries.filter { $0.isDirectory && !$0.isSymlink && $0.size < 0 }
+        guard !pending.isEmpty else {
+            folderSizeTask = nil
+            return
+        }
+        let targetPath = directoryURL.standardizedFileURL.path
+        folderSizeTask = Task { [weak self] in
+            var batch: [URL: Int64] = [:]
+            for item in pending {
+                if Task.isCancelled { return }
+                let target = item.targetPath.map { URL(fileURLWithPath: $0) } ?? item.url
+                let modified = item.modified
+                let size = await Task.detached(priority: .background) {
+                    (try? FileService.packageSize(at: target, modified: modified)) ?? 0
+                }.value
+                if Task.isCancelled { return }
+                batch[item.url] = size
+                if batch.count >= 4 {
+                    guard let self, self.calculateFolderSizes, self.url.standardizedFileURL.path == targetPath else { return }
+                    self.applyPackageSizes(batch)
+                    batch.removeAll(keepingCapacity: true)
+                }
+            }
+            if !batch.isEmpty, !Task.isCancelled {
+                guard let self, self.calculateFolderSizes, self.url.standardizedFileURL.path == targetPath else { return }
+                self.applyPackageSizes(batch)
+            }
+            self?.folderSizeTask = nil
         }
     }
 
@@ -629,6 +688,7 @@ final class PaneModel: ObservableObject, Identifiable {
         sortTask?.cancel()
         filterTask?.cancel()
         packageSizeTask?.cancel()
+        folderSizeTask?.cancel()
         gitStatusTask?.cancel()
     }
 
@@ -637,6 +697,10 @@ final class PaneModel: ObservableObject, Identifiable {
         let next = next.standardizedFileURL
         clearSearch()
         filter = ""
+        if next.path != previous.path {
+            activeFilters = []
+            folderSizeTask?.cancel()
+        }
         editingPath = false
         renaming = nil
         selection = []
@@ -709,6 +773,7 @@ final class WorkspaceModel: ObservableObject {
     @Published var splitOrientation: PaneSplitOrientation = .vertical
     @Published var showWorkspacePresets = false
     @Published var diskUsageRequest: DiskUsageRequest?
+    @Published var duplicateRequest: DuplicateScanRequest?
     @Published var archiveBrowseRequest: ArchiveBrowseRequest?
     let presetStore = WorkspacePresetStore()
     private var presetCancellable: AnyCancellable?
@@ -1201,6 +1266,7 @@ final class WorkspaceModel: ObservableObject {
             pane.view = item.view
             pane.iconSize = item.iconSize ?? (item.view == "icon" ? max(20, saved.iconSize) : saved.iconSize)
             pane.compactRows = item.compactRows ?? false
+            pane.calculateFolderSizes = item.calculateFolderSizes ?? false
             pane.dateColumnWidth = item.dateColumnWidth ?? pane.dateColumnWidth
             pane.sizeColumnWidth = item.sizeColumnWidth ?? pane.sizeColumnWidth
             if let cols = item.visibleColumns, !cols.isEmpty {
@@ -1251,6 +1317,10 @@ final class WorkspaceModel: ObservableObject {
 
     func analyzeDiskUsage(at url: URL? = nil) {
         diskUsageRequest = DiskUsageRequest(root: url ?? current.url)
+    }
+
+    func findDuplicates(at url: URL? = nil) {
+        duplicateRequest = DuplicateScanRequest(root: url ?? current.url)
     }
 
     func browseArchive(_ url: URL) {
@@ -1436,6 +1506,13 @@ final class WorkspaceModel: ObservableObject {
 
     func transfer(op: TransferOp, sources: [URL], dest: URL, policy: ConflictPolicy = .ask) {
         guard !sources.isEmpty else { show("先选择文件"); return }
+        if op == .move {
+            let actionable = sources.filter {
+                !FileService.sameDirectory($0.deletingLastPathComponent(), dest)
+                    && !FileService.sameDirectory($0, dest)
+            }
+            guard !actionable.isEmpty else { return }
+        }
         guard transferLabel == nil else { show("此窗口已有传输任务"); return }
         let label = op == .move ? "移动" : "复制"
         let token = TransferCancelToken()
@@ -1474,10 +1551,14 @@ final class WorkspaceModel: ObservableObject {
                     }
                 )
                 guard didTransfer else {
+                    if op == .move && sources.allSatisfy({
+                        FileService.sameDirectory($0.deletingLastPathComponent(), dest)
+                            || FileService.sameDirectory($0, dest)
+                    }) {
+                        return
+                    }
                     let message: String
-                    if op == .move && sources.allSatisfy({ FileService.sameDirectory($0.deletingLastPathComponent(), dest) }) {
-                        message = "文件已在目标文件夹中"
-                    } else if policy == .skip {
+                    if policy == .skip {
                         message = "已跳过所有同名项目"
                     } else {
                         message = "没有需要\(label)的项目"
@@ -1961,7 +2042,8 @@ final class WorkspaceModel: ObservableObject {
                     sizeColumnWidth: $0.sizeColumnWidth,
                     visibleColumns: Array($0.visibleColumns),
                     tabPaths: $0.tabs.count > 1 ? $0.tabs.map(\.url.path) : nil,
-                    activeTabIndex: $0.tabs.count > 1 ? $0.activeTabIndex : nil
+                    activeTabIndex: $0.tabs.count > 1 ? $0.activeTabIndex : nil,
+                    calculateFolderSizes: $0.calculateFolderSizes
                 )
             },
             paneCount: paneCount,

@@ -151,6 +151,8 @@ struct XFinderCommands: Commands {
                 .disabled(model.paneCount < 2)
                 Button(L("分析目录占用空间…")) { model.analyzeDiskUsage() }
                     .keyboardShortcut("u", modifiers: [.command, .shift])
+                Button(L("查找重复文件…", "Find Duplicate Files…")) { model.findDuplicates() }
+                    .keyboardShortcut("f", modifiers: [.command, .option])
                 Button(L("刷新目录")) { model.reloadAll() }.keyboardShortcut("r")
             }
         }

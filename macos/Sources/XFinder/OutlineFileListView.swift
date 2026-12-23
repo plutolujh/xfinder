@@ -107,6 +107,7 @@ struct OutlineFileListView: NSViewRepresentable {
         private var lastVisibleColumns: Set<ListColumn> = []
         private var lastSortKey: String?
         private var lastSortAscending: Bool?
+        private var lastIconSize: CGFloat = -1
         private var lastSyncedSelection: Set<URL>?
         private var lastScrollRequestCount = 0
         private var activeRenamingURL: URL?
@@ -140,9 +141,21 @@ struct OutlineFileListView: NSViewRepresentable {
         }
 
         func syncRowHeight(outline: NSOutlineView) {
-            let desired = max(pane.compactRows ? 20 : 24, CGFloat(pane.iconSize) + (pane.compactRows ? 4 : 8))
+            let currentIconSize = CGFloat(pane.iconSize)
+            let desired = max(pane.compactRows ? 20 : 24, currentIconSize + (pane.compactRows ? 4 : 8))
             if abs(outline.rowHeight - desired) > 0.5 {
                 outline.rowHeight = desired
+            }
+            if abs(lastIconSize - currentIconSize) > 0.25 {
+                lastIconSize = currentIconSize
+                let nameColIdx = outline.column(withIdentifier: Self.colName)
+                if nameColIdx >= 0 {
+                    outline.enumerateAvailableRowViews { rowView, _ in
+                        guard nameColIdx < rowView.numberOfColumns,
+                              let cell = rowView.view(atColumn: nameColIdx) as? FileNameCellView else { return }
+                        cell.updateIconSize(currentIconSize)
+                    }
+                }
             }
         }
 
@@ -459,6 +472,34 @@ struct OutlineFileListView: NSViewRepresentable {
             let hasFileURL = pb.canReadObject(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true])
             guard hasInternal || hasProxy || hasFileURL else { return [] }
 
+            let targetFolder: URL
+            if let node = item as? OutlineNode, node.entry.isDirectory {
+                targetFolder = node.entry.targetPath.map { URL(fileURLWithPath: $0) } ?? node.entry.url
+            } else {
+                targetFolder = pane.url
+            }
+
+            if hasInternal, let items = pb.pasteboardItems {
+                var draggedURLs: [URL] = []
+                for pbItem in items {
+                    if let data = pbItem.data(forType: fileDragType),
+                       let decoded = try? JSONDecoder().decode([URL].self, from: data) {
+                        draggedURLs.append(contentsOf: decoded)
+                    }
+                }
+                if !draggedURLs.isEmpty {
+                    let isCopy = NSEvent.modifierFlags.contains(.option)
+                    if draggedURLs.contains(where: { FileService.sameDirectory($0, targetFolder) }) {
+                        cancelSpringLoad()
+                        return []
+                    }
+                    if !isCopy && draggedURLs.allSatisfy({ FileService.sameDirectory($0.deletingLastPathComponent(), targetFolder) }) {
+                        cancelSpringLoad()
+                        return []
+                    }
+                }
+            }
+
             if let node = item as? OutlineNode {
                 if node.entry.isDirectory {
                     outlineView.setDropItem(node, dropChildIndex: NSOutlineViewDropOnItemIndex)
@@ -613,8 +654,10 @@ struct OutlineFileListView: NSViewRepresentable {
                 tf.alignment = .left
             case Self.colSize:
                 if entry.isDirectory && entry.targetPath == nil {
-                    tf.stringValue = "目录"
-                } else if entry.isPackage && entry.size < 0 {
+                    tf.stringValue = (pane.calculateFolderSizes && entry.size >= 0)
+                        ? FileService.formatBytes(entry.size)
+                        : L("目录")
+                } else if (entry.isPackage || entry.isDirectory) && entry.size < 0 {
                     tf.stringValue = "—"
                 } else {
                     tf.stringValue = FileService.formatBytes(entry.size)
@@ -971,6 +1014,11 @@ private final class FileNameCellView: NSTableCellView {
     }
 
     required init?(coder: NSCoder) { nil }
+
+    func updateIconSize(_ iconSize: CGFloat) {
+        iconWidthConstraint.constant = iconSize
+        iconHeightConstraint.constant = iconSize
+    }
 
     func configure(entry: FileEntry, iconSize: CGFloat, isCut: Bool) {
         iconWidthConstraint.constant = iconSize

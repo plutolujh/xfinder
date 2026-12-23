@@ -697,6 +697,8 @@ enum FileService {
         if isPackage {
             let targetURL = target ?? item
             itemSize = cachedPackageSize(for: targetURL, modified: modifiedDate) ?? -1
+        } else if directory {
+            itemSize = -1
         } else {
             itemSize = Int64(values.totalFileSize ?? values.fileSize ?? 0)
         }
@@ -869,7 +871,9 @@ enum FileService {
         guard fm.fileExists(atPath: dest.path, isDirectory: &directory), directory.boolValue else {
             throw FileError.notDirectory(dest.path)
         }
-        let sources = sources.filter { op != .move || !sameDirectory($0.deletingLastPathComponent(), dest) }
+        let sources = sources.filter {
+            op != .move || (!sameDirectory($0.deletingLastPathComponent(), dest) && !sameDirectory($0, dest))
+        }
         guard !sources.isEmpty else { return false }
         let caseSensitive = (try? dest.resourceValues(forKeys: [.volumeSupportsCaseSensitiveNamesKey]).volumeSupportsCaseSensitiveNames) ?? false
         var names: Set<String> = []
@@ -884,7 +888,10 @@ enum FileService {
             }
             let name = source.lastPathComponent
             let target = dest.appendingPathComponent(name)
-            if !names.insert(caseSensitive ? name : name.lowercased()).inserted || exists(target) {
+            // Finder behavior: copying/Option-dragging an item into its own parent directory
+            // creates a uniquely named duplicate instead of prompting a conflict error.
+            let copyingIntoSameDirectory = op == .copy && sameDirectory(source.deletingLastPathComponent(), dest)
+            if !copyingIntoSameDirectory, (!names.insert(caseSensitive ? name : name.lowercased()).inserted || exists(target)) {
                 collisions.append(NameConflict(source: source, destination: target, isDirectory: isRegularDirectory(source) && isRegularDirectory(target)))
             }
         }
@@ -898,53 +905,57 @@ enum FileService {
             onProgress?(TransferProgress(completed: index, total: total, currentName: name))
             var target = dest.appendingPathComponent(name)
             if exists(target) {
-                switch policy {
-                case .ask:
-                    throw FileError.conflict([NameConflict(source: source, destination: target, isDirectory: isRegularDirectory(source) && isRegularDirectory(target))])
-                case .skip:
-                    continue
-                case .keep:
+                if op == .copy && sameDirectory(source.deletingLastPathComponent(), dest) && (policy == .ask || policy == .keep) {
                     target = dest.appendingPathComponent(uniqueName(in: dest, name: name))
-                case .merge:
-                    if isRegularDirectory(source), isRegularDirectory(target), !sameDirectory(source, target) {
-                        let children = try fm.contentsOfDirectory(at: source, includingPropertiesForKeys: nil)
-                        let mergedChildren = try transfer(
-                            op: op,
-                            sources: children,
-                            dest: target,
-                            policy: .merge,
-                            cancelToken: cancelToken,
-                            onProgress: nil
-                        )
-                        if op == .move {
-                            let remaining = (try? fm.contentsOfDirectory(atPath: source.path)) ?? []
-                            if remaining.isEmpty {
-                                try fm.removeItem(at: source)
-                                didTransfer = true
+                } else {
+                    switch policy {
+                    case .ask:
+                        throw FileError.conflict([NameConflict(source: source, destination: target, isDirectory: isRegularDirectory(source) && isRegularDirectory(target))])
+                    case .skip:
+                        continue
+                    case .keep:
+                        target = dest.appendingPathComponent(uniqueName(in: dest, name: name))
+                    case .merge:
+                        if isRegularDirectory(source), isRegularDirectory(target), !sameDirectory(source, target) {
+                            let children = try fm.contentsOfDirectory(at: source, includingPropertiesForKeys: nil)
+                            let mergedChildren = try transfer(
+                                op: op,
+                                sources: children,
+                                dest: target,
+                                policy: .merge,
+                                cancelToken: cancelToken,
+                                onProgress: nil
+                            )
+                            if op == .move {
+                                let remaining = (try? fm.contentsOfDirectory(atPath: source.path)) ?? []
+                                if remaining.isEmpty {
+                                    try fm.removeItem(at: source)
+                                    didTransfer = true
+                                } else {
+                                    didTransfer = didTransfer || mergedChildren
+                                }
                             } else {
                                 didTransfer = didTransfer || mergedChildren
                             }
+                            continue
+                        } else if sameDirectory(source, target) {
+                            continue
                         } else {
-                            didTransfer = didTransfer || mergedChildren
+                            target = dest.appendingPathComponent(uniqueName(in: dest, name: name))
                         }
+                    case .replace:
+                        guard !sameDirectory(source.deletingLastPathComponent(), dest) else {
+                            throw FileError.failed("不能用文件替换自身。可选择保留两者。")
+                        }
+                        let staging = try fm.url(for: .itemReplacementDirectory, in: .userDomainMask, appropriateFor: target, create: true)
+                        let replacement = staging.appendingPathComponent(name)
+                        defer { try? fm.removeItem(at: staging) }
+                        try fm.copyItem(at: source, to: replacement)
+                        _ = try fm.replaceItemAt(target, withItemAt: replacement, backupItemName: nil, options: [])
+                        if op == .move { try fm.removeItem(at: source) }
+                        didTransfer = true
                         continue
-                    } else if sameDirectory(source, target) {
-                        continue
-                    } else {
-                        target = dest.appendingPathComponent(uniqueName(in: dest, name: name))
                     }
-                case .replace:
-                    guard !sameDirectory(source.deletingLastPathComponent(), dest) else {
-                        throw FileError.failed("不能用文件替换自身。可选择保留两者。")
-                    }
-                    let staging = try fm.url(for: .itemReplacementDirectory, in: .userDomainMask, appropriateFor: target, create: true)
-                    let replacement = staging.appendingPathComponent(name)
-                    defer { try? fm.removeItem(at: staging) }
-                    try fm.copyItem(at: source, to: replacement)
-                    _ = try fm.replaceItemAt(target, withItemAt: replacement, backupItemName: nil, options: [])
-                    if op == .move { try fm.removeItem(at: source) }
-                    didTransfer = true
-                    continue
                 }
             }
             if op == .move {

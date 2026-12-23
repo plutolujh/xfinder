@@ -279,6 +279,7 @@ struct QuickOpenSheet: View {
             ("addPane", L("添加目录栏"), "⌥⌘=", "plus.rectangle"),
             ("clonePane", L("克隆当前目录栏"), "", "doc.on.doc"),
             ("diskUsage", L("分析当前目录占用空间"), "⇧⌘U", "chart.bar.xaxis"),
+            ("findDuplicates", L("查找重复文件", "Find Duplicate Files"), "⌥⌘F", "doc.on.doc.fill"),
             ("workspacePresets", L("管理 / 保存工作区预设"), "", "square.stack.3d.up"),
             ("toggleDropStack", model.showDropStack ? L("隐藏暂存篮") : L("显示暂存篮"), "⌥⌘D", "tray.and.arrow.down"),
             ("showActivityLog", L("显示活动日志"), "⌥⌘A", "list.bullet.rectangle"),
@@ -338,6 +339,7 @@ struct QuickOpenSheet: View {
         case "addPane": model.addPane()
         case "clonePane": model.cloneCurrentPane()
         case "diskUsage": model.analyzeDiskUsage()
+        case "findDuplicates": model.findDuplicates()
         case "workspacePresets": model.showWorkspacePresets = true
         case "swapPanes": model.swap()
         case "toggleSplitOrientation": model.toggleSplitOrientation()

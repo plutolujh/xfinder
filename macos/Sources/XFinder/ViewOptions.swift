@@ -15,19 +15,26 @@ struct ViewOptions: View {
                 Text(L("画廊")).tag("gallery")
             }
             if pane.view == "icon" {
-                Slider(value: $pane.iconSize, in: 20...120) { Text(L("图标大小")) }
+                HStack(spacing: 8) {
+                    Slider(value: $pane.iconSize, in: 24...256) { Text(L("图标大小")) }
+                    Text("\(Int(pane.iconSize.rounded())) pt")
+                        .font(.caption.monospacedDigit())
+                        .foregroundStyle(.secondary)
+                        .frame(width: 44, alignment: .trailing)
+                }
             } else if pane.view == "list" {
-                Picker(L("行内图标"), selection: Binding(get: {
-                    pane.iconSize < 18 ? 14.0 : pane.iconSize < 23 ? 18.0 : 24.0
-                }, set: { pane.iconSize = $0 })) {
-                    Text(L("小")).tag(14.0)
-                    Text(L("中")).tag(18.0)
-                    Text(L("大")).tag(24.0)
+                HStack(spacing: 8) {
+                    Slider(value: $pane.iconSize, in: 14...48) { Text(L("行内图标")) }
+                    Text("\(Int(pane.iconSize.rounded())) pt")
+                        .font(.caption.monospacedDigit())
+                        .foregroundStyle(.secondary)
+                        .frame(width: 44, alignment: .trailing)
                 }
                 Picker(L("行高"), selection: $pane.compactRows) {
                     Text(L("舒适")).tag(false)
                     Text(L("紧凑")).tag(true)
                 }
+                Toggle(L("计算所有文件夹大小", "Calculate All Folder Sizes"), isOn: $pane.calculateFolderSizes)
                 Section(L("显示列")) {
                     ForEach(ListColumn.allCases) { column in
                         Toggle(column.title, isOn: Binding(
@@ -52,6 +59,7 @@ struct ViewOptions: View {
                     UserDefaults.standard.set(pane.view, forKey: "xfinder.defaultView")
                     UserDefaults.standard.set(pane.iconSize, forKey: "xfinder.defaultIconSize." + pane.view)
                     UserDefaults.standard.set(pane.compactRows, forKey: "xfinder.defaultCompactRows")
+                    UserDefaults.standard.set(pane.calculateFolderSizes, forKey: "xfinder.defaultCalculateFolderSizes")
                 }
                 Spacer()
                 Button(L("完成")) { dismiss() }.keyboardShortcut(.defaultAction)

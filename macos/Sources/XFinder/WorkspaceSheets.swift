@@ -162,12 +162,7 @@ struct InspectorView: View {
             VStack(alignment: .leading, spacing: 9) {
                 Text(L("检查器")).font(.headline)
                 if let entry = pane.selectedEntries.first {
-                    HStack {
-                        Spacer(minLength: 0)
-                        FileThumbnailView(entry: entry, size: 88)
-                        Spacer(minLength: 0)
-                    }
-                    .padding(.vertical, 4)
+                    InspectorPreviewView(entry: entry)
                     Text(entry.name).font(.body.weight(.semibold)).textSelection(.enabled)
                     if !entry.tags.isEmpty {
                         HStack(spacing: 6) {
@@ -431,5 +426,124 @@ struct ConflictSheet: View {
     private func apply(_ policy: ConflictPolicy) {
         model.conflict = nil
         model.transfer(op: request.op, sources: request.sources, dest: request.dest, policy: policy)
+    }
+}
+
+@MainActor
+struct ShortcutsSheet: View {
+    @Environment(\.dismiss) private var dismiss
+
+    private struct ShortcutItem: Identifiable {
+        let id = UUID()
+        let keys: String
+        let action: String
+    }
+
+    private struct ShortcutSection: Identifiable {
+        let id = UUID()
+        let title: String
+        let items: [ShortcutItem]
+    }
+
+    private var sections: [ShortcutSection] {
+        [
+            ShortcutSection(
+                title: L("窗口与多栏标签页", "Windows, Panes & Tabs"),
+                items: [
+                    ShortcutItem(keys: "⌘N", action: L("新建窗口", "New Window")),
+                    ShortcutItem(keys: "⌥⌘= / ⌥⌘−", action: L("添加 / 关闭当前目录栏", "Add / Close Current Pane")),
+                    ShortcutItem(keys: "⌃⌘← / ⌃⌘→", action: L("聚焦左 / 右目录栏", "Focus Left / Right Pane")),
+                    ShortcutItem(keys: "⌘T / ⇧⌘W", action: L("新建 / 关闭标签页", "New / Close Tab")),
+                    ShortcutItem(keys: "⌃Tab", action: L("切换下一个标签页", "Show Next Tab")),
+                ]
+            ),
+            ShortcutSection(
+                title: L("视图与面板", "Views & Panels"),
+                items: [
+                    ShortcutItem(keys: "⌘1 / ⌘2 / ⌘3 / ⌘4", action: L("图标 / 列表 / 分栏 / 画廊视图", "Icon / List / Column / Gallery View")),
+                    ShortcutItem(keys: "⌘J", action: L("视图选项（含文件夹大小开关）", "View Options (incl. Folder Sizes)")),
+                    ShortcutItem(keys: "⌘I", action: L("检查器与实时内容预览", "Inspector & Live Content Preview")),
+                    ShortcutItem(keys: "⌥⌘S / ⌥⌘P / ⌥⌘T", action: L("显示或隐藏边栏 / 路径栏 / 工具栏", "Toggle Sidebar / Path Bar / Toolbar")),
+                    ShortcutItem(keys: "⌥⌘D / ⌥⌘A", action: L("暂存篮 / 活动日志", "Drop Stack / Activity Log")),
+                    ShortcutItem(keys: "⇧⌘.", action: L("显示 / 隐藏隐藏文件", "Toggle Hidden Files")),
+                ]
+            ),
+            ShortcutSection(
+                title: L("导航与检索", "Navigation & Search"),
+                items: [
+                    ShortcutItem(keys: "⌘K / ⇧⌘O", action: L("快速打开（收藏 / 标签页 / 工作区 / 命令）", "Quick Open (Favorites, Tabs, Presets, Commands)")),
+                    ShortcutItem(keys: "⌘L / ⇧⌘G", action: L("编辑路径 / 前往文件夹", "Edit Path / Go to Folder")),
+                    ShortcutItem(keys: "⌘↑ / ⌘[ / ⌘]", action: L("上一级 / 后退 / 前进", "Enclosing Folder / Back / Forward")),
+                    ShortcutItem(keys: "⌘→", action: L("前往链接目标", "Follow Symlink Target")),
+                    ShortcutItem(keys: "⌘R", action: L("刷新全部目录", "Reload All Panes")),
+                    ShortcutItem(keys: L("键入首字母", "Type Letters"), action: L("即打即选定位文件", "Type-ahead Jump to File")),
+                ]
+            ),
+            ShortcutSection(
+                title: L("文件操作与进阶工具", "File Actions & Power Tools"),
+                items: [
+                    ShortcutItem(keys: "Space", action: L("Quick Look 快速查看", "Quick Look Preview")),
+                    ShortcutItem(keys: "Return / F2", action: L("重命名（多选时触发批量重命名）", "Rename (Batch Rename for multi-select)")),
+                    ShortcutItem(keys: "⌘Z / ⇧⌘Z", action: L("撤销 / 重做", "Undo / Redo")),
+                    ShortcutItem(keys: "⇧⌘N / ⌥⌘N", action: L("新建文件夹 / 新建文件", "New Folder / New File")),
+                    ShortcutItem(keys: "⌘D", action: L("复制副本", "Duplicate")),
+                    ShortcutItem(keys: "⇧⌘→ / ⌥⇧⌘→", action: L("复制 / 移动到另一栏", "Copy / Move to Other Pane")),
+                    ShortcutItem(keys: "⇧⌘S", action: L("开启 / 关闭同步浏览", "Toggle Sync Browsing")),
+                    ShortcutItem(keys: "⇧⌘U", action: L("分析目录占用空间", "Disk Usage Analyzer")),
+                    ShortcutItem(keys: "⌥⌘F", action: L("查找重复文件", "Find Duplicate Files")),
+                    ShortcutItem(keys: "⇧⌘C / ⇧⌘T", action: L("复制路径 / 在终端中打开", "Copy Path / Open in Terminal")),
+                    ShortcutItem(keys: "Delete", action: L("移到废纸篓", "Move to Trash")),
+                    ShortcutItem(keys: "Esc", action: L("取消剪切 / 清空搜索与快捷过滤", "Cancel Cut / Clear Search & Quick Filters")),
+                ]
+            ),
+        ]
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack {
+                Image(systemName: "keyboard")
+                    .foregroundStyle(Color.accentColor)
+                Text(L("xfinder 快捷键"))
+                    .font(.headline)
+                Spacer()
+                Button(L("完成")) { dismiss() }
+                    .keyboardShortcut(.cancelAction)
+            }
+
+            Divider()
+
+            ScrollView {
+                VStack(alignment: .leading, spacing: 16) {
+                    ForEach(sections) { section in
+                        VStack(alignment: .leading, spacing: 6) {
+                            Text(section.title)
+                                .font(.subheadline.weight(.semibold))
+                                .foregroundStyle(.secondary)
+                            VStack(spacing: 4) {
+                                ForEach(section.items) { item in
+                                    HStack(spacing: 12) {
+                                        Text(item.action)
+                                            .font(.system(size: 12.5))
+                                            .frame(maxWidth: .infinity, alignment: .leading)
+                                        Text(item.keys)
+                                            .font(.system(size: 11.5, weight: .medium, design: .monospaced))
+                                            .padding(.horizontal, 8)
+                                            .padding(.vertical, 3)
+                                            .background(Color.primary.opacity(0.07), in: RoundedRectangle(cornerRadius: 5))
+                                    }
+                                    .padding(.horizontal, 8)
+                                    .padding(.vertical, 4)
+                                    .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 6))
+                                }
+                            }
+                        }
+                    }
+                }
+                .padding(.vertical, 2)
+            }
+        }
+        .padding(16)
+        .frame(width: 560, height: 520)
     }
 }

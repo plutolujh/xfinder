@@ -77,15 +77,9 @@ struct WorkspaceView: View {
         .sheet(isPresented: $model.showActivityLog) { ActivityLogSheet() }
         .sheet(isPresented: $model.showWorkspacePresets) { WorkspacePresetsSheet() }
         .sheet(item: $model.diskUsageRequest) { DiskUsageSheet(initialRoot: $0.root) }
+        .sheet(item: $model.duplicateRequest) { DuplicateFinderSheet(root: $0.root) }
         .sheet(item: $model.archiveBrowseRequest) { ArchiveBrowserSheet(archiveURL: $0.url) }
-        .alert(L("xfinder 快捷键"), isPresented: $about) {
-            Button(L("知道了"), role: .cancel) {}
-        } message: {
-            Text(L(
-                "⌘N 新建窗口，⌥⌘= 添加目录栏，⌥⌘− 关闭当前栏，⌃⌘←/→ 切换目录栏。⌘1-4 切换视图，⌘K 快速打开，⇧⌘U 空间分析，空格预览。",
-                "⌘N New Window, ⌥⌘= Add Pane, ⌥⌘− Close Pane, ⌃⌘←/→ Focus Pane. ⌘1–4 Views, ⌘K Quick Open, ⇧⌘U Disk Usage, Space Quick Look."
-            ))
-        }
+        .sheet(isPresented: $about) { ShortcutsSheet() }
         .onReceive(NotificationCenter.default.publisher(for: .xfinderAbout)) { note in
             if note.object as? WorkspaceModel === model { about = true }
         }
@@ -162,7 +156,7 @@ struct WorkspaceView: View {
 
     private func handleKey(_ event: NSEvent) -> NSEvent? {
         guard model.conflict == nil, model.transferTarget == nil, model.comparison == nil, model.tagEdit == nil, model.batchRename == nil, !model.showPaths, !model.showViewOptions, !model.showQuickOpen, !model.showActivityLog,
-              !model.showWorkspacePresets, model.diskUsageRequest == nil, model.archiveBrowseRequest == nil else { return event }
+              !model.showWorkspacePresets, !about, model.diskUsageRequest == nil, model.duplicateRequest == nil, model.archiveBrowseRequest == nil else { return event }
         let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
         let editing = NSApp.keyWindow?.firstResponder is NSTextView
         if event.keyCode == 53 {
@@ -171,7 +165,10 @@ struct WorkspaceView: View {
             model.current.editingPath = false
             model.current.renaming = nil
             if model.current.searchHits != nil { model.current.clearSearch() }
-            else { model.current.filter = "" }
+            else {
+                model.current.filter = ""
+                model.current.activeFilters.removeAll()
+            }
             return nil
         }
         guard !editing else { return event }

@@ -23,6 +23,37 @@ final class FileTransferTests: XCTestCase {
         XCTAssertFalse(didTransfer)
         XCTAssertTrue(FileManager.default.fileExists(atPath: file.path))
         XCTAssertTrue(FileManager.default.fileExists(atPath: folder.path))
+
+        // Dropping a folder onto itself is also a silent no-op like Finder
+        let droppedOnSelf = try FileService.transfer(
+            op: .move,
+            sources: [folder],
+            dest: folder,
+            policy: .ask
+        )
+        XCTAssertFalse(droppedOnSelf)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: folder.path))
+    }
+
+    func testCopyingItemToSameDirectoryAutoDuplicatesLikeFinder() throws {
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("xfinder-same-copy-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+
+        let file = directory.appendingPathComponent("notes.txt")
+        try Data("fixture".utf8).write(to: file)
+
+        let didTransfer = try FileService.transfer(
+            op: .copy,
+            sources: [file],
+            dest: directory,
+            policy: .ask
+        )
+
+        XCTAssertTrue(didTransfer)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: file.path))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: directory.appendingPathComponent("notes 2.txt").path))
     }
 
     func testMovingItemToAnotherDirectoryReportsSuccess() throws {

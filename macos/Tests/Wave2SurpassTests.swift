@@ -274,4 +274,105 @@ final class Wave2SurpassTests: XCTestCase {
         XCTAssertEqual(L("在新标签页中打开"), "在新标签页中打开")
         XCTAssertEqual(ListColumn.modified.title, "修改日期")
     }
+
+    func testInspectorPreviewClassifierHandlesTextBinaryAndMedia() throws {
+        let root = try makeTempDir()
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let swiftFile = root.appendingPathComponent("hello.swift")
+        try "let a = 1\nlet b = 2\nprint(a + b)".write(to: swiftFile, atomically: true, encoding: .utf8)
+        let entry = FileEntry(url: swiftFile, name: "hello.swift", isDirectory: false, isSymlink: false, targetPath: nil, size: 32, modified: Date(), kind: "Swift", hidden: false)
+
+        let loaded = InspectorPreviewClassifier.loadContent(for: entry, maxTextBytes: 1024)
+        if case .text(let content, let lines, let truncated) = loaded {
+            XCTAssertTrue(content.contains("print(a + b)"))
+            XCTAssertEqual(lines, 3)
+            XCTAssertFalse(truncated)
+        } else {
+            XCTFail("Expected .text preview for .swift file")
+        }
+
+        // Binary file masquerading with .txt extension should fall back to thumbnail
+        let fakeText = root.appendingPathComponent("binary.txt")
+        try Data([0x41, 0x00, 0x42, 0x43]).write(to: fakeText)
+        let fakeEntry = FileEntry(url: fakeText, name: "binary.txt", isDirectory: false, isSymlink: false, targetPath: nil, size: 4, modified: Date(), kind: "Text", hidden: false)
+        if case .thumbnail = InspectorPreviewClassifier.loadContent(for: fakeEntry) {
+            // Expected
+        } else {
+            XCTFail("Expected binary file with null bytes to fall back to .thumbnail")
+        }
+
+        XCTAssertEqual(InspectorPreviewClassifier.previewKind(for: root.appendingPathComponent("doc.pdf"), isDirectory: false, isPackage: false), "pdf")
+        XCTAssertEqual(InspectorPreviewClassifier.previewKind(for: root.appendingPathComponent("clip.mp4"), isDirectory: false, isPackage: false), "video")
+        XCTAssertEqual(InspectorPreviewClassifier.previewKind(for: root.appendingPathComponent("song.mp3"), isDirectory: false, isPackage: false), "audio")
+    }
+
+    func testDuplicateScannerFindsExactDuplicatesAcrossSubfolders() throws {
+        let root = try makeTempDir()
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let sub = root.appendingPathComponent("nested", isDirectory: true)
+        try FileManager.default.createDirectory(at: sub, withIntermediateDirectories: true)
+
+        let dupData = Data(repeating: 0x5A, count: 8192)
+        let diffSameSizeData = Data(repeating: 0x33, count: 8192)
+        let uniqueData = Data(repeating: 0x11, count: 1234)
+
+        try dupData.write(to: root.appendingPathComponent("a.bin"))
+        try dupData.write(to: sub.appendingPathComponent("a-copy.bin"))
+        try diffSameSizeData.write(to: root.appendingPathComponent("same-size-diff.bin"))
+        try uniqueData.write(to: root.appendingPathComponent("unique.bin"))
+
+        let report = try DuplicateScanner.scan(root: root)
+        XCTAssertEqual(report.scannedFiles, 4)
+        XCTAssertEqual(report.groups.count, 1)
+        XCTAssertEqual(report.groups[0].fileSize, 8192)
+        XCTAssertEqual(report.groups[0].items.count, 2)
+        XCTAssertEqual(report.totalReclaimableBytes, 8192)
+    }
+
+    func testQuickFilterCombinesTypeOrAndConstraintAnd() {
+        let now = Date()
+        let oldDate = now.addingTimeInterval(-30 * 24 * 3600)
+
+        let recentBigPng = FileEntry(url: URL(fileURLWithPath: "/tmp/hero.png"), name: "hero.png", isDirectory: false, isSymlink: false, targetPath: nil, size: 150_000_000, modified: now, kind: "PNG", hidden: false)
+        let oldSmallPdf = FileEntry(url: URL(fileURLWithPath: "/tmp/guide.pdf"), name: "guide.pdf", isDirectory: false, isSymlink: false, targetPath: nil, size: 500_000, modified: oldDate, kind: "PDF", hidden: false)
+        let recentZip = FileEntry(url: URL(fileURLWithPath: "/tmp/backup.zip"), name: "backup.zip", isDirectory: false, isSymlink: false, targetPath: nil, size: 200_000_000, modified: now, kind: "ZIP", hidden: false)
+
+        // Images OR Documents
+        let typeSet: Set<QuickFilterKind> = [.images, .documents]
+        XCTAssertTrue(QuickFilterKind.matchesAll(typeSet, entry: recentBigPng, now: now))
+        XCTAssertTrue(QuickFilterKind.matchesAll(typeSet, entry: oldSmallPdf, now: now))
+        XCTAssertFalse(QuickFilterKind.matchesAll(typeSet, entry: recentZip, now: now))
+
+        // (Images OR Documents) AND (>100MB) AND (Last 7 Days)
+        let combined: Set<QuickFilterKind> = [.images, .documents, .large, .recent7Days]
+        XCTAssertTrue(QuickFilterKind.matchesAll(combined, entry: recentBigPng, now: now))
+        XCTAssertFalse(QuickFilterKind.matchesAll(combined, entry: oldSmallPdf, now: now))
+        XCTAssertFalse(QuickFilterKind.matchesAll(combined, entry: recentZip, now: now))
+    }
+
+    @MainActor
+    func testCalculateFolderSizesComputesDirectorySizeAsynchronously() async throws {
+        let root = try makeTempDir()
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let folder = root.appendingPathComponent("assets", isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        try Data(repeating: 0x77, count: 4096).write(to: folder.appendingPathComponent("data.bin"))
+
+        let pane = PaneModel(url: root)
+        pane.calculateFolderSizes = true
+        pane.reload()
+
+        for _ in 0..<40 {
+            if let entry = pane.visible.first(where: { $0.name == "assets" }), entry.size >= 4096 {
+                XCTAssertTrue(entry.isDirectory)
+                XCTAssertEqual(entry.size, 4096)
+                return
+            }
+            try await Task.sleep(nanoseconds: 50_000_000)
+        }
+        XCTFail("Expected folder size to be calculated asynchronously when calculateFolderSizes is enabled")
+    }
 }

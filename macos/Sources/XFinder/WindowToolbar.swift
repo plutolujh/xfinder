@@ -46,9 +46,12 @@ struct WindowToolbar: NSViewRepresentable {
                     if item.toolTip != label { item.toolTip = label }
                 }
                 if item.itemIdentifier == Tool.iconSize.identifier, let slider = item.view as? NSSlider {
-                    slider.minValue = model.current.view == "icon" ? 20 : 14
-                    slider.maxValue = model.current.view == "icon" ? 120 : 24
-                    if slider.doubleValue != model.iconSize { slider.doubleValue = model.iconSize }
+                    let minVal: Double = model.current.view == "icon" ? 24 : 14
+                    let maxVal: Double = model.current.view == "icon" ? 256 : 48
+                    if slider.minValue != minVal { slider.minValue = minVal }
+                    if slider.maxValue != maxVal { slider.maxValue = maxVal }
+                    let clamped = min(max(model.iconSize, minVal), maxVal)
+                    if slider.doubleValue != clamped { slider.doubleValue = clamped }
                 } else if item.itemIdentifier == Tool.undo.identifier {
                     item.toolTip = "\(model.undoStack.undoTitle) (⌘Z)"
                     item.isEnabled = model.undoStack.canUndo
@@ -105,13 +108,19 @@ struct WindowToolbar: NSViewRepresentable {
                 item = menu
             case .iconSize:
                 item = NSToolbarItem(itemIdentifier: identifier)
-                let slider = NSSlider(value: model?.iconSize ?? 18, minValue: 14, maxValue: 48,
-                                      target: self, action: #selector(changeIconSize(_:)))
+                let isIconView = model?.current.view == "icon"
+                let slider = NSSlider(
+                    value: model?.iconSize ?? 18,
+                    minValue: isIconView ? 24 : 14,
+                    maxValue: isIconView ? 256 : 48,
+                    target: self,
+                    action: #selector(changeIconSize(_:))
+                )
                 slider.controlSize = .small
                 slider.setAccessibilityLabel(label)
                 // 使用 constraints 代替废弃的 minSize/maxSize
                 slider.translatesAutoresizingMaskIntoConstraints = false
-                slider.widthAnchor.constraint(equalToConstant: 82).isActive = true
+                slider.widthAnchor.constraint(equalToConstant: 96).isActive = true
                 item.view = slider
                 item.menuFormRepresentation = makeMenuItem("视图选项", action: #selector(viewOptions))
             default:
@@ -190,6 +199,7 @@ struct WindowToolbar: NSViewRepresentable {
         @objc private func toggleDropStack() { model?.showDropStack.toggle(); model?.save() }
         @objc private func showActivityLog() { model?.showActivityLog = true }
         @objc private func analyzeDiskUsage() { model?.analyzeDiskUsage() }
+        @objc private func findDuplicates() { model?.findDuplicates() }
         @objc private func toggleSplitOrientation() { model?.toggleSplitOrientation() }
         @objc private func showWorkspacePresets() { model?.showWorkspacePresets = true }
         @objc private func refresh() { model?.reloadAll() }
@@ -230,6 +240,7 @@ extension WindowToolbar.Host: NSMenuDelegate {
             menu.addItem(makeMenuItem(L("克隆当前栏"), action: #selector(clonePane)))
             menu.addItem(.separator())
             menu.addItem(makeMenuItem(L("分析目录占用空间…"), action: #selector(analyzeDiskUsage)))
+            menu.addItem(makeMenuItem(L("查找重复文件…", "Find Duplicate Files…"), action: #selector(findDuplicates)))
             menu.addItem(makeMenuItem(L("工作区预设…"), action: #selector(showWorkspacePresets)))
             menu.addItem(makeMenuItem(model.showDropStack ? L("隐藏暂存篮") : L("显示暂存篮"), action: #selector(toggleDropStack)))
             menu.addItem(makeMenuItem(L("活动日志…"), action: #selector(showActivityLog)))
