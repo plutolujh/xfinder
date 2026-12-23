@@ -25,25 +25,49 @@ xfinder 是一个 macOS 文件管理工作台，产品目标是融合 Finder 的
 ```
 xfinder/
 ├── macos/
-│   ├── Package.swift              # SwiftPM 包定义
-│   ├── Info.plist                 # 应用清单
-│   ├── scripts/make-app.sh        # 打包脚本
-│   ├── Sources/XFinder/
-│   │   ├── XFinderApp.swift       # 应用入口、菜单命令
-│   │   ├── WorkspaceModel.swift   # 窗口级模型 + 目录栏模型
-│   │   ├── WorkspaceView.swift    # 主界面（最大的文件）
-│   │   ├── FileService.swift      # 文件系统操作层
-│   │   ├── WindowToolbar.swift    # NSToolbar 桥接
-│   │   ├── ViewOptions.swift      # 视图选项与标签编辑
-│   │   ├── DirectoryComparison.swift  # 目录比较
-│   │   ├── SpotlightTagQuery.swift    # Spotlight 标签查询
-│   │   └── UpdateChecker.swift       # GitHub 版本检查
-│   └── Tests/                     # 25 个测试方法（24 个可直接运行）
-├── book/                          # 本书
-└── docs/                          # 验收方案与 Finder 逆向笔记
+│   ├── Package.swift                 # SwiftPM 包定义（零第三方依赖）
+│   ├── Info.plist                    # 应用清单（中英双语本地化）
+│   ├── scripts/make-app.sh           # 打包与自签名脚本
+│   ├── Sources/XFinder/              # 33 个源文件，14,171 行
+│   │   ├── XFinderApp.swift          # 应用入口、菜单命令、快捷键
+│   │   ├── WorkspaceModel.swift      # 窗口级模型 + 目录栏模型
+│   │   ├── WorkspaceModel+Interactions.swift  # 拖放、打开方式、压缩解压
+│   │   ├── WorkspaceView.swift       # 主界面容器与全局键盘事件
+│   │   ├── PaneView.swift            # 目录栏、图标视图、标签页条
+│   │   ├── OutlineFileListView.swift # AppKit 虚拟化列表视图 (NSOutlineView)
+│   │   ├── ColumnBrowserView.swift   # Miller 分栏视图
+│   │   ├── GalleryBrowserView.swift  # 画廊预览视图
+│   │   ├── SidebarView.swift         # 原生侧边栏（收藏/分组/卷/标签）
+│   │   ├── PathBar.swift             # 面包屑路径栏与同级目录浮层
+│   │   ├── WorkspaceSheets.swift     # 检查器、冲突处理、快捷键指南
+│   │   ├── InspectorPreviewView.swift# 实时预览（代码/图片/PDFKit/AVKit）
+│   │   ├── DuplicateFinderSheet.swift# 三阶段重复文件扫描与清理
+│   │   ├── QuickFilter.swift         # 多维快捷过滤芯片
+│   │   ├── DiskUsageSheet.swift      # 目录空间占用分析器
+│   │   ├── ArchiveBrowserSheet.swift # 归档内部只读浏览与单文件提取
+│   │   ├── BatchRenameSheet.swift    # 批量重命名（正则/前后缀/编号）
+│   │   ├── DirectoryComparison.swift # 目录比较与双向同步
+│   │   ├── DropStack.swift           # 跨目录暂存篮
+│   │   ├── QuickOpenSheet.swift      # 模糊检索快速打开面板
+│   │   ├── ActivityLog.swift         # 操作活动日志
+│   │   ├── WorkspacePresets.swift    # 命名工作区预设
+│   │   ├── WorkspaceUndo.swift       # 撤销 / 重做操作栈
+│   │   ├── FileService.swift         # 文件系统操作层与领域模型
+│   │   ├── DirectoryWatcher.swift    # 目录变更监听
+│   │   ├── GitService.swift          # 实时 Git 仓库状态
+│   │   ├── SpotlightTagQuery.swift   # Spotlight 作用域与标签查询
+│   │   ├── ThumbnailCache.swift      # QuickLookThumbnailing 缓存
+│   │   ├── AppKitBridges.swift       # Quick Look 与 AppKit 桥接
+│   │   ├── WindowToolbar.swift       # NSToolbar 桥接
+│   │   ├── ViewOptions.swift         # 视图选项与 Finder 标签编辑
+│   │   ├── Localization.swift        # 中英双语实时切换
+│   │   └── UpdateChecker.swift       # GitHub Release 版本检查
+│   └── Tests/                        # 14 个测试文件，2,237 行
+├── book/                             # 本书
+└── docs/                             # 验收方案与 Finder 逆向笔记
 ```
 
-代码规模：生产代码 4,779 行 / 9 个文件，测试 817 行 / 7 个文件。
+代码规模：生产代码 **14,171 行 / 33 个文件**，测试 **2,237 行 / 14 个文件**（对应 `v0.6.2`）。
 
 ## 目录
 
@@ -105,11 +129,11 @@ xfinder/
 
 - macOS 13+（开发机为 macOS 27.2）
 - Swift 5.9 语言模式（工具链为 Swift 6.4.4 / Xcode 27.3）
-- SwiftUI + AppKit + QuickLookUI，无第三方依赖
+- SwiftUI + AppKit + QuickLookUI + QuickLookThumbnailing + PDFKit + AVKit + CryptoKit，无第三方依赖
 
 ## 关于代码引用
 
-所有 xfinder 代码引用都标注了 `文件路径:行号`。行号对应 commit `4e98f08`（v0.3.0）。如果你手上的仓库行号对不上，以文件内容为准 —— 行号会随提交漂移，内容不会。
+所有 xfinder 代码引用都标注了 `文件路径:行号`。行号已同步对齐到最新 commit `79fcd5f`（**v0.6.2**），并经脚本逐行核验。如果你在后续提交中发现轻微漂移，以文件内容与符号名为准。
 
 ## 许可
 

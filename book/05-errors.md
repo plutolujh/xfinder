@@ -33,7 +33,7 @@ Swift 错误不是 Java 的受检异常，也不是 C++ 的异常，更没有栈
 xfinder 的 `FileService.rename` 就是一个简单的抛错函数：
 
 ```swift
-// macos/Sources/XFinder/FileService.swift:742-753
+// macos/Sources/XFinder/FileService.swift:986-1009
 static func rename(_ url: URL, to name: String) throws -> URL {
     let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
     guard !trimmed.isEmpty, !trimmed.contains("/") else {
@@ -51,7 +51,7 @@ static func rename(_ url: URL, to name: String) throws -> URL {
 调用方 `WorkspaceModel.commitRename` 用 `do/catch` 包裹，失败时通过 `show()` 弹出 toast：
 
 ```swift
-// macos/Sources/XFinder/WorkspaceModel.swift:965-976
+// macos/Sources/XFinder/WorkspaceModel.swift:1756-1781
 func commitRename() {
     guard let url = current.renaming else { return }
     let name = current.renameText
@@ -81,7 +81,7 @@ xfinder 的 `FileService.transfer` 并不是 `rethrows`：它自己直接抛出 
 Swift 鼓励用枚举定义错误，并给错误案例加关联值，这样错误本身携带丰富的上下文信息。xfinder 的 `FileError` 是一个典型的类型化错误枚举：
 
 ```swift
-// macos/Sources/XFinder/FileService.swift:262-280
+// macos/Sources/XFinder/FileService.swift:365-385
 enum FileError: LocalizedError {
     case missing(String)
     case notDirectory(String)
@@ -119,7 +119,7 @@ enum FileError: LocalizedError {
 `LocalizedError` 是 Swift 标准库提供的协议，要求实现 `errorDescription` 返回一段人类可读的描述。xfinder 的 `FileError` 遵循它，所以 `error.localizedDescription` 能直接拿到中文提示，交给 UI 层显示。
 
 ```swift
-// macos/Sources/XFinder/FileService.swift:270-279
+// macos/Sources/XFinder/FileService.swift:374-384
 var errorDescription: String? {
     switch self {
     case .missing(let name): return "找不到 \(name)"
@@ -174,7 +174,7 @@ private enum UpdateCheckerError: LocalizedError {
 `catch` 后面可以跟模式，把错误关联值解构出来。xfinder 在传输时精确捕获 `FileError.conflict`：
 
 ```swift
-// macos/Sources/XFinder/WorkspaceModel.swift:828-854
+// macos/Sources/XFinder/WorkspaceModel.swift:1519-1545
 func transfer(op: TransferOp, sources: [URL], dest: URL, policy: ConflictPolicy = .ask) {
     guard !sources.isEmpty else { show("先选择文件"); return }
     guard transferLabel == nil else { show("此窗口已有传输任务"); return }
@@ -215,7 +215,7 @@ xfinder 的文件传输错误处理是一段完整的“错误作为值在 UI �
 `FileService.transfer` 遍历源文件，发现目标已有同名项目时，把冲突项收进 `collisions` 数组。如果策略是 `.ask` 且有冲突，就抛出 `FileError.conflict(collisions)`，并**不做任何文件写入**：
 
 ```swift
-// macos/Sources/XFinder/FileService.swift:672-676
+// macos/Sources/XFinder/FileService.swift:893-899
 if !names.insert(caseSensitive ? name : name.lowercased()).inserted || exists(target) {
     collisions.append(NameConflict(source: source, destination: target, isDirectory: isRegularDirectory(source) && isRegularDirectory(target)))
 }
@@ -228,7 +228,7 @@ if policy == .ask, !collisions.isEmpty { throw FileError.conflict(collisions) }
 `transfer` 是同步抛出函数，被包在 `FileService.transferInBackground` 里，通过 `ioQueue` 异步执行，再用 `withCheckedThrowingContinuation` 把结果转成 `async throws`：
 
 ```swift
-// macos/Sources/XFinder/FileService.swift:628-634
+// macos/Sources/XFinder/FileService.swift:815-821
 static func transferInBackground(op: TransferOp, sources: [URL], dest: URL, policy: ConflictPolicy) async throws -> Bool {
     try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Bool, Error>) in
         ioQueue.async {
@@ -243,7 +243,7 @@ static func transferInBackground(op: TransferOp, sources: [URL], dest: URL, poli
 **第三步：WorkspaceModel 捕获 `FileError.conflict`，构造冲突请求。**
 
 ```swift
-// macos/Sources/XFinder/WorkspaceModel.swift:845-847
+// macos/Sources/XFinder/WorkspaceModel.swift:1593-1596
 } catch FileError.conflict(let items) {
     conflict = ConflictRequest(op: op, sources: sources, dest: dest, items: items)
     return
@@ -253,7 +253,7 @@ static func transferInBackground(op: TransferOp, sources: [URL], dest: URL, poli
 `ConflictRequest` 保存了操作类型、源文件、目标目录和冲突项列表：
 
 ```swift
-// macos/Sources/XFinder/WorkspaceModel.swift:1135-1141
+// macos/Sources/XFinder/WorkspaceModel.swift:2125-2131
 struct ConflictRequest: Identifiable {
     let id = UUID()
     let op: TransferOp
@@ -268,14 +268,14 @@ struct ConflictRequest: Identifiable {
 `WorkspaceView` 绑定 `.sheet(item: $model.conflict)`：
 
 ```swift
-// macos/Sources/XFinder/WorkspaceView.swift:58
+// macos/Sources/XFinder/WorkspaceView.swift:73
 .sheet(item: $model.conflict) { ConflictSheet(request: $0) }
 ```
 
 `ConflictSheet` 列出每个冲突项，并提供“替换、跳过、保留两者、合并文件夹、取消”五个按钮：
 
 ```swift
-// macos/Sources/XFinder/WorkspaceView.swift:1776-1806
+// macos/Sources/XFinder/WorkspaceSheets.swift:402-430
 struct ConflictSheet: View {
     let request: ConflictRequest
     @EnvironmentObject private var model: WorkspaceModel
@@ -312,7 +312,7 @@ struct ConflictSheet: View {
 用户点“替换”，`apply(.replace)` 被调用，`model.conflict = nil` 关闭面板，接着调用 `model.transfer(op:sources:dest:policy: .replace)`。此时 `FileService.transfer` 里 `policy == .ask` 为假，不会再抛 `conflict`，而是按替换策略直接执行：
 
 ```swift
-// macos/Sources/XFinder/FileService.swift:683-685
+// macos/Sources/XFinder/FileService.swift:911-913
 switch policy {
 case .ask:
     throw FileError.conflict([NameConflict(source: source, destination: target, isDirectory: ...)])
@@ -336,7 +336,7 @@ Swift 标准库提供了 `Result<Success, Failure>` 枚举，有两个案例：`
 xfinder 并不大量使用 `Result`，主流是 `throws` + `do/catch`。但有一处显式用例在 `TagsSheet.apply()`：
 
 ```swift
-// macos/Sources/XFinder/ViewOptions.swift:105-131
+// macos/Sources/XFinder/ViewOptions.swift:166-185
 Task {
     let result = await Task.detached(priority: .utility) {
         Result {
@@ -370,7 +370,7 @@ Task {
 `DirectoryComparison` 也有类似模式，使用 `withTaskCancellationHandler` 获取 `task.result`：
 
 ```swift
-// macos/Sources/XFinder/DirectoryComparison.swift:119-127
+// macos/Sources/XFinder/DirectoryComparison.swift:302-310
 let result = await withTaskCancellationHandler(operation: { await task.result }, onCancel: { task.cancel() })
 ...
 switch result {
@@ -401,7 +401,7 @@ case .failure(let error):
 xfinder 在 UI 层统一用 `model.show(_:)` 弹出 toast 提示错误：
 
 ```swift
-// macos/Sources/XFinder/WorkspaceModel.swift:849
+// macos/Sources/XFinder/WorkspaceModel.swift:1514
 show(error.localizedDescription)
 ```
 
@@ -442,10 +442,10 @@ do {
 
 ## 练习
 
-1. 在 `macos/Sources/XFinder/FileService.swift:262-280` 中，给 `FileError` 增加一个 `case cancelled`（无关联值），并为它添加 `errorDescription` 返回“操作已取消”，在 `WorkspaceModel.transfer` 中捕获并显示。
-2. 阅读 `macos/Sources/XFinder/FileService.swift:652-726` 的 `transfer` 函数，找出所有 `throw` 语句（共 5 处），并说明每种情况下对应的用户提示应该是什么。
-3. 在 `macos/Sources/XFinder/ViewOptions.swift:105-131` 中，把 `Result { ... }` 改成 `do/catch`，观察代码行数和可读性的变化，解释为什么 `Result` 在这里更合适。
+1. 在 `macos/Sources/XFinder/FileService.swift:365-385` 中，给 `FileError` 增加一个 `case cancelled`（无关联值），并为它添加 `errorDescription` 返回“操作已取消”，在 `WorkspaceModel.transfer` 中捕获并显示。
+2. 阅读 `macos/Sources/XFinder/FileService.swift:860-934` 的 `transfer` 函数，找出所有 `throw` 语句（共 5 处），并说明每种情况下对应的用户提示应该是什么。
+3. 在 `macos/Sources/XFinder/ViewOptions.swift:166-185` 中，把 `Result { ... }` 改成 `do/catch`，观察代码行数和可读性的变化，解释为什么 `Result` 在这里更合适。
 4. 在 `macos/Sources/XFinder/UpdateChecker.swift:18-27` 中，把 `throw UpdateCheckerError.invalidResponse` 改成抛出字符串错误 `throw URLError(.badServerResponse)`，比较两种做法在 `catch` 时的类型安全差异。
-5. 在 `macos/Sources/XFinder/WorkspaceModel.swift:845-847` 中，把 `catch FileError.conflict(let items)` 改成 `catch` 兜底并打印 `error`，运行后触发同名冲突，观察 UI 是否仍弹出冲突面板，说明模式匹配捕获的必要性。
+5. 在 `macos/Sources/XFinder/WorkspaceModel.swift:1593-1596` 中，把 `catch FileError.conflict(let items)` 改成 `catch` 兜底并打印 `error`，运行后触发同名冲突，观察 UI 是否仍弹出冲突面板，说明模式匹配捕获的必要性。
 
 下一章 → `06-concurrency.md`

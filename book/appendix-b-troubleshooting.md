@@ -75,7 +75,7 @@ var body: some View {
 }
 ```
 
-**xfinder 里的例子**：`WorkspaceView.body`（WorkspaceView.swift:11-35）里有 `if model.showSidebar { SidebarView() }`，SwiftUI 的 `ViewBuilder` 自动把它包成 `_ConditionalContent`，所以能编译。
+**xfinder 里的例子**：`WorkspaceView.body`（WorkspaceView.swift:10-49）里有 `if model.showSidebar { SidebarView() }`，SwiftUI 的 `ViewBuilder` 自动把它包成 `_ConditionalContent`，所以能编译。
 
 ### `'xxx' is inaccessible due to 'private' protection level`
 
@@ -119,7 +119,7 @@ final class ViewModel { }
 final class PreviewView: NSView, @preconcurrency QLPreviewPanelDataSource { }
 ```
 
-**xfinder 里的例子**：`PreviewPanelView`（WorkspaceView.swift:188）用了 `@preconcurrency`。
+**xfinder 里的例子**：`PreviewPanelView`（AppKitBridges.swift:52）用了 `@preconcurrency`。
 
 ### `Cannot find 'xxx' in scope`（找不到方法）
 
@@ -228,7 +228,7 @@ for item in items {
 }
 ```
 
-**xfinder 里的做法**：`FileService.list` 每 256 项检查一次（FileService.swift:482）。
+**xfinder 里的做法**：`FileService.list` 每 256 项检查一次（FileService.swift:625）。
 
 **注意**：`Task.detached` 里的闭包必须**显式**检查取消——取消不会自动传播到 detached task 内部。
 
@@ -293,7 +293,7 @@ self.data = result        // 已在主 actor
 
 **原因**：`.commands { }` 注册在 `Scene` 上，但 `Commands` 结构体里的 `if let model` 守卫不成立。
 
-**xfinder 里的例子**：`XFinderCommands` 用 `@FocusedObject private var model: WorkspaceModel?`，需要窗口通过 `.focusedSceneObject(model)` 注册（XFinderApp.swift:25）。
+**xfinder 里的例子**：`XFinderCommands` 用 `@FocusedObject private var model: WorkspaceModel?`，需要窗口通过 `.focusedSceneObject(model)` 注册（XFinderApp.swift:26）。
 
 ### 快捷键不生效
 
@@ -308,7 +308,7 @@ self.data = result        // 已在主 actor
 **排查**：
 1. `UserDefaults.standard` 的 key 写对了吗？
 2. 值类型是 `Codable` 吗？（需要 JSON 编解码）
-3. `guard initialized else { return }` 把保存挡掉了吗？（xfinder 的 `save()` 有这个守卫，见 WorkspaceModel.swift:1090）
+3. `guard initialized else { return }` 把保存挡掉了吗？（xfinder 的 `save()` 有这个守卫，见 WorkspaceModel.swift:2055）
 
 ---
 
@@ -368,7 +368,7 @@ xfinder.app/
 | 保存卡顿 | 每帧 JSON 编码 | Time Profiler，看 `JSONEncoder.encode` |
 | 电量高 | 任务没取消 | Instruments 的 CPU Usage，看后台线程 |
 
-**xfinder 的 `save()` 风暴**：拖动列宽时每帧 JSON 编码整个布局（WorkspaceModel.swift:51-55 → 1089-1113）。用 Time Profiler 能直接看到 `JSONEncoder.encode` 占据大量 CPU。
+**xfinder 的 `save()` 风暴**：拖动列宽时每帧 JSON 编码整个布局（WorkspaceModel.swift:42-46 → 1089-1113）。用 Time Profiler 能直接看到 `JSONEncoder.encode` 占据大量 CPU。
 
 ---
 

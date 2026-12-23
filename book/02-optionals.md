@@ -13,7 +13,7 @@ private var lastClickedURL: URL?
 private var sortTask: Task<([FileEntry], [URL: Int]), Never>?
 ```
 
-`macos/Sources/XFinder/WorkspaceModel.swift:41,56,60,63,71`
+`macos/Sources/XFinder/WorkspaceModel.swift:73,56,60,63,71`
 
 不处理好 `Optional`，你连 xfinder 的第一个按钮都点不动；处理好了，编译器会替你扫清绝大多数「空指针」类崩溃。本章讲清楚 `Optional` 是怎么设计的，以及怎么不写成痛点。
 
@@ -65,7 +65,7 @@ let size = entry.size                            // Int64，绝对不会为 nil
 let targetPath = entry.targetPath                // String? —— 只有符号链接/别名才有
 ```
 
-`macos/Sources/XFinder/FileService.swift:584-590`（`displayName`）和 `macos/Sources/XFinder/FileService.swift:18-30`（`FileEntry.targetPath`）
+`macos/Sources/XFinder/FileService.swift:771-776`（`displayName`）和 `macos/Sources/XFinder/FileService.swift:42-57`（`FileEntry.targetPath`）
 
 编译器强迫你处理 `targetPath: String?` 的「没有值」情况。这不是啰嗦，这是**把运行时的空指针崩溃，提前到编译期变成类型错误**。
 
@@ -96,7 +96,7 @@ func updateSidebarFavorite(_ favorite: SidebarFavorite) {
 }
 ```
 
-`macos/Sources/XFinder/WorkspaceModel.swift:525-530`
+`macos/Sources/XFinder/WorkspaceModel.swift:1020-1025`
 
 `guard let` 的关键规则：`else` 分支**必须**退出当前作用域（`return`、`break`、`continue`、`throw`、`fatalError`）。离开 `guard` 之后，`index` 在后面的代码里就是**非可选的** `Int` 了，不用再 `!`。
 
@@ -117,7 +117,7 @@ func openTerminal(at url: URL) {
 }
 ```
 
-`macos/Sources/XFinder/WorkspaceView.swift:1867-1873`
+`macos/Sources/XFinder/WorkspaceModel+Interactions.swift:211-221`
 
 这里 `NSAppleScript(source:)` 返回 `NSAppleScript?`（构造可能失败），所以用 `?.` 可选链调用方法；`error` 是 `NSDictionary?`，用 `if error != nil` 判断。
 
@@ -130,7 +130,7 @@ func addPane(at url: URL? = nil) {
 }
 ```
 
-`macos/Sources/XFinder/WorkspaceModel.swift:1029`
+`macos/Sources/XFinder/WorkspaceModel.swift:1990`
 
 `url ?? current.url` 的意思是：「如果 `url` 不是 nil，用它；否则用 `current.url`」。结果是非可选的 `URL`。
 
@@ -142,7 +142,7 @@ let view = UserDefaults.standard.string(forKey: "xfinder.defaultView") ?? "list"
 pane.iconSize = item.iconSize ?? (item.view == "icon" ? max(20, saved.iconSize) : saved.iconSize)
 ```
 
-`macos/Sources/XFinder/WorkspaceModel.swift:83`、`:749`
+`macos/Sources/XFinder/WorkspaceModel.swift:156`、`:749`
 
 `??` 右侧的值只在左侧为 nil 时才会求值（短路求值），所以放一些稍微贵的计算是安全的。
 
@@ -160,7 +160,7 @@ case .recents:
 }
 ```
 
-`macos/Sources/XFinder/WorkspaceView.swift:336-352`
+`macos/Sources/XFinder/SidebarView.swift:105-128`
 
 这里的 `let group` 是解构枚举关联值，本质也是一种「从可选/关联值里取值」的模式匹配。
 
@@ -183,7 +183,7 @@ guard let editor = field.currentEditor() else { ... }
 NSAppleScript(source: source)?.executeAndReturnError(&error)
 ```
 
-`macos/Sources/XFinder/WorkspaceView.swift:1867`
+`macos/Sources/XFinder/WorkspaceModel+Interactions.swift:211`
 
 如果 `NSAppleScript(source:)` 构造失败，整条链什么都不做，`error` 不会被赋值。
 
@@ -203,7 +203,7 @@ guard readSize == size,
 return names
 ```
 
-`macos/Sources/XFinder/FileService.swift:400-413`
+`macos/Sources/XFinder/FileService.swift:523-536`
 
 注意 `try?` 的用法：`PropertyListSerialization.propertyList(from:format:)` 是 throwing 的，`try?` 把「抛错」变成「返回 nil」，配合 `as? [String]` 再过滤一次类型。这把一个可能抛异常的调用，变成了一个普通的可选值判断。
 
@@ -233,7 +233,7 @@ private static let latestReleaseURL = URL(
 let repositoryURL = URL(string: "https://github.com/plutolujh/xfinder")!
 ```
 
-`macos/Sources/XFinder/XFinderApp.swift:156`
+`macos/Sources/XFinder/XFinderApp.swift:249`
 
 这里的 `!` 意味着：「我知道这个字符串是合法 URL，如果它不是，请立即崩溃。」在开发时这没问题——字符串是写死的；但如果以后这个 URL 变成用户输入，`!` 就是定时炸弹。
 
@@ -281,7 +281,7 @@ return urls.compactMap { url in
 }
 ```
 
-`macos/Sources/XFinder/FileService.swift:305-314`
+`macos/Sources/XFinder/FileService.swift:410-419`
 
 这里 `try?` 把可能抛错的 `resourceValues` 变成可选，`compactMap` 过滤掉读不到资源值的卷。这是一个非常地道的 Swift 模式：**先把异常变成可选，再过滤掉可选，最后得到干净的数组**。
 
@@ -303,7 +303,7 @@ return urls.compactMap { url in
 sectionOrder = try container.decodeIfPresent([SidebarSection].self, forKey: .sectionOrder) ?? []
 ```
 
-`macos/Sources/XFinder/FileService.swift:167`
+`macos/Sources/XFinder/FileService.swift:227`
 
 这种「外部可选、内部非可选」的模式，是数据格式演进的标准做法。解码时允许缺失，解码后模型里就是一个确定的值，后续代码不用再处理 nil。
 

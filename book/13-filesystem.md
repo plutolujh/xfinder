@@ -26,7 +26,7 @@
 `FileService` 是一个 `enum`（不能实例化），里面全是 `static` 函数：
 
 ```swift
-// macos/Sources/XFinder/FileService.swift:282
+// macos/Sources/XFinder/FileService.swift:387
 enum FileService {
     static let fm = FileManager.default
     static var home: URL { fm.homeDirectoryForCurrentUser }
@@ -78,7 +78,7 @@ enum FileService {
 
 ## 13.2 目录读取：list 与 makeEntry
 
-`FileService.list` 是读取目录的核心函数（macos/Sources/XFinder/FileService.swift:467-512）：
+`FileService.list` 是读取目录的核心函数（macos/Sources/XFinder/FileService.swift:602-647）：
 
 ```swift
 static func list(_ url: URL) throws -> [FileEntry] {
@@ -135,7 +135,7 @@ static func list(_ url: URL) throws -> [FileEntry] {
 
 ## 13.3 文件传输：transfer 与 5 种冲突策略
 
-`FileService.transfer` 是 xfinder 最复杂的函数（macos/Sources/XFinder/FileService.swift:652-726），支持复制和移动，以及 5 种冲突处理策略：
+`FileService.transfer` 是 xfinder 最复杂的函数（macos/Sources/XFinder/FileService.swift:860-934），支持复制和移动，以及 5 种冲突处理策略：
 
 | 策略 | 含义 |
 |---|---|
@@ -225,7 +225,7 @@ for source in sources {
 
 ## 13.4 重命名：rename 与 case-insensitive 卷的局限
 
-`FileService.rename`（macos/Sources/XFinder/FileService.swift:742-753）：
+`FileService.rename`（macos/Sources/XFinder/FileService.swift:986-1009）：
 
 ```swift
 static func rename(_ url: URL, to name: String) throws -> URL {
@@ -255,7 +255,7 @@ Finder 允许 case-only 重命名，xfinder 不允许，这是一个可用性缺
 
 ## 13.5 废弃：trash 的非原子性
 
-`FileService.trash`（macos/Sources/XFinder/FileService.swift:755-759）：
+`FileService.trash`（macos/Sources/XFinder/FileService.swift:1011-1015）：
 
 ```swift
 static func trash(_ urls: [URL]) throws {
@@ -273,7 +273,7 @@ static func trash(_ urls: [URL]) throws {
 
 ## 13.6 路径输入：pathInput 的 `#` / `?` / `%20` 问题
 
-`FileService.pathInput`（macos/Sources/XFinder/FileService.swift:551-562）处理用户在路径栏粘贴的路径：
+`FileService.pathInput`（macos/Sources/XFinder/FileService.swift:738-749）处理用户在路径栏粘贴的路径：
 
 ```swift
 private static func pathInput(_ raw: String) -> String {
@@ -330,7 +330,7 @@ private static func pathInput(_ raw: String) -> String {
 
 ## 练习
 
-1. **识别 transfer 的 throw 点**：在 `macos/Sources/XFinder/FileService.swift:652-726` 的 `transfer` 函数里，找出所有 5 处 `throw` 语句，并说明每种情况下对应的用户提示应该是什么。
+1. **识别 transfer 的 throw 点**：在 `macos/Sources/XFinder/FileService.swift:860-934` 的 `transfer` 函数里，找出所有 5 处 `throw` 语句，并说明每种情况下对应的用户提示应该是什么。
 
 2. **修复 case-only 重命名**：在 `FileService.rename` 里，把 `fm.fileExists(atPath: dest.path)` 改成大小写不敏感的检查：在 case-insensitive 卷上，用 `resolvingSymlinksInPath().path` 比较，只有当路径指向不同文件时才报冲突。
 

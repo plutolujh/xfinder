@@ -75,7 +75,7 @@ Swift 并发要求，**跨 `Task` / `actor` 边界传递的值必须是 `Sendabl
 `FileEntry` 是 Sendable 的，所以可以放进 `Task.detached` 里传递：
 
 ```swift
-// macos/Sources/XFinder/FileService.swift:18-30
+// macos/Sources/XFinder/FileService.swift:42-57
 struct FileEntry: Identifiable, Hashable, Sendable {
     let url: URL
     let name: String
@@ -144,7 +144,7 @@ final class WorkspaceModel: ObservableObject {
 ### `nonisolated` 静态函数
 
 ```swift
-// macos/Sources/XFinder/FileService.swift:28
+// macos/Sources/XFinder/FileService.swift:42
 fileprivate enum FileService {
     static let fm = FileManager.default
     
@@ -180,7 +180,7 @@ xfinder 未大量使用这个特性，因为它的设计已经把「主 Actor �
 `@MainActor` 类的 `deinit` 是**非隔离（nonisolated）**的，这是一个容易被忽略的细节。
 
 ```swift
-// macos/Sources/XFinder/WorkspaceModel.swift:265-270
+// macos/Sources/XFinder/WorkspaceModel.swift:696-705
 deinit {
     readTask?.cancel()
     searchTask?.cancel()

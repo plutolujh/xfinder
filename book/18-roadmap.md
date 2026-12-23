@@ -47,7 +47,7 @@
 
 关键动作：
 1. **选一个你自己会用的需求**。不要选「又一个 todo app」，选一个你每天真的想用的东西。动机决定你能不能坚持到发布。
-2. **用 SwiftUI + SwiftPM 起步**，参考 xfinder 的 `Package.swift` 结构（macos/Package.swift:1-22）：
+2. **用 SwiftUI + SwiftPM 起步**，参考 xfinder 的 `Package.swift` 结构（macos/Package.swift:1-25）：
    ```swift
    // swift-tools-version: 5.9
    import PackageDescription

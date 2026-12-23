@@ -51,7 +51,7 @@ let listing = try await FileService.list(url)
 // ...（此时主线程还在响应点击、绘制 UI）
 ```
 
-`macos/Sources/XFinder/FileService.swift:730`（`transfer`）和 `WorkspaceModel.swift:217`（`reload`）。
+`macos/Sources/XFinder/FileService.swift:974`（`transfer`）和 `WorkspaceModel.swift:387`（`reload`）。
 
 ### `Task`：结构化并发的容器
 
@@ -77,7 +77,7 @@ readTask = Task.detached(priority: .userInitiated) {
 }
 ```
 
-`macos/Sources/XFinder/WorkspaceModel.swift:69`。
+`macos/Sources/XFinder/WorkspaceModel.swift:128`。
 
 Task 的关键属性：
 - `task.isCancelled`：检查任务是否被取消
@@ -149,7 +149,7 @@ static func transferInBackground(
 }
 ```
 
-`macos/Sources/XFinder/FileService.swift:628-634`。
+`macos/Sources/XFinder/FileService.swift:815-821`。
 
 闭包 `{ continuation in ... }` 被 `ioQueue.async` 捕获并在后台线程执行，它是逃逸的。
 
@@ -187,7 +187,7 @@ readTask = Task.detached(priority: .userInitiated) {
 }
 ```
 
-`macos/Sources/XFinder/WorkspaceModel.swift:130-141`。
+`macos/Sources/XFinder/WorkspaceModel.swift:387-398`。
 
 ### `weak` vs `unowned`
 
@@ -218,7 +218,7 @@ Swift 的任务取消是**协作式**的：你需要在代码里主动检查 `Ta
 ```swift
 FileService.filtered entries检查：
 ```swift
-// macos/Sources/XFinder/WorkspaceModel.swift:198-205
+// macos/Sources/XFinder/WorkspaceModel.swift:469-477
 func filtered(_ entries: [FileEntry], predicate: (FileEntry) -> Bool) -> [FileEntry] {
     var visible: [FileEntry] = []
     for entry in entries {
@@ -232,7 +232,7 @@ func filtered(_ entries: [FileEntry], predicate: (FileEntry) -> Bool) -> [FileEn
 `FileService.list` 每 256 条记录检查一次：
 
 ```swift
-// macos/Sources/XFinder/FileService.swift:482
+// macos/Sources/XFinder/FileService.swift:625
 try Task.checkCancellation()  // 每 256 个文件检查一次
 ```
 
@@ -241,7 +241,7 @@ try Task.checkCancellation()  // 每 256 个文件检查一次
 `C1`（在原始报告中标记）：`sortTask` 不检查取消。
 
 ```swift
-// macos/Sources/XFinder/WorkspaceModel.swift:130-140
+// macos/Sources/XFinder/WorkspaceModel.swift:387-397
 let task = Task.detached(priority: .userInitiated) {
     Self.ordered(source, foldersFirst: foldersFirst, key: key, ascending: ascending)
     // ...（全量排序，不检查取消）
@@ -251,7 +251,7 @@ let task = Task.detached(priority: .userInitiated) {
 `SortEntries` 里确实有取消检查：
 
 ```swift
-// macos/Sources/XFinder/WorkspaceModel.swift:136
+// macos/Sources/XFinder/WorkspaceModel.swift:393
 guard sortTask?.isCancelled ?? true else { return }
 ```
 
@@ -276,7 +276,7 @@ func search() {
 }
 ```
 
-`macos/Sources/XFinder/WorkspaceModel.swift:245-257`。
+`macos/Sources/XFinder/WorkspaceModel.swift:673-688`。
 
  guard `self.filter == query` 是防止旧搜索结果覆盖新搜索的弱链，`searchTask?.cancel()` 才是真正的取消请求。更健壮的做法是用 monotonic `tagSearchID UUID`（`openTag` 的模式），见第 7 章。
 
@@ -314,12 +314,12 @@ do {
 }
 ```
 
-`macos/Sources/XFinder/WorkspaceModel.swift:836-850`。
+`macos/Sources/XFinder/WorkspaceModel.swift:1549-1563`。
 
 ### `nonisolated`（xfinder 的设计选择）
 
 ```swift
-// macos/Sources/XFinder/FileService.swift:28
+// macos/Sources/XFinder/FileService.swift:42
 // FileService 是一个纯静态函数的 namespace，故意非 actor 孤立
 // 这样它可以在 Task.detached 中被任何 actor 调用，无需跨 actor 边界的 await
 ```
@@ -346,7 +346,7 @@ do {
 | `sortTask` | `:71` | `sortEntries()` | detached（≥500） |
 | `filterTask` | `:72` | `filtered()` | detached（≥500） |
 
-`macos/Sources/XFinder/WorkspaceModel.swift:69-72`。
+`macos/Sources/XFinder/WorkspaceModel.swift:128-131`。
 
 ### `readTask`：目录列表 + 免费空间
 
@@ -379,7 +379,7 @@ Task { [weak self] in
 }
 ```
 
-`macos/Sources/XFinder/WorkspaceModel.swift:212-243`。
+`macos/Sources/XFinder/WorkspaceModel.swift:499-530`。
 
 - 外层 `Task.detached`：在后台读取文件系统（耗时操作）。
 - 内层 `Task { [weak self] }`：切回主 Actor，更新 `@Published` 属性。
@@ -401,7 +401,7 @@ func search() {
 }
 ```
 
-`macos/Sources/XFinder/WorkspaceModel.swift:245-257`。
+`macos/Sources/XFinder/WorkspaceModel.swift:673-688`。
 
 - `searchTask?.cancel()`：先取消旧搜索任务。
 - `FileService.search`：在后台递归搜索，最多 4000 个文件或 200 个命中。
@@ -438,7 +438,7 @@ private func sortEntries() {
 }
 ```
 
-`macos/Sources/XFinder/WorkspaceModel.swift:117-141`。
+`macos/Sources/XFinder/WorkspaceModel.swift:374-398`。
 
 **已知问题（C1）**：`ordered` 内部的 `sorted { }` 不检查 `Task.isCancelled`。快速切换排序键会队列 N 个 full sort，CPU 浪费。对比 `filtered`（:189-205）会在每 256 条记录检查一次 `Task.isCancelled`。
 
@@ -464,7 +464,7 @@ nonisolated private static func filtered(
 }
 ```
 
-`macos/Sources/XFinder/WorkspaceModel.swift:189-205`。
+`macos/Sources/XFinder/WorkspaceModel.swift:458-477`。
 
 `filtered` 方法会在每 256 条记录检查 `Task.isCancelled`。但 `sortEntries` 读取 `searchHits ?? entries` 时，如果 `searchHits` 在 detached task 完成前变化，closure 可能持有旧数据——不过 `sortEntries` 里有 `sortTask?.cancel()` 处理，所以算是 OK。
 
@@ -475,7 +475,7 @@ nonisolated private static func filtered(
 xfinder 里的 `FileService` 是典型的 `nonisolated` 用法：
 
 ```swift
-// macos/Sources/XFinder/FileService.swift:282
+// macos/Sources/XFinder/FileService.swift:387
 enum FileService {
     static let fm = FileManager.default
     

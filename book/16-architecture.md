@@ -64,7 +64,7 @@ xfinder 的架构非常克制，只有三层：
 ### 2. 非 Actor 隔离的纯服务
 
 ```swift
-// macos/Sources/XFinder/FileService.swift:282
+// macos/Sources/XFinder/FileService.swift:387
 fileprivate enum FileService {
     static let fm = FileManager.default
     static func list(_ url: URL) throws -> [FileEntry] { ... }
@@ -110,7 +110,7 @@ SwiftUI 负责界面描述，AppKit 只在 SwiftUI 没有对应物时出现（Ab
 
 ### 技术债 1：`PaneModel` 的粗粒度失效（高优先级）
 
-`PaneModel` 有 25+ 个 `@Published` 属性，`FileRow` 只用其中 6 个，却会因任一属性变化重渲染。**加上 `attach(_:)` 里手动 `objectWillChange.send()`（WorkspaceModel.swift:769），等于全树刷新。**
+`PaneModel` 有 25+ 个 `@Published` 属性，`FileRow` 只用其中 6 个，却会因任一属性变化重渲染。**加上 `attach(_:)` 里手动 `objectWillChange.send()`（WorkspaceModel.swift:933），等于全树刷新。**
 
 **重构方向**：
 - 短期：把 `renaming` / `renameText` / `searchHits` 拆成独立的小 `ObservableObject`，让 `FileRow` 只观察它需要的。

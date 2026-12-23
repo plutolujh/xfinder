@@ -26,14 +26,14 @@
 xfinder 有一个核心性能决策：**500 个文件以下同步处理，500 个及以上异步处理**。这个阈值出现在两个地方：
 
 ```swift
-// macos/Sources/XFinder/WorkspaceModel.swift:125
+// macos/Sources/XFinder/WorkspaceModel.swift:382
 if source.count < 500 {
     (sorted, rowIndices) = Self.ordered(source, foldersFirst: foldersFirst, key: key, ascending: ascending)
     filterEntries()
     return
 }
 
-// macos/Sources/XFinder/WorkspaceModel.swift:173
+// macos/Sources/XFinder/WorkspaceModel.swift:382
 if source.count < 500 {
     visible = Self.filtered(source, query: query, showHidden: showHidden, isSearch: isSearch)
     return
@@ -73,7 +73,7 @@ if source.count < Self.asyncThreshold { ... }
 | `sortTask` | `:71` | `sortEntries()` | `.userInitiated` | ≥500 |
 | `filterTask` | `:72` | `filtered()` | `.userInitiated` | ≥500 |
 
-`macos/Sources/XFinder/WorkspaceModel.swift:69-72`。
+`macos/Sources/XFinder/WorkspaceModel.swift:128-131`。
 
 ### readTask：目录读取
 
@@ -95,7 +95,7 @@ if source.count < Self.asyncThreshold { ... }
 
 ## 8.3 LazyVGrid / List：懒加载避免万级数据卡死
 
-xfinder 同一个窗口里既用 `List`，又用 `LazyVGrid`（WorkspaceView.swift:1035 和 1049）：
+xfinder 同一个窗口里既用 `List`，又用 `LazyVGrid`（OutlineFileListView.swift:5 和 1049）：
 
 ```swift
 // 列表视图
@@ -140,14 +140,14 @@ LazyVGrid(columns: [GridItem(.adaptive(minimum: max(80, pane.iconSize + 34)))], 
 `WorkspaceModel` 的几个列宽和显示属性都在 `didSet` 里调用 `onLocationChange?()`：
 
 ```swift
-// macos/Sources/XFinder/WorkspaceModel.swift:51-55
+// macos/Sources/XFinder/WorkspaceModel.swift:42-46
 @Published var iconSize: Double { didSet { onLocationChange?() } }
 @Published var compactRows: Bool { didSet { onLocationChange?() } }
 @Published var dateColumnWidth: Double = 85 { didSet { onLocationChange?() } }
 @Published var sizeColumnWidth: Double = 52 { didSet { onLocationChange?() } }
 ```
 
-`onLocationChange` 最终调用 `save()`（WorkspaceModel.swift:768-771），而 `save()` 会把整个工作区布局编码成 JSON（WorkspaceModel.swift:1089-1113）：
+`onLocationChange` 最终调用 `save()`（WorkspaceModel.swift:1343-1346），而 `save()` 会把整个工作区布局编码成 JSON（WorkspaceModel.swift:2064-2100）：
 
 ```swift
 func save() {
@@ -199,9 +199,9 @@ private func saveThrottled() {
 
 `ObservableObject` + `@Published` 是粗粒度的：一个属性变了，所有观察该对象的视图都会重新求值。
 
-`PaneModel` 有二十多个 `@Published` 属性，但 `FileRow` 只用其中几个（`renaming`、`renameText`、`searchHits`、`dateColumnWidth`、`sizeColumnWidth`、`compactRows`）。因为 `FileRow` 绑定的是整个 `pane` 对象（WorkspaceView.swift:1205），`PaneModel` 中**任一**一个 `@Published` 属性变化，都会导致 `FileRow` 所在的整个列表子树重新求值。
+`PaneModel` 有二十多个 `@Published` 属性，但 `FileRow` 只用其中几个（`renaming`、`renameText`、`searchHits`、`dateColumnWidth`、`sizeColumnWidth`、`compactRows`）。因为 `FileRow` 绑定的是整个 `pane` 对象（ColumnBrowserView.swift:14），`PaneModel` 中**任一**一个 `@Published` 属性变化，都会导致 `FileRow` 所在的整个列表子树重新求值。
 
-更糟的是，`attach(_:)` 里手动调用 `objectWillChange.send()`（WorkspaceModel.swift:769），这是一键全树失效：
+更糟的是，`attach(_:)` 里手动调用 `objectWillChange.send()`（WorkspaceModel.swift:933），这是一键全树失效：
 
 ```swift
 private func attach(_ pane: PaneModel) {
@@ -217,7 +217,7 @@ private func attach(_ pane: PaneModel) {
 
 ### 三跳级联
 
-`entries didSet → sortEntries() → filterEntries()` 是一次三跳 `@Published` 级联（WorkspaceModel.swift:31, 127, 139, 162, 169, 174, 184）：
+`entries didSet → sortEntries() → filterEntries()` 是一次三跳 `@Published` 级联（WorkspaceModel.swift:61, 127, 139, 162, 169, 174, 184）：
 
 1. `entries` 赋值 → `didSet` 触发 `sortEntries()` → `objectWillChange` 发送
 2. `sortEntries()` 完成 → 调用 `filterEntries()` → 给 `visible` 赋值 → `objectWillChange` 再次发送
@@ -228,7 +228,7 @@ private func attach(_ pane: PaneModel) {
 
 ## 8.6 loading 竞态：空状态闪烁
 
-`reload()` 在异步任务完成前就把 `loading` 设为 `false`（WorkspaceModel.swift:227）：
+`reload()` 在异步任务完成前就把 `loading` 设为 `false`（WorkspaceModel.swift:534）：
 
 ```swift
 Task { [weak self] in
@@ -244,7 +244,7 @@ Task { [weak self] in
 }
 ```
 
-`self.loading = false` 在 `self.entries = contents.entries` 之前。因为 `entries` 的赋值会触发 `sortEntries()` → `filterEntries()` → 设置 `visible`，这整个链条是异步完成的。在 `loading` 已经为 `false` 而 `visible` 还为空的窗口期，界面会按空状态渲染（WorkspaceView.swift:958-966）：
+`self.loading = false` 在 `self.entries = contents.entries` 之前。因为 `entries` 的赋值会触发 `sortEntries()` → `filterEntries()` → 设置 `visible`，这整个链条是异步完成的。在 `loading` 已经为 `false` 而 `visible` 还为空的窗口期，界面会按空状态渲染（PaneView.swift:111-120）：
 
 ```swift
 } else if pane.visible.isEmpty {
@@ -269,14 +269,14 @@ Task { [weak self] in
 
 | 问题 | 位置 | 优化方向 |
 |---|---|---|
-| 500-item 阈值魔法数字 | WorkspaceModel.swift:125, 173 | 提取为 `static let asyncThreshold = 500` |
-| `sortTask` 不检查取消 | WorkspaceModel.swift:143-160 | 在 `ordered` 里每 N 项检查 `Task.isCancelled` |
-| `save()` 风暴 | WorkspaceModel.swift:51-55, 1089-1113 | 加节流，只在用户停止拖拽后保存 |
-| `objectWillChange.send()` 全树失效 | WorkspaceModel.swift:769 | 避免手动广播，依赖 `@Published` 自己的信号 |
-| 三跳 `@Published` 级联 | WorkspaceModel.swift:31, 127, 139, 162 | 合并 `sortEntries` + `filterEntries` 为一次 `visible` 赋值 |
-| `loading` 竞态 | WorkspaceModel.swift:227 | 在 `entries` 赋值后再设 `loading = false` |
-| `FileRow` 观察整个 `PaneModel` | WorkspaceView.swift:1205 | 拆成只传需要的值，或用 `@Observable`（macOS 14+） |
-| `model.cut.contains` O(n) per row | WorkspaceView.swift:1027 | 改成 `Set<URL>`，O(1) 查找 |
+| 500-item 阈值魔法数字 | WorkspaceModel.swift:382, 173 | 提取为 `static let asyncThreshold = 500` |
+| `sortTask` 不检查取消 | WorkspaceModel.swift:459-476 | 在 `ordered` 里每 N 项检查 `Task.isCancelled` |
+| `save()` 风暴 | WorkspaceModel.swift:42-46, 1089-1113 | 加节流，只在用户停止拖拽后保存 |
+| `objectWillChange.send()` 全树失效 | WorkspaceModel.swift:933 | 避免手动广播，依赖 `@Published` 自己的信号 |
+| 三跳 `@Published` 级联 | WorkspaceModel.swift:61, 127, 139, 162 | 合并 `sortEntries` + `filterEntries` 为一次 `visible` 赋值 |
+| `loading` 竞态 | WorkspaceModel.swift:534 | 在 `entries` 赋值后再设 `loading = false` |
+| `FileRow` 观察整个 `PaneModel` | ColumnBrowserView.swift:14 | 拆成只传需要的值，或用 `@Observable`（macOS 14+） |
+| `model.cut.contains` O(n) per row | Package.swift:23 | 改成 `Set<URL>`，O(1) 查找 |
 
 > **最佳实践**
 >
@@ -303,7 +303,7 @@ Task { [weak self] in
 
 1. **测量主线程阻塞**：在 `WorkspaceModel.reload()` 里，把 `FileService.list` 调用从 `Task.detached` 移到主线程同步执行，然后打开一个包含几千个文件的目录，观察 UI 是否卡顿。还原后确认异步执行恢复流畅。
 
-2. **提取 500-item 常量**：把 `WorkspaceModel.swift:125` 和 `:173` 里的 `500` 提取为 `private static let asyncThreshold = 500`，两处都用这个常量。验证编译通过。
+2. **提取 500-item 常量**：把 `WorkspaceModel.swift:382` 和 `:173` 里的 `500` 提取为 `private static let asyncThreshold = 500`，两处都用这个常量。验证编译通过。
 
 3. **给 `sortTask` 加取消检查**：在 `WorkspaceModel.ordered` 的 `sorted { }` 闭包里，每处理 1000 个元素检查一次 `Task.isCancelled`，如果被取消则提前返回。验证快速切换排序键时 CPU 占用下降。
 

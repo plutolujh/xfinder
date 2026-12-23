@@ -184,7 +184,7 @@ enum UpdateChecker {
 
 ### 工作流
 
-1. `XFinderApp.checkForUpdates()`（XFinderApp.swift:171）调用 `UpdateChecker.latestRelease()`。
+1. `XFinderApp.checkForUpdates()`（XFinderApp.swift:264）调用 `UpdateChecker.latestRelease()`。
 2. 请求 GitHub `repos/plutolujh/xfinder/releases/latest`，拿到最新正式 release 的 `tag_name` 和 `html_url`。
 3. `isNewerVersion(_:than:)`（line 36-41）比较 release tag 与本地 `CFBundleShortVersionString`。
 4. 如果有更新，用 `NSAlert` 弹出提示，用户点击后用 `NSWorkspace.shared.open(release.htmlURL)` 打开 GitHub Release 页面下载。
@@ -217,13 +217,13 @@ static func isNewerVersion(_ latest: String, than current: String) -> Bool {
 
 ## 14.5 版本回滚问题：XFinderApp 里的 "0.2.0"
 
-`XFinderApp.showAboutPanel()`（XFinderApp.swift:140-169）和 `checkForUpdates()`（line 172）都有版本回滚：
+`XFinderApp.showAboutPanel()`（XFinderApp.swift:223-262）和 `checkForUpdates()`（line 172）都有版本回滚：
 
 ```swift
-// XFinderApp.swift:142
+// XFinderApp.swift:225
 let version = info["CFBundleShortVersionString"] as? String ?? "0.2.0"
 
-// XFinderApp.swift:172
+// XFinderApp.swift:265
 let currentVersion = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0.2.0"
 ```
 
@@ -251,7 +251,7 @@ let currentVersion = Bundle.main.infoDictionary?["CFBundleShortVersionString"] a
 
 3. **添加 NSAppleEventsUsageDescription**：在 `macos/Info.plist` 里加入 `NSAppleEventsUsageDescription` 键，说明 xfinder 需要 Apple Events 权限来驱动 Terminal 打开目录。
 
-4. **版本回滚修复**：把 `XFinderApp.swift:142` 和 `:172` 里的 `"0.2.0"` fallback 改成从 `Info.plist` 动态读取，或定义一个统一的版本常量，避免硬编码。
+4. **版本回滚修复**：把 `XFinderApp.swift:225` 和 `:172` 里的 `"0.2.0"` fallback 改成从 `Info.plist` 动态读取，或定义一个统一的版本常量，避免硬编码。
 
 5. **验证自动更新测试**：执行 `cd macos && swift test --filter UpdateCheckerTests`，确认 `UpdateChecker` 的测试通过。这是验证版本比较和错误处理的关键测试。
 

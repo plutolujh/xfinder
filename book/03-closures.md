@@ -18,7 +18,7 @@ sorted(by: { (lhs: FileEntry, rhs: FileEntry) -> Bool in
 visible = entries.filter { !$0.hidden }
 ```
 
-`macos/Sources/XFinder/WorkspaceModel.swift:130`、`:120-140`、`:189`
+`macos/Sources/XFinder/WorkspaceModel.swift:387`、`:120-140`、`:189`
 
 理解闭包的逃逸（escaping）、捕获（capture）和所有权，才能看懂 xfinder 的后台读取、排序、搜索是如何不冻结主线程的。本章从闭包语法讲起，讲到高阶函数，最后聊闭包循环引用如何导致内存泄漏。
 
@@ -95,7 +95,7 @@ readTask = Task.detached(priority: .userInitiated) {
 }
 ```
 
-`macos/Sources/XFinder/WorkspaceModel.swift:130`
+`macos/Sources/XFinder/WorkspaceModel.swift:387`
 
 ---
 
@@ -173,7 +173,7 @@ static func transferInBackground(
 }
 ```
 
-`macos/Sources/XFinder/FileService.swift:628-640`
+`macos/Sources/XFinder/FileService.swift:815-827`
 
 这里的 `{ continuation in ... }` 是一个逃逸闭包，它被 `ioQueue.async` 捕获并在稍后的线程上执行。
 
@@ -217,7 +217,7 @@ readTask = Task.detached(priority: .userInitiated) {
 }
 ```
 
-`macos/Sources/XFinder/WorkspaceModel.swift:130-141`
+`macos/Sources/XFinder/WorkspaceModel.swift:387-398`
 
 `[weak self]` 表示：闭包里的 `self` 是可选的弱引用，不会增加 `PaneModel` 的引用计数。如果 `PaneModel` 被销毁了，`self` 变成 nil，`guard let self else { return }` 让闭包安全退出，不会崩溃。
 
@@ -257,7 +257,7 @@ xfinder 用 `filter` 隐藏文件：
 visible = entries.filter { !$0.hidden }
 ```
 
-`macos/Sources/XFinder/WorkspaceModel.swift:199`（`filtered` 方法内部）
+`macos/Sources/XFinder/WorkspaceModel.swift:470`（`filtered` 方法内部）
 
 ### `compactMap` —— 变换并过滤 nil
 
@@ -270,7 +270,7 @@ return urls.compactMap { url in
 }
 ```
 
-`macos/Sources/XFinder/FileService.swift:305-314`
+`macos/Sources/XFinder/FileService.swift:410-419`
 
 如果 `try?` 失败，返回 nil，被 `compactMap` 过滤掉。最终得到一个不含 nil 的 `[VolumeInfo]`。
 
@@ -299,7 +299,7 @@ nonisolated private static func ordered(_ source: [FileEntry], foldersFirst: Boo
 }
 ```
 
-`macos/Sources/XFinder/WorkspaceModel.swift:143-160`
+`macos/Sources/XFinder/WorkspaceModel.swift:459-476`
 
 这个闭包比看起来复杂，因为它要处理三件事：**文件夹优先**（`foldersFirst`）、**按 key 选择比较方式**（`switch key`）、**升降序**（`ascending`）。闭包把这段逻辑限制在一个作用域里，不会污染外层的 `sortKey`、`sortAscending` 属性。
 
@@ -359,7 +359,7 @@ readTask = Task.detached(priority: .userInitiated) {
 }
 ```
 
-`macos/Sources/XFinder/WorkspaceModel.swift:217-242`
+`macos/Sources/XFinder/WorkspaceModel.swift:387-412`
 
 闭包 1（外层）：在后台线程执行文件系统读取，不阻塞 UI。
 闭包 2（内层 `Task`）：切回主线程，更新 `@Published` 属性，触发 SwiftUI 重绘。
@@ -381,7 +381,7 @@ func search() {
 }
 ```
 
-`macos/Sources/XFinder/WorkspaceModel.swift:245-257`
+`macos/Sources/XFinder/WorkspaceModel.swift:673-688`
 
 - `searchTask?.cancel()`：可选链，如果 `searchTask` 为 nil 就什么都不做。
 - `FileService.search(root:query:)`：在后台递归搜索，最多 4000 个文件或 200 个命中。

@@ -46,7 +46,7 @@ struct XFinderApp: App {
 ### 为什么用 `@FocusedObject` 获取模型
 
 ```swift
-// macos/Sources/XFinder/XFinderApp.swift:31-33
+// macos/Sources/XFinder/XFinderApp.swift:17-36
 @MainActor
 struct XFinderCommands: Commands {
     @FocusedObject private var model: WorkspaceModel?
@@ -54,7 +54,7 @@ struct XFinderCommands: Commands {
 }
 ```
 
-`@FocusedObject` 是 SwiftUI 提供的属性包装器，它获取当前**有焦点的场景**里通过 `.focusedSceneObject(model)` 注入的对象（XFinderApp.swift:25）。这样菜单命令可以访问当前用户正在操作的那个窗口的 `WorkspaceModel`，而不是某个固定的实例。
+`@FocusedObject` 是 SwiftUI 提供的属性包装器，它获取当前**有焦点的场景**里通过 `.focusedSceneObject(model)` 注入的对象（XFinderApp.swift:26）。这样菜单命令可以访问当前用户正在操作的那个窗口的 `WorkspaceModel`，而不是某个固定的实例。
 
 如果有多个窗口，每个窗口有自己的 `WorkspaceModel`，`@FocusedObject` 确保菜单命令作用于正确的窗口。
 
@@ -64,7 +64,7 @@ struct XFinderCommands: Commands {
 
 `CommandMenu` 用来创建自定义菜单，如“显示”“前往”这样的顶级菜单项。xfinder 定义了两个主要的 `CommandMenu`：
 
-### “显示”菜单（XFinderApp.swift:76-101）
+### “显示”菜单（XFinderApp.swift:117-161）
 
 ```swift
 CommandMenu("显示") {
@@ -103,7 +103,7 @@ CommandMenu("显示") {
 4. **`.disabled` 条件**：如 `.disabled(model.paneCount < 2)`，只有一个目录栏时“交换目录栏”不可点。这是声明式地控制菜单项可用性，比命令式地在点击后判断更好。
 5. **状态绑定标题**：`Button(model.showToolbar ? "隐藏工具栏" : "显示工具栏")`，菜单标题随状态动态变化，用户一眼知道当前是显示还是隐藏。
 
-### “前往”菜单（XFinderApp.swift:102-116）
+### “前往”菜单（XFinderApp.swift:162-186）
 
 ```swift
 CommandMenu("前往") {
@@ -133,7 +133,7 @@ CommandMenu("前往") {
 
 `CommandGroup` 用于把自定义项插入到系统标准菜单的指定位置，而不是创建新顶级菜单。
 
-xfinder 用它在“窗口排列”菜单组后插入“添加/关闭目录栏”（XFinderApp.swift:117-124）：
+xfinder 用它在“窗口排列”菜单组后插入“添加/关闭目录栏”（XFinderApp.swift:187-197）：
 
 ```swift
 CommandGroup(after: .windowArrangement) {
@@ -155,7 +155,7 @@ CommandGroup(after: .windowArrangement) {
 
 `.windowArrangement` 是系统预定义的菜单组，表示“窗口排列”。`CommandGroup(after: .windowArrangement)` 把 xfinder 的自定义项插入到这个组之后。
 
-还有“帮助”菜单组后的“xfinder 快捷键”（XFinderApp.swift:132-137）：
+还有“帮助”菜单组后的“xfinder 快捷键”（XFinderApp.swift:215-220）：
 
 ```swift
 CommandGroup(after: .help) {
@@ -187,7 +187,7 @@ CommandGroup(after: .help) {
 
 xfinder 的窗口顶部工具栏是 SwiftUI 视图 `WindowToolbar`，但里面调用命令式 AppKit API 做工具栏自定义。
 
-工具栏按钮包括（XFinderApp.swift:125-129 等）：
+工具栏按钮包括（XFinderApp.swift:198-202 等）：
 
 - “聚焦左侧目录栏” ⌃⌘←
 - “聚焦右侧目录栏” ⌃⌘→
@@ -242,7 +242,7 @@ xfinder 没有显式的快捷键冲突检测机制，依赖开发者手动避免
 `@FocusedObject` 配合 `.focusedSceneObject(model)` 是多窗口应用访问当前窗口模型的标准模式：
 
 ```swift
-// XFinderApp.swift:17-28
+// XFinderApp.swift:5-30
 @MainActor
 private struct WorkspaceWindow: View {
     @StateObject private var model = WorkspaceModel()

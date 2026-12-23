@@ -26,7 +26,7 @@ enum FileError: LocalizedError {
 }
 ```
 
-`macos/Sources/XFinder/FileService.swift:18-30`、`:49-63`、`:262-280`
+`macos/Sources/XFinder/FileService.swift:42-57`、`:49-63`、`:262-280`
 
 `Identifiable` 让 SwiftUI 的 `List` 知道每一行是谁；`Hashable` 让它能放进 `Set` 和 `Dictionary` 做去重；`Codable` 让侧栏收藏能保存到磁盘；`LocalizedError` 让错误信息能本地化显示。泛型则出现在 `Array<FileEntry>`、`Set<URL>`、`Task<...>`、`Optional<T>` 等到处可见的类型里。
 
@@ -87,7 +87,7 @@ struct FileEntry: Identifiable, Hashable, Sendable {
 }
 ```
 
-`macos/Sources/XFinder/FileService.swift:18-30`
+`macos/Sources/XFinder/FileService.swift:42-57`
 
 | 协议 | 在 xfinder 里的作用 |
 |---|---|
@@ -151,7 +151,7 @@ struct SidebarFavorite: Codable, Hashable, Identifiable, Sendable {
 }
 ```
 
-`macos/Sources/XFinder/FileService.swift:49-63`
+`macos/Sources/XFinder/FileService.swift:107-121`
 
 `URL` 和 `UUID` 本身都遵循 `Codable`，所以 `SidebarFavorite` 可以自动合成编解码。保存时用 `JSONEncoder`，读取时用 `JSONDecoder`，旧字段缺失可用 `decodeIfPresent` 兜底（见第 2 章的数据兼容模式）。
 
@@ -181,7 +181,7 @@ enum FileError: LocalizedError {
 }
 ```
 
-`macos/Sources/XFinder/FileService.swift:262-280`
+`macos/Sources/XFinder/FileService.swift:365-385`
 
 `LocalizedError` 让 `error.localizedDescription` 能返回人类可读的中文消息，xfinder 的 toast 提示直接复用这个字符串。
 
@@ -242,7 +242,7 @@ static func compareDirectories(
 }
 ```
 
-`macos/Sources/XFinder/DirectoryComparison.swift:24`
+`macos/Sources/XFinder/DirectoryComparison.swift:47`
 
 ---
 
@@ -300,7 +300,7 @@ struct WorkspaceView: View {
 }
 ```
 
-`macos/Sources/XFinder/WorkspaceView.swift:4`
+`macos/Sources/XFinder/AppKitBridges.swift:4`
 
 而 xfinder 的模型层（`FileEntry`、`SidebarFavorite`）使用的是具体类型，没有 `any` 开销，因为它们在编译期就确定了。
 
@@ -425,7 +425,7 @@ enum SidebarLocation: String, CaseIterable, Identifiable, Sendable {
 }
 ```
 
-`macos/Sources/XFinder/FileService.swift:83-138`
+`macos/Sources/XFinder/FileService.swift:141-198`
 
 这里用枚举 + 计算属性，而不是建一堆子类。每个 case 都有自己的一组行为，代码紧凑，且枚举是值类型，天然线程安全。
 
@@ -433,7 +433,7 @@ enum SidebarLocation: String, CaseIterable, Identifiable, Sendable {
 
 1. **`String` 原始值**：`rawValue` 直接当 `id` 用（`var id: String { rawValue }`），因为这些 case 名本身已经唯一。
 2. **`url` 是可选的**：`.airDrop` 和 `.network` 在文件系统里没有对应路径 —— 它们是「需要交给 Finder 的专用应用打开」的特殊位置。所以 `url: URL?` 而不是 `URL`，调用方必须处理「没有路径」的情况（见第 2 章）。
-3. **`finderApplicationName` 和 `url` 是一对**：有应用名没路径的位置，直接启动 Finder 内置的那个应用；其余位置直接用 URL 打开。调用方 `openSidebarLocation`（`WorkspaceModel.swift:714-734`）就是按这个分工写：
+3. **`finderApplicationName` 和 `url` 是一对**：有应用名没路径的位置，直接启动 Finder 内置的那个应用；其余位置直接用 URL 打开。调用方 `openSidebarLocation`（`WorkspaceModel.swift:1234-1254`）就是按这个分工写：
 
 ```swift
 func openSidebarLocation(_ location: SidebarLocation, inOther: Bool = false) {
@@ -459,7 +459,7 @@ func openSidebarLocation(_ location: SidebarLocation, inOther: Bool = false) {
 }
 ```
 
-`macos/Sources/XFinder/WorkspaceModel.swift:714-734`
+`macos/Sources/XFinder/WorkspaceModel.swift:1234-1254`
 
 注意两个 `guard` 是**串联**的：先判「有应用名 → 走应用路径」，再判「有 URL → 走路径」。因为 `url` 是可选的，最后那个 `guard let url` 同时承担了「兜底」和「解包」两个职责。
 
@@ -485,7 +485,7 @@ enum SidebarSection: Codable, Hashable, Identifiable, Sendable {
 }
 ```
 
-`macos/Sources/XFinder/FileService.swift:65-81`
+`macos/Sources/XFinder/FileService.swift:123-139`
 
 `SidebarSection` 需要 `Codable`，因为整个侧栏布局（`SidebarPreferences`）要存进 `UserDefaults`；`SidebarLocation` 不需要，因为它是由代码固定写死的、不可配置的。
 

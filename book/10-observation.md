@@ -24,7 +24,7 @@ xfinder 的数据中心是 `WorkspaceModel`，它持有所有目录栏（`PaneMo
 
 `ObservableObject` 是 Combine 框架提供的协议，遵循它的类会自动合成一个 `objectWillChange` 发布者。`@Published` 属性在被 `set` 时，会在赋值前发送 `objectWillChange.send()`。SwiftUI 视图若通过 `@ObservedObject` 或 `@EnvironmentObject` 观察该对象，会在收到 `objectWillChange` 后标记自身需要重新求值。
 
-xfinder `PaneModel` 的声明部分（macos/Sources/XFinder/WorkspaceModel.swift:28-64）大约是这样：
+xfinder `PaneModel` 的声明部分（macos/Sources/XFinder/WorkspaceModel.swift:58-112）大约是这样：
 
 ```swift
 @MainActor
@@ -57,7 +57,7 @@ final class PaneModel: ObservableObject, Identifiable {
 }
 ```
 
-`PaneModel` 这里有二十多个 `@Published` 属性，覆盖 URL、选中集、筛索文本、排序键、列宽、重命名状态等。`FileRow` 观察的是整个 `PaneModel`（macos/Sources/XFinder/WorkspaceView.swift:1205）：
+`PaneModel` 这里有二十多个 `@Published` 属性，覆盖 URL、选中集、筛索文本、排序键、列宽、重命名状态等。`FileRow` 观察的是整个 `PaneModel`（macos/Sources/XFinder/ColumnBrowserView.swift:14）：
 
 ```swift
 struct FileRow: View {
@@ -75,13 +75,13 @@ struct FileRow: View {
 
 ## 三跳级联：entries didSet → sortEntries → filterEntries
 
-`PaneModel.entries` 的 `didSet` 会触发 `sortEntries()`（WorkspaceModel.swift:31）：
+`PaneModel.entries` 的 `didSet` 会触发 `sortEntries()`（WorkspaceModel.swift:61）：
 
 ```swift
 @Published private(set) var entries: [FileEntry] = [] { didSet { sortEntries() } }
 ```
 
-`sortEntries()` 排序完成后会调用 `filterEntries()`（WorkspaceModel.swift:117、127、139）：
+`sortEntries()` 排序完成后会调用 `filterEntries()`（WorkspaceModel.swift:374、127、139）：
 
 ```swift
 private func sortEntries() {
@@ -95,7 +95,7 @@ private func sortEntries() {
 }
 ```
 
-`filterEntries()` 最后会给 `visible` 赋值（WorkspaceModel.swift:162、169、174、184）：
+`filterEntries()` 最后会给 `visible` 赋值（WorkspaceModel.swift:420、169、174、184）：
 
 ```swift
 private func filterEntries() {
@@ -114,31 +114,31 @@ private func filterEntries() {
 
 1. `entries` didSet 发出 `objectWillChange` → 所有观察者重渲染；
 2. `sortEntries()` 执行，排序完给 `sorted` 赋值 → 虽然 `sorted` 是 `private` 非 `@Published`，不直接发信号，但...
-3. `sortEntries()` 调用 `filterEntries()`，给 `visible` 赋值 → `visible` 是 `@Published`（WorkspaceModel.swift:62），再次发出 `objectWillChange` → 所有观察者**再次**重渲染。
+3. `sortEntries()` 调用 `filterEntries()`，给 `visible` 赋值 → `visible` 是 `@Published`（WorkspaceModel.swift:110），再次发出 `objectWillChange` → 所有观察者**再次**重渲染。
 
 这是一次用户操作导致的三跳 `@Published` 级联，每一跳都可能让视图树重新走一遍。对于显示几千行文件的列表，这三次全量失效的开销是可以感觉到的。
 
 ## 双重筛选的浪费
 
-`showHidden` 的 `didSet` 会同时调用 `filterEntries()` 和 `onLocationChange?()`（WorkspaceModel.swift:42）：
+`showHidden` 的 `didSet` 会同时调用 `filterEntries()` 和 `onLocationChange?()`（WorkspaceModel.swift:76）：
 
 ```swift
 @Published var showHidden = false { didSet { filterEntries(); onLocationChange?() } }
 ```
 
-而 `filter` 的 `didSet` 只调用 `filterEntries()`（WorkspaceModel.swift:40）：
+而 `filter` 的 `didSet` 只调用 `filterEntries()`（WorkspaceModel.swift:70）：
 
 ```swift
 @Published var filter = "" { didSet { filterEntries() } }
 ```
 
-与此同时，`sortEntries()` 内部**也**会调用 `filterEntries()`（WorkspaceModel.swift:127、139）。所以当用户切换“显示隐藏文件”时，`showHidden` 改变触发一次筛选，`sortEntries`（如果因其他原因被触发）又会再筛选一次。同一组数据在一次用户交互里被过滤两遍，第二次的结果会覆盖第一次，第一次的计算完全浪费。
+与此同时，`sortEntries()` 内部**也**会调用 `filterEntries()`（WorkspaceModel.swift:384、139）。所以当用户切换“显示隐藏文件”时，`showHidden` 改变触发一次筛选，`sortEntries`（如果因其他原因被触发）又会再筛选一次。同一组数据在一次用户交互里被过滤两遍，第二次的结果会覆盖第一次，第一次的计算完全浪费。
 
-更糟的是，`onLocationChange?()` 会进一步调用 `WorkspaceModel.save()`（WorkspaceModel.swift:768-771），把整个工作区布局 JSON 编码一遍。改一个“显示隐藏文件”的开关，不仅筛选两次，还保存一次整个布局。
+更糟的是，`onLocationChange?()` 会进一步调用 `WorkspaceModel.save()`（WorkspaceModel.swift:1343-1346），把整个工作区布局 JSON 编码一遍。改一个“显示隐藏文件”的开关，不仅筛选两次，还保存一次整个布局。
 
 ## loading 的竞态：空状态闪烁
 
-`reload()` 负责从磁盘读取目录内容。它在异步任务完成前就把 `loading` 设为 `false`（WorkspaceModel.swift:212-227）：
+`reload()` 负责从磁盘读取目录内容。它在异步任务完成前就把 `loading` 设为 `false`（WorkspaceModel.swift:499-514）：
 
 ```swift
 func reload() {
@@ -166,7 +166,7 @@ func reload() {
 }
 ```
 
-`self.loading = false` 在第 227 行，紧随其后的 `self.entries = contents.entries` 才是把数据真正写进模型。因为 `entries` 的赋值会触发 `sortEntries()` → `filterEntries()` → 设置 `visible`，这整个链条是异步完成的。在 `loading` 已经为 `false` 而 `visible` 还为空的窗口期，界面会按空状态渲染（WorkspaceView.swift:958-966）：
+`self.loading = false` 在第 227 行，紧随其后的 `self.entries = contents.entries` 才是把数据真正写进模型。因为 `entries` 的赋值会触发 `sortEntries()` → `filterEntries()` → 设置 `visible`，这整个链条是异步完成的。在 `loading` 已经为 `false` 而 `visible` 还为空的窗口期，界面会按空状态渲染（PaneView.swift:111-120）：
 
 ```swift
 } else if pane.visible.isEmpty {
@@ -185,7 +185,7 @@ func reload() {
 
 ## 手动 objectWillChange.send()：一键全树失效
 
-xfinder 在 `WorkspaceModel.attach(_:)` 里给每个 `PaneModel` 绑定了位置变更回调（WorkspaceModel.swift:767-773）：
+xfinder 在 `WorkspaceModel.attach(_:)` 里给每个 `PaneModel` 绑定了位置变更回调（WorkspaceModel.swift:1342-1355）：
 
 ```swift
 private func attach(_ pane: PaneModel) {
@@ -203,7 +203,7 @@ xfinder 这么做是因为 `PaneModel` 的很多属性变更都需要通知上�
 
 ## save() 风暴：拖动列宽时每帧重编码整个布局
 
-`WorkspaceModel` 的几个列宽和显示属性都在 `didSet` 里调用 `onLocationChange?()`（WorkspaceModel.swift:51-55）：
+`WorkspaceModel` 的几个列宽和显示属性都在 `didSet` 里调用 `onLocationChange?()`（WorkspaceModel.swift:42-46）：
 
 ```swift
 @Published var iconSize: Double { didSet { onLocationChange?() } }
@@ -213,7 +213,7 @@ xfinder 这么做是因为 `PaneModel` 的很多属性变更都需要通知上�
 @Published var sizeColumnWidth: Double = 52 { didSet { onLocationChange?() } }
 ```
 
-`onLocationChange` 最终调用 `save()`（WorkspaceModel.swift:768-771），而 `save()` 会把整个工作区布局编码成 JSON（WorkspaceModel.swift:1089-1113）：
+`onLocationChange` 最终调用 `save()`（WorkspaceModel.swift:1343-1346），而 `save()` 会把整个工作区布局编码成 JSON（WorkspaceModel.swift:2064-2100）：
 
 ```swift
 func save() {
@@ -283,7 +283,7 @@ if #available(macOS 14.0, *) {
 1. SwiftUI 自身的 `@State`、`@Binding`、`@StateObject` 等，是细粒度的。`@State` 的值变化，只会让直接读取它的那个视图重新求值，不会波及兄弟视图。
 2. `ObservableObject` + `@Published` 是 Combine 风格的粗粒度机制。对象的 `objectWillChange` 一发，所有通过 `@ObservedObject` / `@EnvironmentObject` 观察它的视图都会失效。
 
-xfinder 里 `@State` 用得比较少（如 `WorkspaceView` 的 `about` 开关、WorkspaceView.swift:9），大部分共享状态都走 `ObservableObject`。所以粗粒度失效在 xfinder 里是常态，而非例外。
+xfinder 里 `@State` 用得比较少（如 `WorkspaceView` 的 `about` 开关、WorkspaceView.swift:7），大部分共享状态都走 `ObservableObject`。所以粗粒度失效在 xfinder 里是常态，而非例外。
 
 ## Equatable 与短路重渲染（简述）
 

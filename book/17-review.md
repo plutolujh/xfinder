@@ -47,12 +47,12 @@ private static let latestReleaseURL = URL(
     string: "https://api.github.com/repos/plutolujh/xfinder/releases/latest"
 )!
 
-// macos/Sources/XFinder/XFinderApp.swift:156
+// macos/Sources/XFinder/XFinderApp.swift:249
 let repositoryURL = URL(string: "https://github.com/plutolujh/xfinder")!
 ```
 
 ```swift
-// macos/Sources/XFinder/WorkspaceView.swift:195, 199, 204
+// macos/Sources/XFinder/AppKitBridges.swift:59, 199, 204
 override func acceptsPreviewPanelControl(_ panel: QLPreviewPanel!) -> Bool {
     true
 }
@@ -83,10 +83,10 @@ private static let latestReleaseURL: URL = {
 xfinder 的 500-item 阈值：
 
 ```swift
-// macos/Sources/XFinder/WorkspaceModel.swift:125
+// macos/Sources/XFinder/WorkspaceModel.swift:382
 if source.count < 500 { ... }
 
-// macos/Sources/XFinder/WorkspaceModel.swift:173
+// macos/Sources/XFinder/WorkspaceModel.swift:382
 if source.count < 500 { ... }
 ```
 
@@ -109,7 +109,7 @@ private static let asyncThreshold = 500
 xfinder 的 `list` 把所有错误都报成「没有权限查看」：
 
 ```swift
-// macos/Sources/XFinder/FileService.swift:474-478
+// macos/Sources/XFinder/FileService.swift:609-618
 do {
     urls = try fm.contentsOfDirectory(at: url, includingPropertiesForKeys: Array(entryKeys))
 } catch {
@@ -119,7 +119,7 @@ do {
 
 **失败场景**：用户的磁盘满了（ENOSPC），或者进程 fd 耗尽（EMFILE），这两种错误都会被报成「没有权限查看 /Users/x/Documents」。用户去检查「隐私与安全性 → 文件与文件夹」权限，发现没问题，反而困惑。真实原因（磁盘满）被隐藏了。
 
-**对比**：同一个项目里的 `DirectoryComparison.directorySnapshot`（DirectoryComparison.swift:61）用的是 `try url.resourceValues(forKeys:)`，抛出的是原始 Cocoa 错误，没有任何包装。三个目录遍历实现（`list`、`search`、`directorySnapshot`）有三套不同的错误策略。
+**对比**：同一个项目里的 `DirectoryComparison.directorySnapshot`（DirectoryComparison.swift:190）用的是 `try url.resourceValues(forKeys:)`，抛出的是原始 Cocoa 错误，没有任何包装。三个目录遍历实现（`list`、`search`、`directorySnapshot`）有三套不同的错误策略。
 
 **评审建议**：
 - 区分「用户能理解并能行动」的错误（权限不足）和「用户无能为力」的错误（磁盘满）。
@@ -134,7 +134,7 @@ do {
 xfinder 的 `trash`：
 
 ```swift
-// macos/Sources/XFinder/FileService.swift:755-759
+// macos/Sources/XFinder/FileService.swift:1011-1015
 static func trash(_ urls: [URL]) throws {
     for url in urls {
         try fm.trashItem(at: url, resultingItemURL: nil)
@@ -164,13 +164,13 @@ struct TrashResult {
 xfinder 的 `transfer` 在「把文件移到它已经在的目录」时：
 
 ```swift
-// macos/Sources/XFinder/FileService.swift:658-659
+// macos/Sources/XFinder/FileService.swift:874-875
 let sources = sources.filter { op != .move || !sameDirectory($0.deletingLastPathComponent(), dest) }
 guard !sources.isEmpty else { return false }
 ```
 
 ```swift
-// macos/Sources/XFinder/WorkspaceModel.swift:842
+// macos/Sources/XFinder/WorkspaceModel.swift:1557
 guard didTransfer else { return }
 ```
 
@@ -187,7 +187,7 @@ guard didTransfer else { return }
 xfinder 的 `rename`：
 
 ```swift
-// macos/Sources/XFinder/FileService.swift:747-750
+// macos/Sources/XFinder/FileService.swift:991-1006
 let dest = url.deletingLastPathComponent().appendingPathComponent(trimmed)
 if dest.path != url.path && fm.fileExists(atPath: dest.path) {
     throw FileError.failed("已经有同名项目")
@@ -212,7 +212,7 @@ let conflict = caseSensitive
     : fm.fileExists(atPath: dest.path) && !sameFile(url, dest)
 ```
 
-xfinder 的 `transfer` 里其实已经有这个判断了（FileService.swift:660），`rename` 缺了。
+xfinder 的 `transfer` 里其实已经有这个判断了（FileService.swift:878），`rename` 缺了。
 
 ---
 
@@ -223,7 +223,7 @@ xfinder 的 `transfer` 里其实已经有这个判断了（FileService.swift:660
 xfinder 的 `reload`：
 
 ```swift
-// macos/Sources/XFinder/WorkspaceModel.swift:223-231
+// macos/Sources/XFinder/WorkspaceModel.swift:391-399
 Task { [weak self] in
     let result = await task.result
     guard let self, !task.isCancelled else { return }
@@ -237,7 +237,7 @@ Task { [weak self] in
 **失败场景**：用户切换到一个有 5000 个文件的目录。`loading` 变成 `false`，但 `entries` 的赋值会触发 `sortEntries()` → `filterEntries()`，而排序因为超过 500 项是异步的。在 `visible` 还没被填充的那几十毫秒里，视图走到空状态分支：
 
 ```swift
-// macos/Sources/XFinder/WorkspaceView.swift:958-960
+// macos/Sources/XFinder/PaneView.swift:111-113
 } else if pane.visible.isEmpty {
     VStack(spacing: 6) {
         Text(pane.filter.isEmpty ? "此文件夹是空的" : "没有符合筛选的项目")
@@ -256,7 +256,7 @@ Task { [weak self] in
 xfinder 的 Finder 标签：
 
 ```swift
-// macos/Sources/XFinder/FileService.swift:227-247
+// macos/Sources/XFinder/FileService.swift:287-307
 init(resourceName: String) {
     var parts = resourceName.components(separatedBy: "\n")
     if parts.count > 2, parts.last == "0" {
@@ -280,7 +280,7 @@ macOS 的 Finder 标签 xattr 格式是 `名称\n颜色编号\n0`。两个问题
 
 **问题 A：无色标签解析错误。** macOS 给无色标签写的是 `"Plain\n0"`。此时 `parts.count == 2`，第一个 `if` 要求 `count > 2` 所以不剥离；第二个 `if` 里 `number == 0` 不在 `(1...7)` 范围，走 `else` 分支 → `name = resourceName` = `"Plain\n0"`。**标签名变成「Plain」加上一个换行符和「0」，直接显示在 UI 上。**
 
-**问题 B：往返不闭合。** `TagsSheet.apply()`（ViewOptions.swift:100-102）把原始 xattr 字符串直接写回去：
+**问题 B：往返不闭合。** `TagsSheet.apply()`（ViewOptions.swift:76-78）把原始 xattr 字符串直接写回去：
 
 ```swift
 let tags = names.map { name in
@@ -334,7 +334,7 @@ let tags = names.map { name in
 
 1. **用清单扫一遍**：拿第 17.10 节的 14 项清单扫 xfinder 的 `Sources/XFinder/`，为每一项写下结论（通过 / 有问题 + 行号）。
 
-2. **修复 FinderTag 往返**：修改 `ViewOptions.swift:100-102`，让写回的标签用 `FinderTag(name:color:).resourceName` 重新构造，而不是透传原始字符串。然后修复 `FileService.swift:227-247` 的解析，让 `"Plain\n0"`（count == 2）也能正确剥离尾部 `"0"`。
+2. **修复 FinderTag 往返**：修改 `ViewOptions.swift:76-78`，让写回的标签用 `FinderTag(name:color:).resourceName` 重新构造，而不是透传原始字符串。然后修复 `FileService.swift:287-307` 的解析，让 `"Plain\n0"`（count == 2）也能正确剥离尾部 `"0"`。
 
 3. **给 trash 加明细**：把 `FileService.trash` 改成返回 `(trashed: [URL], failed: [(url: URL, error: Error)])`，并在 `WorkspaceModel.trashSelection` 里提示「已废弃 N 个，M 个失败」。
 

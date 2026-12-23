@@ -27,7 +27,7 @@ xfinder 的解法是**两种范式并存**：SwiftUI 负责声明式界面描述
 SwiftUI 的核心心智模型是**声明式**：你描述“在什么状态下界面长什么样”，剩下的交给框架。xfinder 的上下文菜单就是典型的声明式写法：
 
 ```swift
-// macos/Sources/XFinder/WorkspaceView.swift:1090
+// macos/Sources/XFinder/GalleryBrowserView.swift:138
 .contextMenu {
     Button("打开") { model.open(entry, in: pane) }
     Button("复制路径") { model.copyPaths([entry.url]) }
@@ -40,7 +40,7 @@ SwiftUI 的核心心智模型是**声明式**：你描述“在什么状态下�
 与此同时，xfinder 的窗口顶部工具栏自定义用的是**命令式 AppKit**：
 
 ```swift
-// macos/Sources/XFinder/XFinderApp.swift:82-84
+// macos/Sources/XFinder/XFinderApp.swift:125-127
 Button("自定工具栏…") {
     NSApp.keyWindow?.runToolbarCustomizationPalette(nil)
 }
@@ -59,7 +59,7 @@ Button("自定工具栏…") {
 xfinder 用它来嵌入 Quick Look 预览面板。`PreviewPanelView` 是一个 `NSView` 子类，遵循 `QLPreviewPanelDataSource` 和 `QLPreviewPanelDelegate`：
 
 ```swift
-// macos/Sources/XFinder/WorkspaceView.swift:187-193
+// macos/Sources/XFinder/AppKitBridges.swift:51-57
 @MainActor
 final class PreviewPanelView: NSView, @preconcurrency QLPreviewPanelDataSource, QLPreviewPanelDelegate {
     var items: [URL] = []
@@ -104,7 +104,7 @@ final class PreviewPanelView: NSView, @preconcurrency QLPreviewPanelDataSource, 
 
 xfinder 的 Quick Look 预览是通过 `QuickLookPreviewHost` 实现的，它是一个 SwiftUI 视图，内部持有 `PreviewPanelView`（AppKit `NSView` 子类）并通过 `NSViewRepresentable` 嵌入。
 
-`WorkspaceView` 给整个窗口加了一个零尺寸的 Quick Look 预览宿主（WorkspaceView.swift:36-41）：
+`WorkspaceView` 给整个窗口加了一个零尺寸的 Quick Look 预览宿主（WorkspaceView.swift:50-55）：
 
 ```swift
 .background(Color(nsColor: .windowBackgroundColor))
@@ -131,7 +131,7 @@ Quick Look 的工作流：
 xfinder 需要在应用范围内监听键盘事件，即使焦点不在某个特定视图上。这用 `NSEvent.addLocalMonitorForEvents` 实现：
 
 ```swift
-// macos/Sources/XFinder/WorkspaceView.swift:1360, 1478（示例位置）
+// macos/Sources/XFinder/PathBar.swift:128, 1478（示例位置）
 let monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
     // 处理按键
     return event
@@ -155,7 +155,7 @@ let monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
 xfinder 有“在 Terminal 里打开当前目录”的功能，通过 `NSAppleScript` 发送 AppleScript 给 Terminal.app：
 
 ```swift
-// macos/Sources/XFinder/WorkspaceView.swift:1860-1873
+// macos/Sources/XFinder/WorkspaceModel+Interactions.swift:205-221
 func openTerminal(at url: URL) {
     let quoted = "'" + url.path.replacingOccurrences(of: "'", with: "'\\''") + "'"
     let cmd = "cd " + quoted
@@ -191,8 +191,8 @@ func openTerminal(at url: URL) {
 
 xfinder 用 `NSPasteboard.general` 做两件事：
 
-1. **复制路径**：把选中文件的路径复制到剪贴板（WorkspaceView.swift:1027 附近）。
-2. **剪贴/粘贴**：`cut` 操作时把文件 URL 写入剪贴板，`paste` 时读取（WorkspaceModel.swift:883-884）。
+1. **复制路径**：把选中文件的路径复制到剪贴板（Package.swift:23 附近）。
+2. **剪贴/粘贴**：`cut` 操作时把文件 URL 写入剪贴板，`paste` 时读取（WorkspaceModel.swift:1644-1645）。
 
 ```swift
 // 复制路径示例
@@ -200,17 +200,17 @@ NSPasteboard.general.clearContents()
 NSPasteboard.general.setString(cmd, forType: .string)
 ```
 
-剪贴板操作是命令式的：清空、写入、读取、检查 `changeCount`。xfinder 用 `clipboardChange`（WorkspaceModel.swift:353）记录剪贴板变更计数，用来判断剪贴板内容是否被其他应用修改过，从而决定是否丢弃过时的 cut 状态。
+剪贴板操作是命令式的：清空、写入、读取、检查 `changeCount`。xfinder 用 `clipboardChange`（WorkspaceModel.swift:834）记录剪贴板变更计数，用来判断剪贴板内容是否被其他应用修改过，从而决定是否丢弃过时的 cut 状态。
 
 ---
 
 ## 11.7 关于窗口、菜单、工具栏
 
-- **窗口**：`XFinderApp` 是 `@main` 入口，用 `WindowGroup` 创建窗口（XFinderApp.swift:7-14）。`WorkspaceWindow` 用 `@StateObject` 创建 `WorkspaceModel`，通过 `.environmentObject(model)` 注入给 `WorkspaceView`（XFinderApp.swift:17-28）。
-- **菜单**：`XFinderCommands` 定义菜单栏，通过 `.commands { XFinderCommands() }` 注册（XFinderApp.swift:12）。`CommandMenu` 用来创建“显示”“前往”这样的自定义菜单（XFinderApp.swift:76、102）。菜单项里用 `Button` 声明动作，和 SwiftUI 其他地方一致。
-- **工具栏**：`WindowToolbar` 是 SwiftUI 视图，但里面调用 `NSApp.keyWindow?.runToolbarCustomizationPalette(nil)` 这样的命令式 AppKit API（XFinderApp.swift:82-84）。
-- **About 面板**：`showAboutPanel()` 用 `NSApp.orderFrontStandardAboutPanel(options:)` 显示标准关于面板（XFinderApp.swift:140-169），这是纯 AppKit，没有 SwiftUI 对应物。
-- **更新检查**：`checkForUpdates()` 用 `NSAlert` 显示更新提示（XFinderApp.swift:171-196），也是纯 AppKit。
+- **窗口**：`XFinderApp` 是 `@main` 入口，用 `WindowGroup` 创建窗口（XFinderApp.swift:7-14）。`WorkspaceWindow` 用 `@StateObject` 创建 `WorkspaceModel`，通过 `.environmentObject(model)` 注入给 `WorkspaceView`（XFinderApp.swift:5-30）。
+- **菜单**：`XFinderCommands` 定义菜单栏，通过 `.commands { XFinderCommands() }` 注册（XFinderApp.swift:12）。`CommandMenu` 用来创建“显示”“前往”这样的自定义菜单（XFinderApp.swift:117、102）。菜单项里用 `Button` 声明动作，和 SwiftUI 其他地方一致。
+- **工具栏**：`WindowToolbar` 是 SwiftUI 视图，但里面调用 `NSApp.keyWindow?.runToolbarCustomizationPalette(nil)` 这样的命令式 AppKit API（XFinderApp.swift:125-127）。
+- **About 面板**：`showAboutPanel()` 用 `NSApp.orderFrontStandardAboutPanel(options:)` 显示标准关于面板（XFinderApp.swift:223-262），这是纯 AppKit，没有 SwiftUI 对应物。
+- **更新检查**：`checkForUpdates()` 用 `NSAlert` 显示更新提示（XFinderApp.swift:264-289），也是纯 AppKit。
 
 ---
 
@@ -241,11 +241,11 @@ xfinder 里的命令式 AppKit 代码都出现在：
 
 1. **识别桥接点**：在 `macos/Sources/XFinder/WorkspaceView.swift` 里找出所有 `NSViewRepresentable` 或 `UIViewControllerRepresentable` 的使用，列出每一个桥接了哪个 AppKit 类。
 
-2. **分析 `@preconcurrency`**：在 `WorkspaceView.swift:187-193` 的 `PreviewPanelView` 里，去掉 `@preconcurrency`，编译会报什么错？解释为什么需要这个属性。
+2. **分析 `@preconcurrency`**：在 `AppKitBridges.swift:51-57` 的 `PreviewPanelView` 里，去掉 `@preconcurrency`，编译会报什么错？解释为什么需要这个属性。
 
 3. **AppleScript 转义实验**：在 `openTerminal(at:)` 里，把路径里的单引号转义逻辑注释掉，然后传入一个包含单引号的路径（如 `/Users/example/Documents/O'Brien/file.txt`），观察 AppleScript 是否执行失败。
 
-4. **命令式 vs 声明式**：把 `XFinderApp.swift:82-84` 的“自定工具栏”按钮，尝试用纯 SwiftUI 方式重写（不调用 `NSApp.keyWindow`）。说明为什么这很难或不可能——哪些 AppKit 能力 SwiftUI 暂时没有对应物。
+4. **命令式 vs 声明式**：把 `XFinderApp.swift:125-127` 的“自定工具栏”按钮，尝试用纯 SwiftUI 方式重写（不调用 `NSApp.keyWindow`）。说明为什么这很难或不可能——哪些 AppKit 能力 SwiftUI 暂时没有对应物。
 
 5. **跑现有测试**：执行 `cd macos && swift test --skip RealHierarchyClickTests`，确认 24 个测试通过。
 

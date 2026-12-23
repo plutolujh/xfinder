@@ -9,7 +9,7 @@ enum TransferOp: String, Codable {
 }
 ```
 
-`macos/Sources/XFinder/FileService.swift:5`
+`macos/Sources/XFinder/FileService.swift:29`
 
 一个从 Java 或 Go 过来的人看到这行，会觉得它平淡无奇 —— 不就是定义了两个常量吗？但如果你同时看过 Swift 的 `struct`、`enum`、协议扩展、`@propertyWrapper`，再回头看这四行，你会发现：它同时是**类型**、**命名空间**、**可序列化的值**，还自带一个 `Codable` 实现的钩子。
 
@@ -98,7 +98,7 @@ struct FileEntry: Identifiable, Hashable, Sendable {
 }
 ```
 
-`macos/Sources/XFinder/FileService.swift:18`
+`macos/Sources/XFinder/FileService.swift:42`
 
 它是 `Sendable` 的 —— 意思是「可以安全地从一个并发上下文送到另一个」。为什么它能是？因为它所有的存储属性都是值类型（`URL`、`String`、`Bool`、`Int64`、`Date`、`String?`），而值类型天然没有跨线程共享的可变状态。
 
@@ -114,7 +114,7 @@ final class PaneModel: ObservableObject, Identifiable {
 }
 ```
 
-`macos/Sources/XFinder/WorkspaceModel.swift:28`
+`macos/Sources/XFinder/WorkspaceModel.swift:58`
 
 `PaneModel` 是 `class`，是引用类型，它**不能**是 `Sendable` 的 —— 它有一堆 `@Published` 的可变状态，两根线程同时改它就是数据竞争。所以它被 `@MainActor` 隔离（详见第 7 章）。
 
@@ -151,7 +151,7 @@ var id: URL { url }
 @Published var sortKey = "name" { didSet { sortEntries() } }
 ```
 
-`macos/Sources/XFinder/WorkspaceModel.swift:31-44`
+`macos/Sources/XFinder/WorkspaceModel.swift:61-78`
 
 `didSet` 在**旧值被替换之后**触发。这比 setter 覆写更简洁，而且能读到新值：
 
@@ -164,7 +164,7 @@ var id: URL { url }
 }
 ```
 
-`macos/Sources/XFinder/WorkspaceModel.swift:45-50`
+`macos/Sources/XFinder/WorkspaceModel.swift:79-84`
 
 注意 `oldValue` 是 `didSet` 独有的 —— `willSet` 才有旧值，但那时新值还没定。
 
@@ -225,7 +225,7 @@ struct TagGroup: Identifiable, Hashable, Sendable {
 }
 ```
 
-`macos/Sources/XFinder/FileService.swift:43`、`:183`
+`macos/Sources/XFinder/FileService.swift:101`、`:183`
 
 `TagGroup` 的 `id` 用 `resourceName` 而不是 `name`，因为同一个标签名可以有不同颜色（Finder 的标签就是「名字 + 颜色」的组合）。
 
@@ -244,7 +244,7 @@ var selectedEntries: [FileEntry] {
 }
 ```
 
-`macos/Sources/XFinder/WorkspaceModel.swift:207-211`
+`macos/Sources/XFinder/WorkspaceModel.swift:479-488`
 
 ### `Codable` —— 序列化到 JSON
 
@@ -262,7 +262,7 @@ struct SavedPane: Codable {
 }
 ```
 
-`macos/Sources/XFinder/WorkspaceModel.swift:5`
+`macos/Sources/XFinder/WorkspaceModel.swift:24`
 
 `Codable` 是 `Encodable` + `Decodable` 的组合，Swift 自动合成的实现会把属性名直接当作 JSON 的 key。
 
@@ -290,7 +290,7 @@ struct SidebarPreferences: Codable, Sendable {
 }
 ```
 
-`macos/Sources/XFinder/FileService.swift:140-168`
+`macos/Sources/XFinder/FileService.swift:200-228`
 
 **这里有个值得学的细节**：`decodeIfPresent` 配 `?? 默认值`。
 
@@ -341,7 +341,7 @@ enum SidebarSection: Codable, Hashable, Identifiable, Sendable {
 }
 ```
 
-`macos/Sources/XFinder/FileService.swift:65-81`
+`macos/Sources/XFinder/FileService.swift:123-139`
 
 `favoriteGroup` 携带一个 `String`，其他四个不携带。这就是「要么是一个有名收藏组，要么是最近使用/位置/网络/标签」的类型级表达 —— 编译器保证这五种情况穷尽，多一种少一种都会编译报错。
 
@@ -363,7 +363,7 @@ case .tags:
 }
 ```
 
-`macos/Sources/XFinder/WorkspaceView.swift:334-435`
+`macos/Sources/XFinder/SidebarView.swift:103-220`
 
 没有 `default` 分支。加一个新 case 到枚举里，所有 switch 都会编译失败，强制你去处理。
 
@@ -401,7 +401,7 @@ var finderLabelNumber: Int {
 }
 ```
 
-`macos/Sources/XFinder/FileService.swift:193-203`
+`macos/Sources/XFinder/FileService.swift:253-263`
 
 这段用的是旧式的 `return`（每个 case 一行）。写成新式会更紧凑：
 
@@ -440,7 +440,7 @@ xfinder 早期版本用 `String` 表示视图模式：
 }
 ```
 
-`macos/Sources/XFinder/WorkspaceModel.swift:45`
+`macos/Sources/XFinder/WorkspaceModel.swift:79`
 
 而渲染的地方是这样：
 
@@ -454,7 +454,7 @@ xfinder 早期版本用 `String` 表示视图模式：
 }
 ```
 
-`macos/Sources/XFinder/WorkspaceView.swift:967-971`
+`macos/Sources/XFinder/PaneView.swift:121-129`
 
 **问题**：字符串 `"icon"` / `"list"` 散落在多处。如果有人拼错成 `"Icon"`，不会编译报错，只会静默地落到 list 分支。
 
@@ -561,7 +561,7 @@ import Dispatch
 import Darwin
 ```
 
-`macos/Sources/XFinder/FileService.swift:1-3`
+`macos/Sources/XFinder/FileService.swift:2-4`
 
 - **`Foundation`** —— 跨平台基础库，提供 `URL`、`Data`、`Date`、`JSONEncoder`、`FileManager` 等
 - **`Dispatch`** —— GCD，提供 `DispatchQueue`。xfinder 用它把文件操作扔到后台队列

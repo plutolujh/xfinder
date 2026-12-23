@@ -29,7 +29,7 @@ var body: some View { ... }
 
 这里最容易误解的一点是：`body` 返回的**不是一个屏幕上的视图对象**，而是一份“界面配方”。SwiftUI 框架会拿着这份配方，决定在屏幕上创建、更新或销毁什么。`body` 会被 SwiftUI 重新求很多次——每次相关状态变化都会触发。所以 `body` 里不应该放副作用，也不应该试图“修改已经画在屏幕上的东西”。
 
-xfinder 的 `WorkspaceView.body` 就是一份配方（macos/Sources/XFinder/WorkspaceView.swift:11-35）：
+xfinder 的 `WorkspaceView.body` 就是一份配方（macos/Sources/XFinder/WorkspaceView.swift:10-49）：
 
 ```swift
 var body: some View {
@@ -68,7 +68,7 @@ var body: some View {
 
 xfinder 大部分界面是声明式的，但它的窗口顶部工具栏用的是命令式 AppKit。这是一个很好的对比教材。
 
-在 xfinder 的上下文菜单里，一个“打开”按钮是这样声明的（macos/Sources/XFinder/WorkspaceView.swift:1090）：
+在 xfinder 的上下文菜单里，一个“打开”按钮是这样声明的（macos/Sources/XFinder/GalleryBrowserView.swift:138）：
 
 ```swift
 .contextMenu {
@@ -81,7 +81,7 @@ xfinder 大部分界面是声明式的，但它的窗口顶部工具栏用的是
 
 这里没有代码去“创建菜单项”“添加到菜单”“设置目标动作”。你只声明：菜单里有哪些按钮，点击后调用什么。菜单的展示、布局、高亮，都由 SwiftUI 根据状态自行处理。
 
-与此同时，xfinder 的工具栏是命令式 AppKit（XFinderApp.swift:82-84）：
+与此同时，xfinder 的工具栏是命令式 AppKit（XFinderApp.swift:125-127）：
 
 ```swift
 Button("自定工具栏…") {
@@ -99,7 +99,7 @@ SwiftUI 的状态系统靠属性包装器来建立所有权。下面是 xfinder 
 
 ### @State — 视图拥有值
 
-`@State` 表示值由当前视图拥有，生命周期和视图绑定。xfinder `WorkspaceView` 用它记录“关于”弹窗是否显示（WorkspaceView.swift:9）：
+`@State` 表示值由当前视图拥有，生命周期和视图绑定。xfinder `WorkspaceView` 用它记录“关于”弹窗是否显示（WorkspaceView.swift:7）：
 
 ```swift
 @State private var about = false
@@ -109,7 +109,7 @@ SwiftUI 的状态系统靠属性包装器来建立所有权。下面是 xfinder 
 
 ### @Binding — 树中的引用
 
-`@Binding` 不拥有值，它是对父视图（或其他拥有者）值的引用。xfinder `PaneView` 把筛选框绑定到 `pane.filter` 上（WorkspaceView.swift:926）：
+`@Binding` 不拥有值，它是对父视图（或其他拥有者）值的引用。xfinder `PaneView` 把筛选框绑定到 `pane.filter` 上（PaneView.swift:25）：
 
 ```swift
 TextField("筛选此目录", text: $pane.filter)
@@ -131,7 +131,7 @@ xfinder 的根窗口用 `@StateObject` 创建 `WorkspaceModel`（XFinderApp.swif
 
 ### @ObservedObject — 观察他人拥有的对象
 
-`@ObservedObject` 表示对象由别人拥有，当前视图只负责观察。xfinder `PaneView` 接收一个已经存在的 `PaneModel`（WorkspaceView.swift:916）：
+`@ObservedObject` 表示对象由别人拥有，当前视图只负责观察。xfinder `PaneView` 接收一个已经存在的 `PaneModel`（ColumnBrowserView.swift:14）：
 
 ```swift
 @ObservedObject var pane: PaneModel
@@ -143,14 +143,14 @@ xfinder 的根窗口用 `@StateObject` 创建 `WorkspaceModel`（XFinderApp.swif
 
 ### @EnvironmentObject — 从环境树注入
 
-`@EnvironmentObject` 让视图从 SwiftUI 环境中获取一个已经由祖先视图注入的对象。xfinder 在 `WorkspaceWindow.body` 里注入 `model`（XFinderApp.swift:24）：
+`@EnvironmentObject` 让视图从 SwiftUI 环境中获取一个已经由祖先视图注入的对象。xfinder 在 `WorkspaceWindow.body` 里注入 `model`（XFinderApp.swift:25）：
 
 ```swift
 WorkspaceView()
     .environmentObject(model)
 ```
 
-然后 `WorkspaceView`、`PaneView`、`FileRow` 等都通过 `@EnvironmentObject` 拿到同一个 `WorkspaceModel`（WorkspaceView.swift:8, 918, 1207）。这避免了把 `model` 一层层通过初始化器传下来。
+然后 `WorkspaceView`、`PaneView`、`FileRow` 等都通过 `@EnvironmentObject` 拿到同一个 `WorkspaceModel`（WorkspaceView.swift:6, 918, 1207）。这避免了把 `model` 一层层通过初始化器传下来。
 
 ### @Environment — 读取系统或自定义环境值
 
@@ -164,19 +164,19 @@ WorkspaceView()
 
 ### @FocusState — 追踪焦点
 
-`@FocusState` 把焦点状态绑定到视图。xfinder `PaneView` 用它追踪筛选框是否聚焦（WorkspaceView.swift:920）：
+`@FocusState` 把焦点状态绑定到视图。xfinder `PaneView` 用它追踪筛选框是否聚焦（PaneView.swift:14）：
 
 ```swift
 @FocusState private var filterFocused: Bool
 ```
 
-当筛选框获得焦点，`PaneView` 会通知模型把当前栏设为活跃（WorkspaceView.swift:930-932）。
+当筛选框获得焦点，`PaneView` 会通知模型把当前栏设为活跃（PaneView.swift:29-31）。
 
 ## ViewBuilder：让多个子视图能一起出现
 
 SwiftUI 的很多容器（如 `VStack`、`HStack`、`List`）接受一个 `@ViewBuilder` 闭包，允许你在里面写多个子视图，好像它们是一个整体。`@ViewBuilder` 把这些子视图拼成一个单一的 `some View` 返回。
 
-xfinder `SidebarView` 利用 `ViewBuilder` 在 `List` 里渲染多个分区（WorkspaceView.swift:298-310）：
+xfinder `SidebarView` 利用 `ViewBuilder` 在 `List` 里渲染多个分区（SidebarView.swift:32-55）：
 
 ```swift
 List {
@@ -193,7 +193,7 @@ List {
 
 ## 修饰符顺序很重要
 
-SwiftUI 修饰符是按顺序包裹视图的，顺序不同，结果不同。xfinder 给整个 `WorkspaceView` 加了两层背景（WorkspaceView.swift:36-41）：
+SwiftUI 修饰符是按顺序包裹视图的，顺序不同，结果不同。xfinder 给整个 `WorkspaceView` 加了两层背景（WorkspaceView.swift:50-55）：
 
 ```swift
 .background(Color(nsColor: .windowBackgroundColor))
@@ -205,7 +205,7 @@ SwiftUI 修饰符是按顺序包裹视图的，顺序不同，结果不同。xfi
 
 第一个 `.background` 把窗口背景涂成标准窗口色；第二个 `.background` 把一个零尺寸的 QuickLook 预览宿主叠在上面。如果调换顺序，预览宿主可能被第一层背景覆盖或布局出错。
 
-PathBar 也有类似的链式调用（WorkspaceView.swift:1479-1481）：
+PathBar 也有类似的链式调用（PathBar.swift:307-309）：
 
 ```swift
 .padding(.horizontal, 9)
@@ -217,7 +217,7 @@ PathBar 也有类似的链式调用（WorkspaceView.swift:1479-1481）：
 
 ## List、ForEach、LazyVGrid：懒与非懒
 
-容器决定了渲染开销。xfinder 同一个窗口里既用 `List`，又用 `LazyVGrid`（WorkspaceView.swift:1035 和 1049）：
+容器决定了渲染开销。xfinder 同一个窗口里既用 `List`，又用 `LazyVGrid`（OutlineFileListView.swift:5 和 1049）：
 
 ```swift
 List(selection: $pane.selection) {
@@ -233,7 +233,7 @@ List(selection: $pane.selection) {
 
 列表视图用 `List`，适合纵向滚动的单列内容。
 
-图标视图用 `LazyVGrid`（WorkspaceView.swift:1047-1103）：
+图标视图用 `LazyVGrid`（PaneView.swift:342-398）：
 
 ```swift
 LazyVGrid(columns: [GridItem(.adaptive(minimum: max(80, pane.iconSize + 34)))], spacing: 12) {
@@ -252,7 +252,7 @@ LazyVGrid(columns: [GridItem(.adaptive(minimum: max(80, pane.iconSize + 34)))], 
 
 ## ForEach 和身份：为什么用 `\.element.id` 而不是偏移量
 
-`ForEach` 需要知道每项的身份，以便在数据变化时只更新受影响的行。xfinder 在 `directoryPanes` 里这样写（WorkspaceView.swift:86）：
+`ForEach` 需要知道每项的身份，以便在数据变化时只更新受影响的行。xfinder 在 `directoryPanes` 里这样写（WorkspaceView.swift:101）：
 
 ```swift
 ForEach(Array(model.visiblePanes.enumerated()), id: \.element.id) { index, pane in
@@ -273,7 +273,7 @@ ForEach(Array(model.visiblePanes.enumerated()), id: \.element.id) { index, pane 
 
 `$pane.filter`、`$model.showViewOptions` 里的 `$` 是 Swift 自动合成的 `Binding`。当你对一个 `@State`、`@Published` 或 `@ObservedObject` 的属性加前缀 `$`，SwiftUI 就会合成一个读写该属性的 `Binding`。
 
-xfinder 把 `ViewOptions` sheet 绑定到 `model.showViewOptions`（WorkspaceView.swift:55）：
+xfinder 把 `ViewOptions` sheet 绑定到 `model.showViewOptions`（WorkspaceView.swift:69）：
 
 ```swift
 .sheet(isPresented: $model.showViewOptions) { ViewOptions(pane: model.current) }
@@ -285,7 +285,7 @@ xfinder 把 `ViewOptions` sheet 绑定到 `model.showViewOptions`（WorkspaceVie
 
 SwiftUI 有两种展示 sheet 的方式：`isPresented:` 用于没有载荷的简单开关；`item:` 用于传递一个 `Identifiable` 对象作为载荷。
 
-xfinder 里多个 sheet 都用 `item:`（WorkspaceView.swift:56-59）：
+xfinder 里多个 sheet 都用 `item:`（WorkspaceView.swift:70-74）：
 
 ```swift
 .sheet(item: $model.tagEdit) { TagsSheet(request: $0) }
@@ -300,13 +300,13 @@ xfinder 里多个 sheet 都用 `item:`（WorkspaceView.swift:56-59）：
 
 ## 菜单：commands 与 CommandMenu（简述）
 
-xfinder 的菜单栏由 `XFinderCommands` 定义，通过 `.commands { XFinderCommands() }` 注册（XFinderApp.swift:12）。`CommandMenu` 用来创建“显示”“前往”这样的自定义菜单（XFinderApp.swift:76、102）。菜单项里用 `Button` 声明动作，和 SwiftUI 其他地方一致。本章不展开，第 12 章会专门讲菜单和快捷键。
+xfinder 的菜单栏由 `XFinderCommands` 定义，通过 `.commands { XFinderCommands() }` 注册（XFinderApp.swift:12）。`CommandMenu` 用来创建“显示”“前往”这样的自定义菜单（XFinderApp.swift:117、102）。菜单项里用 `Button` 声明动作，和 SwiftUI 其他地方一致。本章不展开，第 12 章会专门讲菜单和快捷键。
 
 ## 生命周期修饰符：task、onChange、onReceive、onDrag、onDrop
 
 SwiftUI 提供一组修饰符把视图生命周期与业务逻辑连起来。
 
-`WorkspaceView` 用 `.task`、`onChange`、`onReceive` 处理各种事件（WorkspaceView.swift:66-77）：
+`WorkspaceView` 用 `.task`、`onChange`、`onReceive` 处理各种事件（WorkspaceView.swift:83-94）：
 
 ```swift
 .onReceive(NotificationCenter.default.publisher(for: .xfinderAbout)) { note in
@@ -324,15 +324,15 @@ SwiftUI 提供一组修饰符把视图生命周期与业务逻辑连起来。
 ```
 
 - `.onReceive`：订阅 Combine 发布者，适合响应系统通知（如磁盘挂载、文件变化）。
-- `.onChange(of:)`：监听某个值的变化（XFinderApp.swift:27 用于把布局数据写回 `SceneStorage`）。
-- `.task(id:)`：在视图出现时启动异步任务，视图消失时自动取消。PathBar 用它做路径补全防抖（WorkspaceView.swift:1486-1495）。
-- `.onDrag` / `.onDrop`：拖放。`PaneView` 使用 `.onDrop` 接收文件拖入（WorkspaceView.swift:990-993），`FileRow` 使用 `.onDrag` 提供拖出源（WorkspaceView.swift:1040）。
+- `.onChange(of:)`：监听某个值的变化（XFinderApp.swift:29 用于把布局数据写回 `SceneStorage`）。
+- `.task(id:)`：在视图出现时启动异步任务，视图消失时自动取消。PathBar 用它做路径补全防抖（PathBar.swift:325-343）。
+- `.onDrag` / `.onDrop`：拖放。`PaneView` 使用 `.onDrop` 接收文件拖入（PaneView.swift:148-151），`FileRow` 使用 `.onDrag` 提供拖出源（ColumnBrowserView.swift:177）。
 
 这些修饰符让你在声明式视图里安全地插入命令式的副作用，但要注意：副作用越多，`body` 越难以推理。尽量把业务逻辑留在模型里，视图只负责触发。
 
 ## 一个权变写法：directoryPanes 的 GeometryReader + ScrollViewReader
 
-xfinder 的多栏布局用了一个比较 hacky 的组合（WorkspaceView.swift:80-109）：
+xfinder 的多栏布局用了一个比较 hacky 的组合（WorkspaceView.swift:98-147）：
 
 ```swift
 private var directoryPanes: some View {
