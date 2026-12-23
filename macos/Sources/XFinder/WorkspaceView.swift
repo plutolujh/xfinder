@@ -114,32 +114,47 @@ struct WorkspaceView: View {
         }
     }
 
+    @ViewBuilder
     private var horizontalPanes: some View {
-        GeometryReader { geometry in
-            let minimum = CGFloat(model.paneCount * 265 + max(0, model.paneCount - 1))
-            ScrollViewReader { scroll in
-                ScrollView(.horizontal) {
-                    HSplitView {
-                        ForEach(Array(model.visiblePanes.enumerated()), id: \.element.id) { index, pane in
-                            PaneView(pane: pane, index: index)
-                                .frame(minWidth: 265, idealWidth: 390, maxWidth: .infinity, maxHeight: .infinity)
-                        }
-                    }
-                    .frame(width: max(minimum, geometry.size.width), height: geometry.size.height)
-                    .overlay {
-                        if minimum > geometry.size.width {
-                            HStack(spacing: 1) {
-                                ForEach(model.panes) { pane in
-                                    Color.clear.frame(width: 265).id(pane.id)
-                                }
-                            }
-                            .allowsHitTesting(false)
-                            .accessibilityHidden(true)
-                        }
-                    }
+        if model.paneCount == 1, let onlyPane = model.visiblePanes.first {
+            PaneView(pane: onlyPane, index: 0)
+                .frame(minWidth: 265, maxWidth: .infinity, maxHeight: .infinity)
+        } else if model.paneCount <= 3 {
+            // Native HSplitView without GeometryReader/ScrollView wrapper:
+            // avoids per-frame SwiftUI subtree rebuilds during window zoom/resize.
+            HSplitView {
+                ForEach(Array(model.visiblePanes.enumerated()), id: \.element.id) { index, pane in
+                    PaneView(pane: pane, index: index)
+                        .frame(minWidth: 265, idealWidth: 390, maxWidth: .infinity, maxHeight: .infinity)
                 }
-                .onChange(of: model.current.id) { id in
-                    if minimum > geometry.size.width { scroll.scrollTo(id) }
+            }
+        } else {
+            GeometryReader { geometry in
+                let minimum = CGFloat(model.paneCount * 265 + max(0, model.paneCount - 1))
+                ScrollViewReader { scroll in
+                    ScrollView(.horizontal) {
+                        HSplitView {
+                            ForEach(Array(model.visiblePanes.enumerated()), id: \.element.id) { index, pane in
+                                PaneView(pane: pane, index: index)
+                                    .frame(minWidth: 265, idealWidth: 390, maxWidth: .infinity, maxHeight: .infinity)
+                            }
+                        }
+                        .frame(width: max(minimum, geometry.size.width), height: geometry.size.height)
+                        .overlay {
+                            if minimum > geometry.size.width {
+                                HStack(spacing: 1) {
+                                    ForEach(model.panes) { pane in
+                                        Color.clear.frame(width: 265).id(pane.id)
+                                    }
+                                }
+                                .allowsHitTesting(false)
+                                .accessibilityHidden(true)
+                            }
+                        }
+                    }
+                    .onChange(of: model.current.id) { id in
+                        if minimum > geometry.size.width { scroll.scrollTo(id) }
+                    }
                 }
             }
         }

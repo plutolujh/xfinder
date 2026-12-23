@@ -41,9 +41,9 @@ struct WindowToolbar: NSViewRepresentable {
             for item in toolbar.items {
                 if let tool = Tool(rawValue: item.itemIdentifier.rawValue) {
                     let (label, _) = tool.presentation
-                    item.label = label
-                    item.paletteLabel = label
-                    item.toolTip = label
+                    if item.label != label { item.label = label }
+                    if item.paletteLabel != label { item.paletteLabel = label }
+                    if item.toolTip != label { item.toolTip = label }
                 }
                 if item.itemIdentifier == Tool.iconSize.identifier, let slider = item.view as? NSSlider {
                     slider.minValue = model.current.view == "icon" ? 20 : 14
