@@ -32,9 +32,10 @@ private struct WorkspaceWindow: View {
 
 @MainActor
 struct XFinderCommands: Commands {
-    private static let fallbackVersion = "0.6.1"
+    private static let fallbackVersion = "0.7.0"
     @FocusedObject private var model: WorkspaceModel?
     @ObservedObject private var localization = AppLocalization.shared
+    @AppStorage(PreferredTerminalApp.defaultsKey) private var preferredTerminal = PreferredTerminalApp.terminal.rawValue
 
     var body: some Commands {
         CommandGroup(replacing: .appInfo) {
@@ -47,6 +48,14 @@ struct XFinderCommands: Commands {
                 Picker(L("语言"), selection: $localization.language) {
                     ForEach(AppLanguage.allCases) { lang in
                         Text(lang.menuTitle).tag(lang)
+                    }
+                }
+                .pickerStyle(.inline)
+            }
+            Menu(L("默认终端", "Default Terminal")) {
+                Picker(L("默认终端", "Default Terminal"), selection: $preferredTerminal) {
+                    ForEach(PreferredTerminalApp.allCases) { app in
+                        Text(app.displayName).tag(app.rawValue)
                     }
                 }
                 .pickerStyle(.inline)

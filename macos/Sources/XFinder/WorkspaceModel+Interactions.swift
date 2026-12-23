@@ -2,6 +2,43 @@ import AppKit
 import Foundation
 import UniformTypeIdentifiers
 
+enum PreferredTerminalApp: String, CaseIterable, Identifiable, Sendable {
+    static let defaultsKey = "xfinder.preferredTerminal"
+
+    case terminal
+    case iterm2
+    case warp
+    case ghostty
+
+    var id: String { rawValue }
+
+    var displayName: String {
+        switch self {
+        case .terminal: return "Terminal"
+        case .iterm2: return "iTerm2"
+        case .warp: return "Warp"
+        case .ghostty: return "Ghostty"
+        }
+    }
+
+    var bundleIdentifier: String? {
+        switch self {
+        case .terminal: return "com.apple.Terminal"
+        case .iterm2: return "com.googlecode.iterm2"
+        case .warp: return "dev.warp.Warp-Stable"
+        case .ghostty: return "com.mitchellh.ghostty"
+        }
+    }
+
+    static var current: PreferredTerminalApp {
+        guard let raw = UserDefaults.standard.string(forKey: defaultsKey),
+              let app = PreferredTerminalApp(rawValue: raw) else {
+            return .terminal
+        }
+        return app
+    }
+}
+
 extension WorkspaceModel {
     static let directoryProxy = UTType(exportedAs: "app.xfinder.directory-proxy")
     static let fileDrag = UTType(exportedAs: "app.xfinder.file-drag")
@@ -49,6 +86,7 @@ extension WorkspaceModel {
     }
 
     func openSelected() {
+        guard current.renaming == nil else { return }
         guard let entry = current.selectedEntries.first else { return }
         open(entry, in: current)
     }
@@ -187,6 +225,21 @@ extension WorkspaceModel {
     }
 
     func openTerminal(at url: URL) {
+        let preferred = PreferredTerminalApp.current
+        if preferred != .terminal,
+           let bundleID = preferred.bundleIdentifier,
+           let appURL = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID) {
+            let config = NSWorkspace.OpenConfiguration()
+            NSWorkspace.shared.open([url], withApplicationAt: appURL, configuration: config) { [weak self] _, error in
+                if let error {
+                    Task { @MainActor [weak self] in
+                        self?.show("无法打开 \(preferred.displayName)：" + error.localizedDescription)
+                    }
+                }
+            }
+            return
+        }
+
         let quoted = "'" + url.path.replacingOccurrences(of: "'", with: "'\\''") + "'"
         let cmd = "cd " + quoted
         let escaped = cmd.replacingOccurrences(of: "\\", with: "\\\\")

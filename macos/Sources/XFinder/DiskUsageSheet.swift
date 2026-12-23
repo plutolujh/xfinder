@@ -158,17 +158,35 @@ struct DiskUsageSheet: View {
                 Text(L("此目录为空")).foregroundStyle(.secondary)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else if let report {
-                ScrollView {
-                    LazyVStack(spacing: 4) {
-                        ForEach(report.items) { item in
-                            usageRow(item: item, totalBytes: max(1, report.totalBytes))
+                HStack(alignment: .top, spacing: 14) {
+                    DiskUsageRingChart(
+                        items: report.items,
+                        totalBytes: max(1, report.totalBytes),
+                        onSelect: { item in
+                            if item.isDirectory {
+                                currentRoot = item.url
+                                startScan()
+                            } else {
+                                model.current.navigate(item.url.deletingLastPathComponent())
+                                model.current.selection = [item.url]
+                                dismiss()
+                            }
+                        }
+                    )
+                    .frame(width: 210)
+
+                    ScrollView {
+                        LazyVStack(spacing: 4) {
+                            ForEach(report.items) { item in
+                                usageRow(item: item, totalBytes: max(1, report.totalBytes))
+                            }
                         }
                     }
                 }
             }
         }
         .padding(16)
-        .frame(width: 680, height: 480)
+        .frame(width: 780, height: 500)
         .onAppear { startScan() }
         .onDisappear { scanTask?.cancel() }
     }
@@ -275,5 +293,134 @@ struct DiskUsageSheet: View {
                 model.show("无法移到废纸篓：\(err.localizedDescription)")
             }
         }
+    }
+}
+
+@MainActor
+private struct DiskUsageRingChart: View {
+    let items: [DiskUsageItem]
+    let totalBytes: Int64
+    let onSelect: (DiskUsageItem) -> Void
+    @State private var hoveredID: UUID?
+
+    private static let palette: [Color] = [
+        .blue, .orange, .teal, .purple, .pink, .green, .indigo, .gray,
+    ]
+
+    private struct Slice: Identifiable {
+        let id = UUID()
+        let item: DiskUsageItem?
+        let label: String
+        let bytes: Int64
+        let startFraction: Double
+        let endFraction: Double
+        let color: Color
+    }
+
+    private var slices: [Slice] {
+        let nonZero = items.filter { $0.bytes > 0 }
+        guard !nonZero.isEmpty else { return [] }
+        let top = Array(nonZero.prefix(7))
+        let rest = nonZero.dropFirst(7)
+        let restBytes = rest.reduce(Int64(0)) { $0 + $1.bytes }
+
+        var result: [Slice] = []
+        var cursor = 0.0
+        for (idx, item) in top.enumerated() {
+            let frac = Double(item.bytes) / Double(totalBytes)
+            result.append(Slice(
+                item: item,
+                label: item.name,
+                bytes: item.bytes,
+                startFraction: cursor,
+                endFraction: min(1.0, cursor + frac),
+                color: Self.palette[idx % (Self.palette.count - 1)]
+            ))
+            cursor += frac
+        }
+        if restBytes > 0 {
+            result.append(Slice(
+                item: nil,
+                label: L("其他 (\(rest.count) 项)", "Other (\(rest.count))"),
+                bytes: restBytes,
+                startFraction: cursor,
+                endFraction: 1.0,
+                color: .gray.opacity(0.6)
+            ))
+        }
+        return result
+    }
+
+    var body: some View {
+        let currentSlices = slices
+        let activeSlice = currentSlices.first(where: { $0.id == hoveredID })
+        VStack(spacing: 12) {
+            ZStack {
+                Circle()
+                    .stroke(Color.primary.opacity(0.08), lineWidth: 22)
+                ForEach(currentSlices) { slice in
+                    Circle()
+                        .trim(from: slice.startFraction, to: max(slice.startFraction, slice.endFraction - 0.004))
+                        .stroke(
+                            slice.color.opacity(hoveredID == nil || hoveredID == slice.id ? 1.0 : 0.35),
+                            style: StrokeStyle(lineWidth: hoveredID == slice.id ? 26 : 22, lineCap: .butt)
+                        )
+                        .rotationEffect(.degrees(-90))
+                        .animation(.easeOut(duration: 0.15), value: hoveredID)
+                }
+                VStack(spacing: 2) {
+                    Text(FileService.formatBytes(activeSlice?.bytes ?? totalBytes))
+                        .font(.system(size: 14, weight: .semibold, design: .rounded).monospacedDigit())
+                    Text(activeSlice?.label ?? L("总计", "Total"))
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                        .frame(maxWidth: 94)
+                }
+            }
+            .frame(width: 152, height: 152)
+            .padding(.top, 6)
+
+            VStack(alignment: .leading, spacing: 4) {
+                ForEach(currentSlices) { slice in
+                    Button {
+                        if let item = slice.item { onSelect(item) }
+                    } label: {
+                        HStack(spacing: 6) {
+                            Circle()
+                                .fill(slice.color)
+                                .frame(width: 8, height: 8)
+                            Text(slice.label)
+                                .font(.caption)
+                                .lineLimit(1)
+                                .truncationMode(.middle)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                            Text(FileService.formatBytes(slice.bytes))
+                                .font(.caption2.monospacedDigit())
+                                .foregroundStyle(.secondary)
+                        }
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 3)
+                        .background(
+                            hoveredID == slice.id ? Color.primary.opacity(0.08) : Color.clear,
+                            in: RoundedRectangle(cornerRadius: 5)
+                        )
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(slice.item == nil)
+                    .onHover { isHovering in
+                        hoveredID = isHovering ? slice.id : (hoveredID == slice.id ? nil : hoveredID)
+                    }
+                }
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(10)
+        .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 10))
+        .overlay(
+            RoundedRectangle(cornerRadius: 10)
+                .stroke(Color(nsColor: .separatorColor).opacity(0.6), lineWidth: 0.75)
+        )
     }
 }

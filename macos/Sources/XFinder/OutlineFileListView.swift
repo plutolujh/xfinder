@@ -413,13 +413,37 @@ struct OutlineFileListView: NSViewRepresentable {
             return node.children![index]
         }
 
+        private func isCircularSymlink(_ node: OutlineNode, in outlineView: NSOutlineView) -> Bool {
+            guard node.entry.isSymlink, node.entry.isDirectory else { return false }
+            let target = (node.entry.targetPath.map { URL(fileURLWithPath: $0) } ?? node.entry.url)
+                .resolvingSymlinksInPath()
+                .standardizedFileURL
+            let rootResolved = pane.url.resolvingSymlinksInPath().standardizedFileURL
+            if FileService.sameDirectory(target, rootResolved) || FileService.isInside(rootResolved, of: target) {
+                return true
+            }
+            var ancestor = outlineView.parent(forItem: node) as? OutlineNode
+            while let currentAncestor = ancestor {
+                let ancestorURL = (currentAncestor.entry.targetPath.map { URL(fileURLWithPath: $0) } ?? currentAncestor.entry.url)
+                    .resolvingSymlinksInPath()
+                    .standardizedFileURL
+                if FileService.sameDirectory(target, ancestorURL) || FileService.isInside(ancestorURL, of: target) {
+                    return true
+                }
+                ancestor = outlineView.parent(forItem: currentAncestor) as? OutlineNode
+            }
+            return false
+        }
+
         func outlineView(_ outlineView: NSOutlineView, isItemExpandable item: Any) -> Bool {
             guard pane.searchHits == nil, let node = item as? OutlineNode else { return false }
-            return node.entry.isDirectory
+            guard node.entry.isDirectory else { return false }
+            return !isCircularSymlink(node, in: outlineView)
         }
 
         func outlineView(_ outlineView: NSOutlineView, shouldExpandItem item: Any) -> Bool {
             guard let node = item as? OutlineNode, node.entry.isDirectory else { return false }
+            guard !isCircularSymlink(node, in: outlineView) else { return false }
             if node.children == nil && !node.isLoading {
                 loadChildren(for: node, in: outlineView)
             }
@@ -756,6 +780,10 @@ struct OutlineFileListView: NSViewRepresentable {
 
         @objc func handleDoubleClick(_ sender: Any?) {
             guard let outline = outlineView else { return }
+            if pane.renaming != nil {
+                activeRenamingURL = nil
+                pane.renaming = nil
+            }
             let row = outline.clickedRow
             guard row >= 0, let node = outline.item(atRow: row) as? OutlineNode else { return }
             model.open(node.entry, in: pane)
@@ -771,6 +799,15 @@ struct OutlineFileListView: NSViewRepresentable {
                 model.focus(pane)
                 model.commitRename()
                 outlineView?.window?.makeFirstResponder(outlineView)
+                return true
+            }
+            if commandSelector == #selector(NSResponder.insertTab(_:)) || commandSelector == #selector(NSResponder.insertBacktab(_:)) {
+                let delta = commandSelector == #selector(NSResponder.insertBacktab(_:)) ? -1 : 1
+                pane.renameText = textView.string
+                activeRenamingURL = nil
+                (control as? NSTextField)?.isEditable = false
+                model.focus(pane)
+                model.commitRenameAndAdvance(by: delta)
                 return true
             }
             if commandSelector == #selector(NSResponder.cancelOperation(_:)) {
@@ -810,6 +847,10 @@ struct OutlineFileListView: NSViewRepresentable {
             }
 
             guard let outline = outlineView else { return }
+            if pane.renaming != nil {
+                activeRenamingURL = nil
+                pane.renaming = nil
+            }
             let row = outline.clickedRow
             guard row >= 0, let node = outline.item(atRow: row) as? OutlineNode else {
                 menu.addItem(makeItem(L("新建文件夹"), action: #selector(ctxNewFolder)))
@@ -1092,6 +1133,18 @@ private final class FileNameCellView: NSTableCellView {
         for view in tagsStack.arrangedSubviews {
             tagsStack.removeArrangedSubview(view)
             view.removeFromSuperview()
+        }
+        if entry.iCloudStatus == .notDownloaded,
+           let cloudSymbol = NSImage(systemSymbolName: "icloud.and.arrow.down", accessibilityDescription: "iCloud") {
+            let cloudView = NSImageView(image: cloudSymbol)
+            cloudView.contentTintColor = .secondaryLabelColor
+            cloudView.translatesAutoresizingMaskIntoConstraints = false
+            NSLayoutConstraint.activate([
+                cloudView.widthAnchor.constraint(equalToConstant: 14),
+                cloudView.heightAnchor.constraint(equalToConstant: 12),
+            ])
+            cloudView.toolTip = L("仅保存在 iCloud（打开以下载）", "Stored in iCloud (open to download)")
+            tagsStack.addArrangedSubview(cloudView)
         }
         for tag in entry.tags.prefix(3) {
             let dot = NSView(frame: NSRect(x: 0, y: 0, width: 8, height: 8))

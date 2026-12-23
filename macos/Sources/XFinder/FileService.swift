@@ -39,6 +39,13 @@ enum ConflictPolicy: String, Codable {
     case merge
 }
 
+enum ICloudStatus: String, Hashable, Sendable {
+    case none
+    case notDownloaded
+    case downloaded
+    case current
+}
+
 struct FileEntry: Identifiable, Hashable, Sendable {
     let url: URL
     let name: String
@@ -53,6 +60,7 @@ struct FileEntry: Identifiable, Hashable, Sendable {
     let kind: String
     let hidden: Bool
     let tags: [FinderTag]
+    let iCloudStatus: ICloudStatus
 
     var id: URL { url }
 
@@ -69,7 +77,8 @@ struct FileEntry: Identifiable, Hashable, Sendable {
         created: Date = .distantPast,
         kind: String,
         hidden: Bool,
-        tags: [FinderTag] = []
+        tags: [FinderTag] = [],
+        iCloudStatus: ICloudStatus = .none
     ) {
         self.url = url
         self.name = name
@@ -84,6 +93,7 @@ struct FileEntry: Identifiable, Hashable, Sendable {
         self.kind = kind
         self.hidden = hidden
         self.tags = tags
+        self.iCloudStatus = iCloudStatus
     }
 }
 
@@ -423,6 +433,7 @@ enum FileService {
     private static let coreEntryKeys: Set<URLResourceKey> = [
         .isDirectoryKey, .isPackageKey, .isSymbolicLinkKey, .isAliasFileKey, .fileSizeKey, .totalFileSizeKey,
         .contentModificationDateKey, .creationDateKey, .isHiddenKey, .tagNamesKey, .localizedNameKey,
+        .isUbiquitousItemKey, .ubiquitousItemDownloadingStatusKey,
     ]
     private static let entryKeys: Set<URLResourceKey> = coreEntryKeys.union([.localizedTypeDescriptionKey])
     private static let ioQueue = DispatchQueue(label: "app.xfinder.file-operations", qos: .userInitiated)
@@ -710,6 +721,17 @@ enum FileService {
         } else {
             shownName = rawName
         }
+        let cloudStatus: ICloudStatus
+        if values.isUbiquitousItem == true {
+            switch values.ubiquitousItemDownloadingStatus {
+            case .notDownloaded: cloudStatus = .notDownloaded
+            case .downloaded: cloudStatus = .downloaded
+            case .current: cloudStatus = .current
+            default: cloudStatus = .none
+            }
+        } else {
+            cloudStatus = .none
+        }
         return FileEntry(
             url: item.standardizedFileURL,
             name: rawName,
@@ -723,7 +745,8 @@ enum FileService {
             created: values.creationDate ?? .distantPast,
             kind: isAlias ? "替身" : (isPackage && item.pathExtension.lowercased() == "app" && (values.localizedTypeDescription?.isEmpty ?? true) ? "应用程序" : kindLabel(name: rawName, isDirectory: directory, isLink: isLink, system: values.localizedTypeDescription)),
             hidden: values.isHidden == true || rawName.hasPrefix("."),
-            tags: parsedTags
+            tags: parsedTags,
+            iCloudStatus: cloudStatus
         )
     }
 
@@ -1367,10 +1390,43 @@ enum FileService {
         return FolderMetrics(totalBytes: totalBytes, itemCount: count)
     }
 
+    enum ChecksumAlgorithm: String, CaseIterable, Identifiable, Sendable {
+        case md5 = "MD5"
+        case sha1 = "SHA-1"
+        case sha256 = "SHA-256"
+        case sha512 = "SHA-512"
+
+        var id: String { rawValue }
+    }
+
     static func sha256(of url: URL) throws -> String {
+        try checksum(of: url, algorithm: .sha256)
+    }
+
+    static func checksum(of url: URL, algorithm: ChecksumAlgorithm) throws -> String {
         let handle = try FileHandle(forReadingFrom: url)
         defer { try? handle.close() }
-        var hasher = SHA256()
+        switch algorithm {
+        case .md5:
+            var hasher = Insecure.MD5()
+            try feedChunks(from: handle) { hasher.update(data: $0) }
+            return hasher.finalize().map { String(format: "%02x", $0) }.joined()
+        case .sha1:
+            var hasher = Insecure.SHA1()
+            try feedChunks(from: handle) { hasher.update(data: $0) }
+            return hasher.finalize().map { String(format: "%02x", $0) }.joined()
+        case .sha256:
+            var hasher = SHA256()
+            try feedChunks(from: handle) { hasher.update(data: $0) }
+            return hasher.finalize().map { String(format: "%02x", $0) }.joined()
+        case .sha512:
+            var hasher = SHA512()
+            try feedChunks(from: handle) { hasher.update(data: $0) }
+            return hasher.finalize().map { String(format: "%02x", $0) }.joined()
+        }
+    }
+
+    private static func feedChunks(from handle: FileHandle, update: (Data) -> Void) throws {
         var chunkIndex = 0
         while true {
             if chunkIndex.isMultiple(of: 16) {
@@ -1378,10 +1434,9 @@ enum FileService {
             }
             let chunk = try handle.read(upToCount: 65_536) ?? Data()
             if chunk.isEmpty { break }
-            hasher.update(data: chunk)
+            update(chunk)
             chunkIndex += 1
         }
-        return hasher.finalize().map { String(format: "%02x", $0) }.joined()
     }
 
     static func posixPermissions(of url: URL) -> UInt16? {

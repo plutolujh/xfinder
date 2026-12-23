@@ -67,4 +67,67 @@ final class FinderParityTests: XCTestCase {
         pane.closeTab(pane.activeTabID)
         XCTAssertEqual(pane.tabs.count, 1)
     }
+
+    func testChecksumAlgorithmsProduceExpectedHexDigests() throws {
+        let fm = FileManager.default
+        let file = fm.temporaryDirectory.appendingPathComponent("xfinder-hash-\(UUID().uuidString).txt")
+        try Data("hello".utf8).write(to: file)
+        defer { try? fm.removeItem(at: file) }
+
+        XCTAssertEqual(try FileService.checksum(of: file, algorithm: .md5), "5d41402abc4b2a76b9719d911017c592")
+        XCTAssertEqual(try FileService.checksum(of: file, algorithm: .sha1), "aaf4c61ddcc5e8a2dabede0f3b482cd9aea9434d")
+        XCTAssertEqual(try FileService.checksum(of: file, algorithm: .sha256), "2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824")
+        XCTAssertEqual(try FileService.checksum(of: file, algorithm: .sha512).count, 128)
+    }
+
+    func testPreferredTerminalAppBundleIdentifiers() {
+        XCTAssertEqual(PreferredTerminalApp.terminal.bundleIdentifier, "com.apple.Terminal")
+        XCTAssertEqual(PreferredTerminalApp.iterm2.bundleIdentifier, "com.googlecode.iterm2")
+        XCTAssertEqual(PreferredTerminalApp.warp.bundleIdentifier, "dev.warp.Warp-Stable")
+        XCTAssertEqual(PreferredTerminalApp.ghostty.bundleIdentifier, "com.mitchellh.ghostty")
+    }
+
+    func testInspectorLoadTextReadsExtensionlessAndRejectsBinary() throws {
+        let fm = FileManager.default
+        let root = fm.temporaryDirectory.appendingPathComponent("xfinder-viewtext-\(UUID().uuidString)", isDirectory: true)
+        try fm.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: root) }
+
+        let config = root.appendingPathComponent("custom_config")
+        try Data("PORT=8080\nHOST=127.0.0.1\n".utf8).write(to: config)
+        if case .text(let content, let lines, let truncated) = InspectorPreviewClassifier.loadText(from: config) {
+            XCTAssertTrue(content.contains("PORT=8080"))
+            XCTAssertEqual(lines, 3)
+            XCTAssertFalse(truncated)
+        } else {
+            XCTFail("Expected text content for extensionless UTF-8 file")
+        }
+
+        let bin = root.appendingPathComponent("blob.bin")
+        try Data([0x89, 0x50, 0x00, 0x47]).write(to: bin)
+        if case .thumbnail = InspectorPreviewClassifier.loadText(from: bin) {
+            // expected
+        } else {
+            XCTFail("Expected binary file with null byte to fall back to thumbnail")
+        }
+    }
+
+    func testRenameModeSafetyLockPreventsTrashing() throws {
+        let fm = FileManager.default
+        let root = fm.temporaryDirectory.appendingPathComponent("xfinder-renamelock-\(UUID().uuidString)", isDirectory: true)
+        try fm.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: root) }
+
+        let file = root.appendingPathComponent("keep.txt")
+        try Data("safe".utf8).write(to: file)
+
+        let model = WorkspaceModel()
+        model.current.navigate(root)
+        model.current.selection = [file]
+        model.current.renaming = file
+        model.current.renameText = "keep.txt"
+
+        model.trashSelection()
+        XCTAssertTrue(fm.fileExists(atPath: file.path), "Trash must be blocked while inline rename is active")
+    }
 }

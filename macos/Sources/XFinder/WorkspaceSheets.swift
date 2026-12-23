@@ -153,6 +153,8 @@ struct InspectorView: View {
     @State private var folderMetrics: FolderMetrics?
     @State private var loadingMetrics = false
     @State private var checksum: String?
+    @State private var checksumAlgorithm: FileService.ChecksumAlgorithm = .sha256
+    @State private var expectedChecksum = ""
     @State private var loadingChecksum = false
     @State private var posixMode: UInt16?
     @State private var isLocked = false
@@ -241,23 +243,63 @@ struct InspectorView: View {
 
                     if !entry.isDirectory {
                         Divider()
-                        if let checksum {
-                            Text("SHA-256").foregroundStyle(.secondary)
-                            FullPath(text: checksum)
-                            Button(L("复制校验和")) {
-                                NSPasteboard.general.clearContents()
-                                NSPasteboard.general.setString(checksum, forType: .string)
-                                model.show("已复制 SHA-256")
-                            }
-                            .buttonStyle(.borderless)
-                        } else if loadingChecksum {
+                        VStack(alignment: .leading, spacing: 6) {
                             HStack(spacing: 6) {
-                                ProgressView().controlSize(.mini)
-                                Text(L("正在计算 SHA-256…")).foregroundStyle(.secondary)
+                                Text(L("校验和", "Checksum"))
+                                    .foregroundStyle(.secondary)
+                                Spacer()
+                                Picker("", selection: $checksumAlgorithm) {
+                                    ForEach(FileService.ChecksumAlgorithm.allCases) { alg in
+                                        Text(alg.rawValue).tag(alg)
+                                    }
+                                }
+                                .labelsHidden()
+                                .pickerStyle(.menu)
+                                .controlSize(.small)
+                                .onChange(of: checksumAlgorithm) { _ in
+                                    if checksum != nil || loadingChecksum {
+                                        checksum = nil
+                                        calculateChecksum(for: entry.url)
+                                    }
+                                }
                             }
-                        } else {
-                            Button(L("计算 SHA-256 校验和")) { calculateChecksum(for: entry.url) }
+                            if let checksum {
+                                FullPath(text: checksum)
+                                HStack(spacing: 8) {
+                                    Button(L("复制校验和")) {
+                                        NSPasteboard.general.clearContents()
+                                        NSPasteboard.general.setString(checksum, forType: .string)
+                                        model.show("已复制 \(checksumAlgorithm.rawValue)")
+                                    }
+                                    .buttonStyle(.borderless)
+                                    Spacer()
+                                    if !expectedChecksum.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                                        let matched = expectedChecksum
+                                            .trimmingCharacters(in: .whitespacesAndNewlines)
+                                            .lowercased() == checksum.lowercased()
+                                        Label(
+                                            matched ? L("校验一致", "Match") : L("校验不一致", "Mismatch"),
+                                            systemImage: matched ? "checkmark.circle.fill" : "xmark.octagon.fill"
+                                        )
+                                        .font(.caption.weight(.semibold))
+                                        .foregroundStyle(matched ? Color.green : Color.red)
+                                    }
+                                }
+                                TextField(L("粘贴预期校验和对比…", "Paste expected hash to verify…"), text: $expectedChecksum)
+                                    .textFieldStyle(.roundedBorder)
+                                    .font(.system(size: 11, design: .monospaced))
+                            } else if loadingChecksum {
+                                HStack(spacing: 6) {
+                                    ProgressView().controlSize(.mini)
+                                    Text(L("正在计算 \(checksumAlgorithm.rawValue)…", "Computing \(checksumAlgorithm.rawValue)…"))
+                                        .foregroundStyle(.secondary)
+                                }
+                            } else {
+                                Button(L("计算 \(checksumAlgorithm.rawValue) 校验和", "Compute \(checksumAlgorithm.rawValue)")) {
+                                    calculateChecksum(for: entry.url)
+                                }
                                 .buttonStyle(.borderless)
+                            }
                         }
                     }
 
@@ -280,6 +322,7 @@ struct InspectorView: View {
             folderMetrics = nil
             loadingMetrics = false
             checksum = nil
+            expectedChecksum = ""
             loadingChecksum = false
             guard let entry = pane.selectedEntries.first else {
                 posixMode = nil
@@ -343,12 +386,13 @@ struct InspectorView: View {
     }
 
     private func calculateChecksum(for url: URL) {
+        let alg = checksumAlgorithm
         loadingChecksum = true
         Task {
             let result = await Task.detached(priority: .utility) {
-                Result { try FileService.sha256(of: url) }
+                Result { try FileService.checksum(of: url, algorithm: alg) }
             }.value
-            guard pane.selectedEntries.first?.url == url else { return }
+            guard pane.selectedEntries.first?.url == url, checksumAlgorithm == alg else { return }
             loadingChecksum = false
             switch result {
             case .success(let digest):

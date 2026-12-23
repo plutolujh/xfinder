@@ -1615,6 +1615,7 @@ final class WorkspaceModel: ObservableObject {
     }
 
     func sendToOther(_ op: TransferOp) {
+        guard current.renaming == nil else { return }
         let sources = current.selectedEntries.map(\.url)
         guard !sources.isEmpty else { show("先选择文件"); return }
         guard let other = otherIndex() else { show("请先添加一个目录栏"); return }
@@ -1780,6 +1781,22 @@ final class WorkspaceModel: ObservableObject {
         }
     }
 
+    /// Commits the active inline rename and immediately moves the rename editor to the next/previous item (Tab / Shift+Tab).
+    func commitRenameAndAdvance(by delta: Int) {
+        guard let currentURL = current.renaming else { return }
+        let visibleBefore = current.visible
+        let currentIndex = visibleBefore.firstIndex(where: { $0.url == currentURL })
+        commitRename()
+        guard let currentIndex else { return }
+        let nextIndex = currentIndex + delta
+        guard visibleBefore.indices.contains(nextIndex) else { return }
+        let nextEntry = visibleBefore[nextIndex]
+        current.selection = [nextEntry.url]
+        current.renameText = nextEntry.name
+        current.renaming = nextEntry.url
+        current.scrollTarget = nextEntry.url
+    }
+
     func startBatchRename() {
         let entries = current.selectedEntries
         guard entries.count >= 2 else {
@@ -1821,6 +1838,7 @@ final class WorkspaceModel: ObservableObject {
     }
 
     func trashSelection() {
+        guard current.renaming == nil else { return }
         trashURLs(current.selectedEntries.map(\.url))
     }
 

@@ -79,7 +79,7 @@ enum InspectorPreviewClassifier {
         }
     }
 
-    private static func loadText(from url: URL, maxBytes: Int) -> InspectorPreviewContent {
+    static func loadText(from url: URL, maxBytes: Int = 196_608) -> InspectorPreviewContent {
         guard let handle = try? FileHandle(forReadingFrom: url) else { return .thumbnail }
         defer { try? handle.close() }
         let chunk = (try? handle.read(upToCount: maxBytes + 1)) ?? Data()
@@ -101,6 +101,11 @@ struct InspectorPreviewView: View {
     @State private var loaded: InspectorPreviewContent = .thumbnail
     @State private var loadedImage: NSImage?
     @State private var copied = false
+    @State private var isEditing = false
+    @State private var draftText = ""
+    @State private var savedBanner = false
+    @State private var saveError: String?
+    @State private var binaryNotice = false
 
     var body: some View {
         Group {
@@ -112,31 +117,76 @@ struct InspectorPreviewView: View {
                             .font(.caption2)
                             .foregroundStyle(.secondary)
                         Spacer()
-                        Button(copied ? L("已复制", "Copied") : L("复制内容", "Copy")) {
-                            NSPasteboard.general.clearContents()
-                            NSPasteboard.general.setString(content, forType: .string)
-                            copied = true
-                            Task {
-                                try? await Task.sleep(nanoseconds: 1_200_000_000)
-                                copied = false
+                        if isEditing {
+                            Button(L("取消", "Cancel")) {
+                                isEditing = false
+                                saveError = nil
                             }
+                            .buttonStyle(.borderless)
+                            .font(.caption2)
+                            Button(L("保存", "Save")) {
+                                saveDraft()
+                            }
+                            .buttonStyle(.borderedProminent)
+                            .controlSize(.mini)
+                            .keyboardShortcut("s", modifiers: [.command])
+                        } else {
+                            if savedBanner {
+                                Text(L("已保存", "Saved"))
+                                    .font(.caption2.weight(.medium))
+                                    .foregroundStyle(.green)
+                            }
+                            if !truncated {
+                                Button(L("编辑", "Edit")) {
+                                    draftText = content
+                                    saveError = nil
+                                    isEditing = true
+                                }
+                                .buttonStyle(.borderless)
+                                .font(.caption2)
+                            }
+                            Button(copied ? L("已复制", "Copied") : L("复制内容", "Copy")) {
+                                NSPasteboard.general.clearContents()
+                                NSPasteboard.general.setString(content, forType: .string)
+                                copied = true
+                                Task {
+                                    try? await Task.sleep(nanoseconds: 1_200_000_000)
+                                    copied = false
+                                }
+                            }
+                            .buttonStyle(.borderless)
+                            .font(.caption2)
                         }
-                        .buttonStyle(.borderless)
-                        .font(.caption2)
                     }
-                    ScrollView([.vertical, .horizontal]) {
-                        Text(content)
+                    if let saveError {
+                        Text(saveError)
+                            .font(.caption2)
+                            .foregroundStyle(.red)
+                    }
+                    if isEditing {
+                        TextEditor(text: $draftText)
                             .font(.system(size: 11, design: .monospaced))
-                            .textSelection(.enabled)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .padding(8)
+                            .frame(height: 230)
+                            .clipShape(RoundedRectangle(cornerRadius: 6))
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 6)
+                                    .stroke(Color.accentColor.opacity(0.6), lineWidth: 1)
+                            )
+                    } else {
+                        ScrollView([.vertical, .horizontal]) {
+                            Text(content)
+                                .font(.system(size: 11, design: .monospaced))
+                                .textSelection(.enabled)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .padding(8)
+                        }
+                        .frame(height: 220)
+                        .background(Color(nsColor: .textBackgroundColor), in: RoundedRectangle(cornerRadius: 6))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 6)
+                                .stroke(Color(nsColor: .separatorColor), lineWidth: 0.5)
+                        )
                     }
-                    .frame(height: 220)
-                    .background(Color(nsColor: .textBackgroundColor), in: RoundedRectangle(cornerRadius: 6))
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 6)
-                            .stroke(Color(nsColor: .separatorColor), lineWidth: 0.5)
-                    )
                 }
 
             case .image(let width, let height):
@@ -177,16 +227,35 @@ struct InspectorPreviewView: View {
                     .clipShape(RoundedRectangle(cornerRadius: 6))
 
             case .thumbnail:
-                HStack {
-                    Spacer(minLength: 0)
-                    FileThumbnailView(entry: entry, size: 96)
-                    Spacer(minLength: 0)
+                VStack(spacing: 6) {
+                    HStack {
+                        Spacer(minLength: 0)
+                        FileThumbnailView(entry: entry, size: 96)
+                        Spacer(minLength: 0)
+                    }
+                    if !entry.isDirectory && !entry.isPackage {
+                        if binaryNotice {
+                            Text(L("该文件包含二进制数据，无法以文本查看", "Binary file — cannot preview as text"))
+                                .font(.caption2)
+                                .foregroundStyle(.secondary)
+                        } else {
+                            Button(L("以文本查看", "View as Text")) {
+                                loadForcedText()
+                            }
+                            .buttonStyle(.borderless)
+                            .font(.caption2)
+                        }
+                    }
                 }
                 .padding(.vertical, 4)
             }
         }
         .task(id: "\(entry.url.path)|\(entry.modified.timeIntervalSinceReferenceDate)") {
             copied = false
+            isEditing = false
+            saveError = nil
+            savedBanner = false
+            binaryNotice = false
             loaded = .thumbnail
             loadedImage = nil
             let currentEntry = entry
@@ -204,6 +273,44 @@ struct InspectorPreviewView: View {
                     loadedImage = NSImage(data: data)
                 }
             }
+        }
+    }
+
+    private func loadForcedText() {
+        let url = entry.url
+        Task {
+            let result = await Task.detached(priority: .userInitiated) {
+                InspectorPreviewClassifier.loadText(from: url)
+            }.value
+            if case .text = result {
+                loaded = result
+            } else {
+                binaryNotice = true
+            }
+        }
+    }
+
+    private func saveDraft() {
+        let url = entry.url
+        let text = draftText
+        do {
+            try text.write(to: url, atomically: true, encoding: .utf8)
+            let lines = text.isEmpty ? 0 : text.reduce(1) { $0 + ($1 == "\n" ? 1 : 0) }
+            loaded = .text(content: text, lineCount: lines, truncated: false)
+            isEditing = false
+            saveError = nil
+            savedBanner = true
+            NotificationCenter.default.post(
+                name: .xfinderFilesChanged,
+                object: nil,
+                userInfo: ["folders": [url.deletingLastPathComponent()]]
+            )
+            Task {
+                try? await Task.sleep(nanoseconds: 1_500_000_000)
+                savedBanner = false
+            }
+        } catch {
+            saveError = error.localizedDescription
         }
     }
 }

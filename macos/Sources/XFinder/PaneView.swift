@@ -370,7 +370,17 @@ struct PaneView: View {
     private func iconCell(for entry: FileEntry, isCut: Bool) -> some View {
         let isDropHover = hoveredDropFolder == entry.url
         let baseCell = VStack(spacing: 6) {
-            FileThumbnailView(entry: entry, size: pane.iconSize)
+            ZStack(alignment: .topTrailing) {
+                FileThumbnailView(entry: entry, size: pane.iconSize)
+                if entry.iCloudStatus == .notDownloaded {
+                    Image(systemName: "icloud.and.arrow.down")
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundStyle(.secondary)
+                        .padding(3)
+                        .background(.ultraThinMaterial, in: Circle())
+                        .help(L("仅保存在 iCloud（打开以下载）", "Stored in iCloud (open to download)"))
+                }
+            }
             if pane.renaming == entry.url {
                 let length = (entry.name as NSString).length
                 let ext = (entry.name as NSString).pathExtension
