@@ -252,11 +252,17 @@ struct SidebarView: View {
     private func reorderableHeader(_ title: String, section: SidebarSection) -> some View {
         let hovered = hoveredGroup == section.id
         let showChevron = hovered || isCollapsed(section)
-        return HStack(spacing: 4) {
-            Text(title)
-                .font(.system(size: 11, weight: .semibold))
-                .foregroundStyle(.secondary)
-            Spacer(minLength: 0)
+        return HStack(spacing: 2) {
+            HStack(spacing: 0) {
+                Text(title)
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(.secondary)
+                Spacer(minLength: 0)
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+            .contentShape(Rectangle())
+            .onDrag { model.sidebarSectionProvider(for: section) }
+
             Button {
                 withAnimation(.easeInOut(duration: 0.15)) {
                     toggleCollapsed(section)
@@ -265,14 +271,15 @@ struct SidebarView: View {
                 Image(systemName: isCollapsed(section) ? "chevron.right" : "chevron.down")
                     .font(.system(size: 9, weight: .semibold))
                     .foregroundStyle(.secondary)
-                    .frame(width: 16, height: 16)
+                    .frame(width: 24, height: 24)
+                    .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
             .opacity(showChevron ? 1 : 0)
-            .allowsHitTesting(showChevron)
             .animation(.easeInOut(duration: 0.14), value: showChevron)
         }
-        .padding(.horizontal, 8)
+        .padding(.leading, 8)
+        .padding(.trailing, 4)
         .frame(maxWidth: .infinity, alignment: .leading)
         .frame(height: 24)
         .background(
@@ -283,7 +290,6 @@ struct SidebarView: View {
         .onHover { inside in
             hoveredGroup = inside ? section.id : (hoveredGroup == section.id ? nil : hoveredGroup)
         }
-        .onDrag { model.sidebarSectionProvider(for: section) }
         .onDrop(
             of: [WorkspaceModel.sidebarSectionDrag],
             isTargeted: Binding(
@@ -316,11 +322,18 @@ struct SidebarView: View {
 
     private func favoriteGroupHeader(_ group: String, section: SidebarSection) -> some View {
         let showAction = hoveredGroup == section.id || activePopoverGroup == group
-        return HStack(spacing: 4) {
-            Text(L(group))
-                .font(.system(size: 11, weight: .semibold))
-                .foregroundStyle(.secondary)
-            Spacer(minLength: 0)
+        let showChevron = showAction || isCollapsed(section)
+        return HStack(spacing: 2) {
+            HStack(spacing: 0) {
+                Text(L(group))
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(.secondary)
+                Spacer(minLength: 0)
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+            .contentShape(Rectangle())
+            .onDrag { model.sidebarSectionProvider(for: .favoriteGroup(group)) }
+
             Button {
                 activePopoverGroup = (activePopoverGroup == group) ? nil : group
             } label: {
@@ -332,10 +345,11 @@ struct SidebarView: View {
                         activePopoverGroup == group ? Color.accentColor.opacity(0.14) : Color.primary.opacity(0.06),
                         in: Circle()
                     )
+                    .frame(width: 22, height: 24)
+                    .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
             .opacity(showAction ? 1 : 0)
-            .allowsHitTesting(showAction)
             .animation(.easeInOut(duration: 0.14), value: showAction)
             .help(L("收藏当前文件夹或管理分组"))
             .popover(
@@ -371,7 +385,6 @@ struct SidebarView: View {
                     }
                 )
             }
-            let showChevron = showAction || isCollapsed(section)
             Button {
                 withAnimation(.easeInOut(duration: 0.15)) {
                     toggleCollapsed(section)
@@ -380,14 +393,15 @@ struct SidebarView: View {
                 Image(systemName: isCollapsed(section) ? "chevron.right" : "chevron.down")
                     .font(.system(size: 9, weight: .semibold))
                     .foregroundStyle(.secondary)
-                    .frame(width: 16, height: 16)
+                    .frame(width: 24, height: 24)
+                    .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
             .opacity(showChevron ? 1 : 0)
-            .allowsHitTesting(showChevron)
             .animation(.easeInOut(duration: 0.14), value: showChevron)
         }
-        .padding(.horizontal, 8)
+        .padding(.leading, 8)
+        .padding(.trailing, 4)
         .frame(maxWidth: .infinity, alignment: .leading)
         .frame(height: 24)
         .background(
@@ -417,7 +431,6 @@ struct SidebarView: View {
                 Button(L("删除组"), role: .destructive) { model.removeSidebarFavoriteGroup(group) }
             }
         }
-        .onDrag { model.sidebarSectionProvider(for: .favoriteGroup(group)) }
         .onDrop(
             of: groupDropTypes,
             isTargeted: Binding(
