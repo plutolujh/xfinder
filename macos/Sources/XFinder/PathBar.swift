@@ -182,36 +182,20 @@ struct PathBar: View {
 
     private var crumbTrail: some View {
         let crumbs = pane.breadcrumb.isEmpty ? [Place(name: pane.leafName, url: pane.url)] : pane.breadcrumb
-        return ViewThatFits(in: .horizontal) {
-            if crumbs.count <= 4 { crumbLine(crumbs) }
-            if crumbs.count > 2 {
-                HStack(spacing: 3) {
-                    Menu("…") {
-                        ForEach(Array(crumbs.dropLast(2)), id: \.url) { place in
-                            Button(place.name) { open(place.url) }.help(place.url.path)
-                        }
+        let maxVisible = 3
+        let hiddenCrumbs = crumbs.count > maxVisible ? Array(crumbs.dropLast(maxVisible)) : []
+        let shownCrumbs = crumbs.count > maxVisible ? Array(crumbs.suffix(maxVisible)) : crumbs
+        return HStack(spacing: 3) {
+            if !hiddenCrumbs.isEmpty {
+                Menu("…") {
+                    ForEach(hiddenCrumbs, id: \.url) { place in
+                        Button(place.name) { open(place.url) }.help(place.url.path)
                     }
-                    .menuStyle(.borderlessButton)
-                    .fixedSize()
-                    crumbLine(Array(crumbs.suffix(2)))
                 }
+                .menuStyle(.borderlessButton)
+                .fixedSize()
             }
-            HStack(spacing: 3) {
-                if crumbs.count > 1 {
-                    Menu("…") {
-                        ForEach(Array(crumbs.dropLast()), id: \.url) { place in
-                            Button(place.name) { open(place.url) }.help(place.url.path)
-                        }
-                    }
-                    .menuStyle(.borderlessButton)
-                    .fixedSize()
-                }
-                if model.colliding(index), !pane.parentName.isEmpty {
-                    Text(pane.parentName).foregroundStyle(.secondary).lineLimit(1)
-                    Text("›").foregroundStyle(.secondary)
-                }
-                crumbButton(Place(name: pane.leafName, url: pane.url), last: true)
-            }
+            crumbLine(shownCrumbs)
         }
     }
 
@@ -252,14 +236,12 @@ struct FullPath: View {
     let text: String
 
     var body: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            Text(text)
-                .font(.system(size: 11, design: .monospaced))
-                .textSelection(.enabled)
-                .fixedSize(horizontal: true, vertical: false)
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .frame(height: 17)
-        .help(text)
+        Text(text)
+            .font(.system(size: 11, design: .monospaced))
+            .lineLimit(1)
+            .truncationMode(.middle)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .frame(height: 17)
+            .help(text)
     }
 }

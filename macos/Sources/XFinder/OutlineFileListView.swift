@@ -28,6 +28,7 @@ struct OutlineFileListView: NSViewRepresentable {
         outline.allowsColumnResizing = true
         outline.allowsEmptySelection = true
         outline.autosaveTableColumns = false
+        outline.columnAutoresizingStyle = .firstColumnOnlyAutoresizingStyle
         outline.focusRingType = .none
         outline.intercellSpacing = NSSize(width: 6, height: 2)
         outline.setDraggingSourceOperationMask([.copy, .move], forLocal: true)
@@ -104,6 +105,9 @@ struct OutlineFileListView: NSViewRepresentable {
         private var lastCutSet: Set<URL> = []
         private var lastSearchMode: Bool?
         private var lastVisibleColumns: Set<ListColumn> = []
+        private var lastSortKey: String?
+        private var lastSortAscending: Bool?
+        private var lastSyncedSelection: Set<URL>?
         private var lastScrollRequestCount = 0
         private var activeRenamingURL: URL?
         private var isSyncingSelection = false
@@ -151,6 +155,8 @@ struct OutlineFileListView: NSViewRepresentable {
             defer { isUpdatingColumns = false }
             lastSearchMode = isSearchMode
             lastVisibleColumns = cols
+            lastSortKey = nil
+            lastSortAscending = nil
 
             for col in outline.tableColumns.reversed() {
                 outline.removeTableColumn(col)
@@ -248,12 +254,16 @@ struct OutlineFileListView: NSViewRepresentable {
             rootNodes = nextNodes
             nodesByURL = nextMap
             outlineView?.reloadData()
+            lastSyncedSelection = nil
             syncSelectionFromModel(outline: outlineView)
         }
 
         func syncSortIndicator(outline: NSOutlineView) {
             let sortKey = pane.sortKey
             let ascending = pane.sortAscending
+            guard lastSortKey != sortKey || lastSortAscending != ascending else { return }
+            lastSortKey = sortKey
+            lastSortAscending = ascending
             for col in outline.tableColumns {
                 if col.sortDescriptorPrototype?.key == sortKey {
                     let indicator = NSImage(
@@ -269,10 +279,12 @@ struct OutlineFileListView: NSViewRepresentable {
 
         func syncSelectionFromModel(outline: NSOutlineView?) {
             guard let outline else { return }
+            let desired = pane.selection
+            guard lastSyncedSelection != desired else { return }
+            lastSyncedSelection = desired
             isSyncingSelection = true
             defer { isSyncingSelection = false }
 
-            let desired = pane.selection
             var indexSet = IndexSet()
             for row in 0..<outline.numberOfRows {
                 if let node = outline.item(atRow: row) as? OutlineNode,
