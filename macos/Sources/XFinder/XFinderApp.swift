@@ -304,6 +304,14 @@ struct XFinderCommands: Commands {
         let version = info["CFBundleShortVersionString"] as? String ?? Self.fallbackVersion
         let build = info["CFBundleVersion"] as? String ?? "1"
         let creditsFont = NSFont.systemFont(ofSize: NSFont.smallSystemFontSize)
+        let centered = NSMutableParagraphStyle()
+        centered.alignment = .center
+        centered.lineSpacing = 2
+        let baseAttrs: [NSAttributedString.Key: Any] = [
+            .font: creditsFont,
+            .paragraphStyle: centered,
+            .foregroundColor: NSColor.secondaryLabelColor,
+        ]
         let credits = NSMutableAttributedString(
             string: L(
                 """
@@ -323,14 +331,14 @@ struct XFinderCommands: Commands {
                 Project Home:
                 """
             ),
-            attributes: [.font: creditsFont]
+            attributes: baseAttrs
         )
         let repositoryURL = URL(string: "https://github.com/plutolujh/xfinder")!
         credits.append(NSAttributedString(
             string: repositoryURL.absoluteString,
-            attributes: [.font: creditsFont, .link: repositoryURL]
+            attributes: [.font: creditsFont, .paragraphStyle: centered, .link: repositoryURL]
         ))
-        credits.append(NSAttributedString(string: L("\nMIT 许可证", "\nMIT License"), attributes: [.font: creditsFont]))
+        credits.append(NSAttributedString(string: L("\nMIT 许可证", "\nMIT License"), attributes: baseAttrs))
 
         NSApp.orderFrontStandardAboutPanel(options: [
             .applicationName: "xfinder",
