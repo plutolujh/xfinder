@@ -299,4 +299,77 @@ final class FinderParityTests: XCTestCase {
         XCTAssertEqual(SidebarLocation.home.title, "家目录")
         XCTAssertEqual(SidebarLocation.network.title, "网络")
     }
+
+    @MainActor
+    func testTagSwatchBitmapAndTagParsingAndLookup() async throws {
+        // 1. Concrete 2x Retina bitmap swatch has non-transparent colored center pixel
+        let redSwatch = TagColorSwatch.image(for: .red, diameter: 12)
+        XCTAssertFalse(redSwatch.isTemplate)
+        let rep = try XCTUnwrap(redSwatch.representations.first as? NSBitmapImageRep)
+        XCTAssertEqual(rep.pixelsWide, 24)
+        let centerColor = try XCTUnwrap(rep.colorAt(x: 12, y: 12))
+        XCTAssertGreaterThan(centerColor.alphaComponent, 0.9)
+        XCTAssertGreaterThan(centerColor.redComponent, 0.7)
+
+        // 2. FinderTag parses macOS xattr strings & infers color for suffix-less standard names
+        XCTAssertEqual(FinderTag(resourceName: "绿色\n2\n0"), FinderTag(name: "绿色", color: .green))
+        XCTAssertEqual(FinderTag(resourceName: "橙色\n7\n0"), FinderTag(name: "橙色", color: .orange))
+        XCTAssertEqual(FinderTag(resourceName: "Red"), FinderTag(name: "Red", color: .red))
+        XCTAssertEqual(FinderTag(resourceName: "红色"), FinderTag(name: "红色", color: .red))
+        XCTAssertTrue(FinderTag(resourceName: "Red\n6").matchesStandardColor(.red))
+        XCTAssertTrue(FinderTag(resourceName: "红色\n6").matchesStandardColor(.red))
+
+        // 3. tagGroups deduplicates identical tag names across trailing-zero variants
+        let groups = FileService.tagGroups(from: ["绿色\n2\n0", "绿色\n2", "橙色\n7\n0"])
+        XCTAssertEqual(groups.count, 2)
+        XCTAssertEqual(Set(groups.map(\.name)), ["绿色", "橙色"])
+
+        // 4. taggedItems finds freshly tagged file in extraRoots
+        let fm = FileManager.default
+        let dir = fm.temporaryDirectory.appendingPathComponent("xfinder-tag-lookup-\(UUID().uuidString)", isDirectory: true)
+        try fm.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: dir) }
+
+        let file = dir.appendingPathComponent("tagged-sample.txt")
+        try Data("hello".utf8).write(to: file)
+        let uniqueTagName = "xfinderTestTag-\(UUID().uuidString.prefix(8))"
+        let tag = FinderTag(name: uniqueTagName, color: .orange)
+        try FileService.setTagResourceNames([tag.resourceName], on: file)
+
+        let group = TagGroup(name: uniqueTagName, color: .orange, resourceName: tag.resourceName)
+        let result = await FileService.taggedItems(group, extraRoots: [dir])
+        XCTAssertEqual(result.entries.map(\.name), ["tagged-sample.txt"])
+        XCTAssertEqual(result.entries.first?.tags.first?.color, .orange)
+    }
+
+    @MainActor
+    func testOutlineColumnSwitchToTagSearchDoesNotDuplicateNameColumn() {
+        let model = WorkspaceModel()
+        let pane = model.current
+        let outline = FileOutlineView()
+        let coordinator = OutlineFileListView.Coordinator(pane: pane, index: 0, model: model)
+        coordinator.outlineView = outline
+
+        coordinator.configureColumns(outline: outline, isSearchMode: false)
+        XCTAssertEqual(outline.tableColumns.filter { $0.identifier.rawValue == "name" }.count, 1)
+
+        coordinator.configureColumns(outline: outline, isSearchMode: true)
+        XCTAssertEqual(outline.tableColumns.map(\.identifier.rawValue), ["name", "path"])
+
+        coordinator.configureColumns(outline: outline, isSearchMode: false)
+        XCTAssertEqual(outline.tableColumns.filter { $0.identifier.rawValue == "name" }.count, 1)
+    }
+
+    func testMergeFinderTagGroupsPreservesFinderOrderAndIncludesCustomTagsInAll() {
+        let merged = FileService.mergeFinderTagGroups(
+            favoriteNames: ["红色", "橙色", "绿色"],
+            syncedTags: [FinderTag(name: "Work", color: .blue)],
+            resourceNames: ["绿色\n2\n0", "Invoice\n5"]
+        )
+        XCTAssertEqual(merged.sidebar.map(\.name), ["红色", "橙色", "绿色"])
+        XCTAssertEqual(merged.sidebar.map(\.color), [.red, .orange, .green])
+        XCTAssertEqual(merged.all.map(\.name), ["红色", "橙色", "绿色", "Invoice", "Work"])
+        XCTAssertEqual(merged.all.first(where: { $0.name == "Work" })?.color, .blue)
+        XCTAssertEqual(merged.all.first(where: { $0.name == "Invoice" })?.color, .yellow)
+    }
 }

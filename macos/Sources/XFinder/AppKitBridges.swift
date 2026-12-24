@@ -341,7 +341,7 @@ enum FileIconCache {
 
 @MainActor
 enum TagColorSwatch {
-    private static var cache: [TagColor: NSImage] = [:]
+    private static var cache: [String: NSImage] = [:]
 
     static func nsColor(for color: TagColor) -> NSColor {
         switch color {
@@ -355,23 +355,91 @@ enum TagColorSwatch {
         }
     }
 
-    static func image(for color: TagColor) -> NSImage {
-        if let cached = cache[color] { return cached }
-        let size = NSSize(width: 12, height: 12)
-        let img = NSImage(size: size, flipped: false) { rect in
-            let inset = rect.insetBy(dx: 1, dy: 1)
-            let path = NSBezierPath(ovalIn: inset)
-            let fill = nsColor(for: color)
-            fill.setFill()
-            path.fill()
-            fill.blended(withFraction: 0.25, of: .black)?.setStroke()
-            path.lineWidth = 0.6
-            path.stroke()
-            return true
+    private static func sRGBFillColor(for color: TagColor) -> NSColor {
+        switch color {
+        case .red: return NSColor(srgbRed: 1.00, green: 0.27, blue: 0.23, alpha: 1.0)
+        case .orange: return NSColor(srgbRed: 1.00, green: 0.58, blue: 0.00, alpha: 1.0)
+        case .yellow: return NSColor(srgbRed: 1.00, green: 0.80, blue: 0.00, alpha: 1.0)
+        case .green: return NSColor(srgbRed: 0.20, green: 0.78, blue: 0.35, alpha: 1.0)
+        case .blue: return NSColor(srgbRed: 0.00, green: 0.48, blue: 1.00, alpha: 1.0)
+        case .purple: return NSColor(srgbRed: 0.69, green: 0.32, blue: 0.87, alpha: 1.0)
+        case .gray: return NSColor(srgbRed: 0.56, green: 0.56, blue: 0.58, alpha: 1.0)
+        }
+    }
+
+    /// Renders a concrete 2x Retina RGBA bitmap circle so NSMenu, SwiftUI Menu,
+    /// and AppKit image views always display crisp colored dots on macOS 13–27.
+    static func image(for color: TagColor, diameter: CGFloat = 12) -> NSImage {
+        let key = "\(color.rawValue)-\(Int(diameter * 10))"
+        if let cached = cache[key] { return cached }
+
+        let scale = 2
+        let pixelSide = max(1, Int(ceil(diameter)) * scale)
+        let rep = NSBitmapImageRep(
+            bitmapDataPlanes: nil,
+            pixelsWide: pixelSide,
+            pixelsHigh: pixelSide,
+            bitsPerSample: 8,
+            samplesPerPixel: 4,
+            hasAlpha: true,
+            isPlanar: false,
+            colorSpaceName: .deviceRGB,
+            bytesPerRow: 0,
+            bitsPerPixel: 0
+        )
+
+        let size = NSSize(width: diameter, height: diameter)
+        let img = NSImage(size: size)
+        if let rep {
+            rep.size = size
+            NSGraphicsContext.saveGraphicsState()
+            if let ctx = NSGraphicsContext(bitmapImageRep: rep) {
+                NSGraphicsContext.current = ctx
+                ctx.imageInterpolation = .high
+                let rect = NSRect(origin: .zero, size: size)
+                let inset = rect.insetBy(dx: 1.0, dy: 1.0)
+                let path = NSBezierPath(ovalIn: inset)
+                let fill = sRGBFillColor(for: color)
+                fill.setFill()
+                path.fill()
+                if let stroke = fill.blended(withFraction: 0.25, of: NSColor(srgbRed: 0, green: 0, blue: 0, alpha: 1)) {
+                    stroke.setStroke()
+                    path.lineWidth = 0.6
+                    path.stroke()
+                }
+            }
+            NSGraphicsContext.restoreGraphicsState()
+            img.addRepresentation(rep)
         }
         img.isTemplate = false
-        cache[color] = img
+        cache[key] = img
         return img
+    }
+
+    /// Multicolor SF Symbol circle for SwiftUI Menu items on macOS 13–27.
+    static func menuSymbolImage(for color: TagColor) -> NSImage {
+        let config = NSImage.SymbolConfiguration(pointSize: 11, weight: .regular)
+            .applying(.init(paletteColors: [sRGBFillColor(for: color)]))
+        if let sym = NSImage(systemSymbolName: "circle.fill", accessibilityDescription: nil)?
+            .withSymbolConfiguration(config) {
+            return sym
+        }
+        return image(for: color, diameter: 12)
+    }
+
+    /// Attributed menu title with a vibrant colored dot directly before the tag name.
+    static func attributedMenuTitle(for color: TagColor, title: String) -> NSAttributedString {
+        let result = NSMutableAttributedString()
+        let dotAttrs: [NSAttributedString.Key: Any] = [
+            .foregroundColor: sRGBFillColor(for: color),
+            .font: NSFont.menuFont(ofSize: 13),
+        ]
+        result.append(NSAttributedString(string: "● ", attributes: dotAttrs))
+        let textAttrs: [NSAttributedString.Key: Any] = [
+            .font: NSFont.menuFont(ofSize: 13),
+        ]
+        result.append(NSAttributedString(string: title, attributes: textAttrs))
+        return result
     }
 }
 

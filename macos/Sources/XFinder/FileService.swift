@@ -2,6 +2,7 @@ import CryptoKit
 import Foundation
 import Dispatch
 import Darwin
+import SQLite3
 
 enum ListColumn: String, CaseIterable, Codable, Hashable, Identifiable, Sendable {
     case modified = "mtime"
@@ -246,7 +247,14 @@ struct TaggedItems: Sendable {
 
 struct TagGroupsResult: Sendable {
     let groups: [TagGroup]
+    let allGroups: [TagGroup]
     let notice: String?
+
+    init(groups: [TagGroup], allGroups: [TagGroup]? = nil, notice: String?) {
+        self.groups = groups
+        self.allGroups = allGroups ?? groups
+        self.notice = notice
+    }
 }
 
 /// 侧边栏标签分组（对应 Finder 的「标签」栏）
@@ -283,6 +291,32 @@ enum TagColor: String, Hashable, Sendable, CaseIterable {
         case .gray: return "灰色"
         }
     }
+
+    var englishName: String {
+        switch self {
+        case .red: return "Red"
+        case .orange: return "Orange"
+        case .yellow: return "Yellow"
+        case .green: return "Green"
+        case .blue: return "Blue"
+        case .purple: return "Purple"
+        case .gray: return "Gray"
+        }
+    }
+
+    static func inferred(from name: String) -> TagColor? {
+        let lower = name.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        switch lower {
+        case "红色", "red": return .red
+        case "橙色", "orange": return .orange
+        case "黄色", "yellow": return .yellow
+        case "绿色", "green": return .green
+        case "蓝色", "blue": return .blue
+        case "紫色", "purple": return .purple
+        case "灰色", "gray", "grey": return .gray
+        default: return nil
+        }
+    }
 }
 
 struct FinderTag: Hashable, Sendable {
@@ -311,13 +345,19 @@ struct FinderTag: Hashable, Sendable {
             default: color = .gray
             }
         } else {
-            name = parts.joined(separator: "\n")
-            color = .gray
+            let parsedName = parts.joined(separator: "\n")
+            name = parsedName
+            color = TagColor.inferred(from: parsedName) ?? .gray
         }
     }
 
     var resourceName: String {
         "\(name)\n\(color.finderLabelNumber)"
+    }
+
+    func matchesStandardColor(_ standardColor: TagColor) -> Bool {
+        let lower = name.lowercased()
+        return lower == standardColor.displayName.lowercased() || lower == standardColor.englishName.lowercased()
     }
 
     /// Re-encodes selected tag names using parsed colors so raw xattr suffixes never accumulate across edits.
@@ -465,35 +505,236 @@ enum FileService {
         !spotlightSucceeded || spotlightResultCount == 0
     }
 
-    /// Reads indexed Finder tags and falls back to common folders only if Spotlight fails or returns empty.
+    /// Reads Finder's own sidebar favorite tag names (`com.apple.finder` -> `FavoriteTagNames`).
+    static func finderFavoriteTagNames() -> [String] {
+        guard let defaults = UserDefaults(suiteName: "com.apple.finder"),
+              let raw = defaults.array(forKey: "FavoriteTagNames") as? [String] else {
+            return []
+        }
+        var seen = Set<String>()
+        return raw.compactMap { name -> String? in
+            let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmed.isEmpty, seen.insert(trimmed).inserted else { return nil }
+            return trimmed
+        }
+    }
+
+    /// Checks whether the app currently has Full Disk Access to read macOS Daemon Containers (where Finder's KVS tag registry lives).
+    static func hasFullDiskAccessForFinderTags() -> Bool {
+        let daemonContainers = home.appendingPathComponent("Library/Daemon Containers")
+        return (try? fm.contentsOfDirectory(atPath: daemonContainers.path)) != nil
+    }
+
+    /// Reads synced Finder tag definitions from:
+    /// 1) Legacy `~/Library/SyncedPreferences/com.apple.finder.plist`
+    /// 2) Modern macOS KVS SQLite (`~/Library/SyncedPreferences/com.apple.kvs/*.sqlite`
+    ///    and `~/Library/Daemon Containers/*/Data/Library/SyncedPreferences/com.apple.kvs/*.sqlite`
+    ///    or `~/Library/Daemon Containers/*/Data/com.apple.kvs/*.sqlite`), requiring Full Disk Access.
+    static func finderSyncedTags() -> [FinderTag] {
+        var tags: [FinderTag] = []
+
+        // 1. Legacy plist path
+        let legacyPlistURL = home.appendingPathComponent("Library/SyncedPreferences/com.apple.finder.plist")
+        if let data = try? Data(contentsOf: legacyPlistURL),
+           let root = try? PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any],
+           let values = root["values"] as? [String: Any],
+           let tagDict = values["FinderTagDict"] as? [String: Any],
+           let value = tagDict["value"] as? [String: Any],
+           let rawTags = value["FinderTags"] as? [[String: Any]] {
+            tags.append(contentsOf: parseFinderTagDictEntries(rawTags))
+        }
+
+        // 2. Modern SQLite KeyValueService paths
+        var sqliteCandidates: [URL] = [
+            home.appendingPathComponent("Library/SyncedPreferences/com.apple.kvs/com.apple.KeyValueService-Production.sqlite"),
+        ]
+        let daemonContainers = home.appendingPathComponent("Library/Daemon Containers")
+        if let uuids = try? fm.contentsOfDirectory(at: daemonContainers, includingPropertiesForKeys: nil, options: [.skipsHiddenFiles]) {
+            for container in uuids {
+                sqliteCandidates.append(
+                    container.appendingPathComponent("Data/Library/SyncedPreferences/com.apple.kvs/com.apple.KeyValueService-Production.sqlite")
+                )
+                sqliteCandidates.append(
+                    container.appendingPathComponent("Data/com.apple.kvs/com.apple.KeyValueService-Production.sqlite")
+                )
+            }
+        }
+
+        for dbURL in sqliteCandidates where fm.fileExists(atPath: dbURL.path) {
+            tags.append(contentsOf: readFinderTagsFromKVSSQLite(at: dbURL))
+        }
+        return tags
+    }
+
+    static func parseFinderTagDictEntries(_ rawTags: [[String: Any]]) -> [FinderTag] {
+        rawTags.compactMap { item -> FinderTag? in
+            guard let name = item["n"] as? String else { return nil }
+            let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmed.isEmpty else { return nil }
+            if let label = item["l"] as? Int, (1...7).contains(label) {
+                return FinderTag(resourceName: "\(trimmed)\n\(label)")
+            }
+            return FinderTag(name: trimmed, color: TagColor.inferred(from: trimmed) ?? .gray)
+        }
+    }
+
+    private static func readFinderTagsFromKVSSQLite(at url: URL) -> [FinderTag] {
+        var db: OpaquePointer?
+        let flags = SQLITE_OPEN_READONLY | SQLITE_OPEN_NOMUTEX
+        guard sqlite3_open_v2(url.path, &db, flags, nil) == SQLITE_OK, let db else {
+            if let db { sqlite3_close(db) }
+            return []
+        }
+        defer { sqlite3_close(db) }
+
+        let candidateTables = ["ZSYDMANAGEDKEYVALUE", "ZSYSDMANAGEDKEYVALUE"]
+        var results: [FinderTag] = []
+
+        for table in candidateTables {
+            let sql = "SELECT ZPLISTDATAVALUE FROM \(table) WHERE ZKEY = 'FinderTagDict' AND ZPLISTDATAVALUE IS NOT NULL;"
+            var stmt: OpaquePointer?
+            guard sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK, let stmt else { continue }
+            defer { sqlite3_finalize(stmt) }
+
+            while sqlite3_step(stmt) == SQLITE_ROW {
+                guard let blob = sqlite3_column_blob(stmt, 0) else { continue }
+                let length = Int(sqlite3_column_bytes(stmt, 0))
+                guard length > 0 else { continue }
+                let data = Data(bytes: blob, count: length)
+                guard let plist = try? PropertyListSerialization.propertyList(from: data, format: nil) else { continue }
+                if let dict = plist as? [String: Any] {
+                    if let rawTags = dict["FinderTags"] as? [[String: Any]] {
+                        results.append(contentsOf: parseFinderTagDictEntries(rawTags))
+                    } else if let value = dict["value"] as? [String: Any],
+                              let rawTags = value["FinderTags"] as? [[String: Any]] {
+                        results.append(contentsOf: parseFinderTagDictEntries(rawTags))
+                    }
+                }
+            }
+            if !results.isEmpty { break }
+        }
+        return results
+    }
+
+    /// Resolves the exact tag name Finder uses for a standard color (e.g. "红色" or "Red"),
+    /// so tags applied from xfinder merge cleanly into Finder's own tag group.
+    static func preferredTagName(for color: TagColor) -> String {
+        let favorites = finderFavoriteTagNames()
+        if let matched = favorites.first(where: { TagColor.inferred(from: $0) == color }) {
+            return matched
+        }
+        return L10n.language == .english ? color.englishName : color.displayName
+    }
+
+    /// Reads Finder's favorite tags, synced tags, and Spotlight-indexed tags so xfinder
+    /// mirrors Finder's sidebar Tags and "All Tags…" using the exact same tag source.
     static func tagGroups() async -> TagGroupsResult {
+        let favoriteNames = finderFavoriteTagNames()
+        let syncedTags = finderSyncedTags()
         do {
             let indexedNames = try await SpotlightTagQuery.allTagResources()
+            let resourceNames: [String]
             if !shouldScanTagFallback(spotlightSucceeded: true, spotlightResultCount: indexedNames.count) {
-                return TagGroupsResult(groups: tagGroups(from: indexedNames), notice: nil)
+                resourceNames = indexedNames
+            } else {
+                let localNames = await Task.detached(priority: .utility) {
+                    fallbackTagResources()
+                }.value
+                resourceNames = indexedNames + localNames
             }
-            let localNames = await Task.detached(priority: .utility) {
-                fallbackTagResources()
-            }.value
-            return TagGroupsResult(groups: tagGroups(from: indexedNames + localNames), notice: nil)
+            let merged = mergeFinderTagGroups(
+                favoriteNames: favoriteNames,
+                syncedTags: syncedTags,
+                resourceNames: resourceNames
+            )
+            return TagGroupsResult(groups: merged.sidebar, allGroups: merged.all, notice: nil)
         } catch is CancellationError {
-            return TagGroupsResult(groups: [], notice: nil)
+            return TagGroupsResult(groups: [], allGroups: [], notice: nil)
         } catch {
             let localNames = await Task.detached(priority: .utility) {
                 fallbackTagResources()
             }.value
+            let merged = mergeFinderTagGroups(
+                favoriteNames: favoriteNames,
+                syncedTags: syncedTags,
+                resourceNames: localNames
+            )
             return TagGroupsResult(
-                groups: tagGroups(from: localNames),
-                notice: "Spotlight 标签查询失败，仅显示常用位置的标签补充结果：\(error.localizedDescription)"
+                groups: merged.sidebar,
+                allGroups: merged.all,
+                notice: L(
+                    "Spotlight 标签查询失败，仅显示常用位置的标签补充结果：\(error.localizedDescription)",
+                    "Spotlight tag query failed; showing fallback tags: \(error.localizedDescription)"
+                )
             )
         }
+    }
+
+    static func mergeFinderTagGroups(
+        favoriteNames: [String],
+        syncedTags: [FinderTag],
+        resourceNames: [String]
+    ) -> (sidebar: [TagGroup], all: [TagGroup]) {
+        var byKey: [String: TagGroup] = [:]
+
+        func upsert(name: String, color: TagColor, resourceName: String) {
+            let key = name.precomposedStringWithCanonicalMapping
+            if let existing = byKey[key] {
+                if existing.color == .gray && color != .gray {
+                    byKey[key] = TagGroup(name: name, color: color, resourceName: resourceName)
+                }
+            } else {
+                byKey[key] = TagGroup(name: name, color: color, resourceName: resourceName)
+            }
+        }
+
+        for resourceName in resourceNames {
+            let tag = FinderTag(resourceName: resourceName)
+            upsert(name: tag.name, color: tag.color, resourceName: resourceName)
+        }
+        for synced in syncedTags {
+            upsert(name: synced.name, color: synced.color, resourceName: synced.resourceName)
+        }
+        for favName in favoriteNames {
+            let inferred = TagColor.inferred(from: favName) ?? .gray
+            let tag = FinderTag(name: favName, color: inferred)
+            upsert(name: tag.name, color: tag.color, resourceName: tag.resourceName)
+        }
+
+        var sidebar: [TagGroup] = []
+        var usedKeys = Set<String>()
+        for favName in favoriteNames {
+            let key = favName.precomposedStringWithCanonicalMapping
+            if let group = byKey[key], usedKeys.insert(key).inserted {
+                sidebar.append(group)
+            }
+        }
+        if sidebar.isEmpty {
+            sidebar = byKey.values.sorted {
+                $0.name.localizedStandardCompare($1.name) == .orderedAscending
+            }
+        }
+
+        let extraSorted = byKey
+            .filter { !usedKeys.contains($0.key) }
+            .values
+            .sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+        let all = sidebar + extraSorted
+        return (sidebar, all)
     }
 
     static func tagGroups(from resourceNames: [String]) -> [TagGroup] {
         var groups: [String: TagGroup] = [:]
         for resourceName in resourceNames {
             let tag = FinderTag(resourceName: resourceName)
-            groups[resourceName] = TagGroup(name: tag.name, color: tag.color, resourceName: resourceName)
+            let key = tag.name.precomposedStringWithCanonicalMapping
+            if let existing = groups[key] {
+                if existing.color == .gray && tag.color != .gray {
+                    groups[key] = TagGroup(name: tag.name, color: tag.color, resourceName: resourceName)
+                }
+            } else {
+                groups[key] = TagGroup(name: tag.name, color: tag.color, resourceName: resourceName)
+            }
         }
         return groups.values.sorted {
             let comparison = $0.name.localizedStandardCompare($1.name)
@@ -546,11 +787,13 @@ enum FileService {
         return names
     }
 
-    static func taggedItems(_ tag: TagGroup) async -> TaggedItems {
-        let roots = [home.appendingPathComponent("Desktop"),
-                     home.appendingPathComponent("Documents"),
-                     home.appendingPathComponent("Downloads"),
-                     home.appendingPathComponent("Library/Mobile Documents/com~apple~CloudDocs")]
+    static func taggedItems(_ tag: TagGroup, extraRoots: [URL] = []) async -> TaggedItems {
+        let targetName = tag.name.precomposedStringWithCanonicalMapping
+        let standardRoots = [home.appendingPathComponent("Desktop"),
+                             home.appendingPathComponent("Documents"),
+                             home.appendingPathComponent("Downloads"),
+                             home.appendingPathComponent("Library/Mobile Documents/com~apple~CloudDocs")]
+        let roots = extraRoots + standardRoots
         let keys = entryKeys.union([.tagNamesKey])
         var entries: [FileEntry] = []
         var seen = Set<String>()
@@ -558,32 +801,78 @@ enum FileService {
         var notice: String?
         var spotlightSucceeded = false
 
+        func loadValues(for url: URL) -> URLResourceValues? {
+            (try? url.resourceValues(forKeys: keys))
+                ?? (try? url.resourceValues(forKeys: coreEntryKeys))
+        }
+
+        func matchesTag(url: URL, values: URLResourceValues) -> Bool {
+            let rawNames = tagResourceNames(for: url, fallback: values.tagNames ?? [])
+            return rawNames.contains {
+                FinderTag(resourceName: $0).name.precomposedStringWithCanonicalMapping == targetName
+            }
+        }
+
         do {
             let indexedURLs = try await SpotlightTagQuery.taggedURLs(named: tag.name)
             spotlightSucceeded = true
             for item in indexedURLs {
                 if Task.isCancelled { return TaggedItems(entries: entries, truncated: truncated, notice: nil) }
-                guard seen.insert(item.path).inserted,
-                      let values = try? item.resourceValues(forKeys: keys),
-                      let names = values.tagNames,
-                      tagResourceNames(for: item, fallback: names)
-                        .contains(where: { FinderTag(resourceName: $0).name == tag.name }),
+                let path = item.standardizedFileURL.path
+                guard seen.insert(path).inserted,
+                      let values = loadValues(for: item),
+                      matchesTag(url: item, values: values),
                       let entry = makeEntry(item: item, values: values) else { continue }
                 entries.append(entry)
             }
         } catch is CancellationError {
             return TaggedItems(entries: entries, truncated: truncated, notice: nil)
         } catch {
-            notice = "Spotlight 标签搜索失败，仅显示常用位置的补充结果：\(error.localizedDescription)"
+            notice = L(
+                "Spotlight 标签搜索失败，仅显示常用位置的补充结果：\(error.localizedDescription)",
+                "Spotlight tag search failed; showing fallback results from common folders: \(error.localizedDescription)"
+            )
         }
 
-        guard shouldScanTagFallback(spotlightSucceeded: spotlightSucceeded, spotlightResultCount: entries.count) else {
+        // When Spotlight succeeds, don't walk Desktop/Documents/Downloads/iCloud on every empty tag click.
+        // Only scan `extraRoots` (e.g. current folder, for freshly tagged items not yet indexed) when
+        // Spotlight succeeded with 0 hits; run the full fallback scan only if Spotlight failed.
+        let scanRoots: [URL]
+        if !spotlightSucceeded {
+            scanRoots = roots
+        } else if entries.isEmpty && !extraRoots.isEmpty {
+            scanRoots = extraRoots
+        } else {
             return TaggedItems(entries: entries, truncated: truncated, notice: notice)
         }
 
-        for root in roots {
+        // Check xattr first in fallback scans to skip untagged files in microseconds without touching LaunchServices.
+        func matchesTagXattrOnly(url: URL) -> Bool {
+            let rawNames = tagResourceNames(for: url, fallback: [])
+            guard !rawNames.isEmpty else { return false }
+            return rawNames.contains {
+                FinderTag(resourceName: $0).name.precomposedStringWithCanonicalMapping == targetName
+            }
+        }
+
+        // Only scan home top-level when Spotlight itself failed.
+        if !spotlightSucceeded,
+           let homeItems = try? fm.contentsOfDirectory(at: home, includingPropertiesForKeys: nil, options: [.skipsHiddenFiles]) {
+            for item in homeItems {
+                if Task.isCancelled { return TaggedItems(entries: entries, truncated: truncated, notice: notice) }
+                guard matchesTagXattrOnly(url: item) else { continue }
+                let path = item.standardizedFileURL.path
+                guard seen.insert(path).inserted,
+                      let values = loadValues(for: item),
+                      let entry = makeEntry(item: item, values: values) else { continue }
+                entries.append(entry)
+            }
+        }
+
+        let perRootLimit = spotlightSucceeded ? 400 : 2_000
+        for root in scanRoots {
             guard !Task.isCancelled,
-                  let walker = fm.enumerator(at: root, includingPropertiesForKeys: Array(keys),
+                  let walker = fm.enumerator(at: root, includingPropertiesForKeys: nil,
                                              options: [.skipsHiddenFiles, .skipsPackageDescendants]) else { continue }
             var visited = 0
             while let item = walker.nextObject() as? URL {
@@ -593,16 +882,14 @@ enum FileService {
                     continue
                 }
                 visited += 1
-                if visited > 5_000 {
-                    truncated = true
+                if visited > perRootLimit {
+                    if !spotlightSucceeded { truncated = true }
                     break
                 }
+                guard matchesTagXattrOnly(url: item) else { continue }
                 let path = item.standardizedFileURL.path
                 guard seen.insert(path).inserted,
-                      let values = try? item.resourceValues(forKeys: keys),
-                      let names = values.tagNames,
-                      tagResourceNames(for: item, fallback: names)
-                        .contains(where: { FinderTag(resourceName: $0).name == tag.name }),
+                      let values = loadValues(for: item),
                       let entry = makeEntry(item: item, values: values) else { continue }
                 entries.append(entry)
             }
@@ -697,12 +984,8 @@ enum FileService {
         if isPackage {
             directory = false
         }
-        let parsedTags: [FinderTag]
-        if let rawNames = values.tagNames, !rawNames.isEmpty {
-            parsedTags = tagResourceNames(for: item, fallback: rawNames).map(FinderTag.init(resourceName:))
-        } else {
-            parsedTags = []
-        }
+        let rawTagNames = tagResourceNames(for: item, fallback: values.tagNames ?? [])
+        let parsedTags = rawTagNames.map(FinderTag.init(resourceName:))
         let modifiedDate = values.contentModificationDate ?? .distantPast
         let itemSize: Int64
         if isPackage {
@@ -1339,6 +1622,78 @@ enum FileService {
                 let encoded = existing.map(\.resourceName)
                 try setTagResourceNames(encoded, on: url)
             }
+        }.value
+    }
+
+    /// Renames a Finder tag across all local files carrying it. Returns the number of updated files.
+    static func renameTag(from oldTag: TagGroup, to newName: String) async throws -> Int {
+        let trimmed = newName.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, trimmed != oldTag.name else { return 0 }
+        let items = await taggedItems(oldTag)
+        let targetOld = oldTag.name.precomposedStringWithCanonicalMapping
+        return try await Task.detached(priority: .utility) {
+            var count = 0
+            for entry in items.entries {
+                let fallback = (try? entry.url.resourceValues(forKeys: [.tagNamesKey]).tagNames) ?? []
+                var existing = tagResourceNames(for: entry.url, fallback: fallback).map(FinderTag.init(resourceName:))
+                var changed = false
+                for i in existing.indices {
+                    if existing[i].name.precomposedStringWithCanonicalMapping == targetOld {
+                        existing[i] = FinderTag(name: trimmed, color: existing[i].color)
+                        changed = true
+                    }
+                }
+                if changed {
+                    try setTagResourceNames(existing.map(\.resourceName), on: entry.url)
+                    count += 1
+                }
+            }
+            return count
+        }.value
+    }
+
+    /// Updates a Finder tag's color across all local files carrying it. Returns the number of updated files.
+    static func recolorTag(_ tag: TagGroup, to newColor: TagColor) async throws -> Int {
+        let items = await taggedItems(tag)
+        let targetName = tag.name.precomposedStringWithCanonicalMapping
+        return try await Task.detached(priority: .utility) {
+            var count = 0
+            for entry in items.entries {
+                let fallback = (try? entry.url.resourceValues(forKeys: [.tagNamesKey]).tagNames) ?? []
+                var existing = tagResourceNames(for: entry.url, fallback: fallback).map(FinderTag.init(resourceName:))
+                var changed = false
+                for i in existing.indices {
+                    if existing[i].name.precomposedStringWithCanonicalMapping == targetName {
+                        existing[i] = FinderTag(name: existing[i].name, color: newColor)
+                        changed = true
+                    }
+                }
+                if changed {
+                    try setTagResourceNames(existing.map(\.resourceName), on: entry.url)
+                    count += 1
+                }
+            }
+            return count
+        }.value
+    }
+
+    /// Removes a Finder tag from all local files carrying it. Returns the number of updated files.
+    static func deleteTag(_ tag: TagGroup) async throws -> Int {
+        let items = await taggedItems(tag)
+        let targetName = tag.name.precomposedStringWithCanonicalMapping
+        return try await Task.detached(priority: .utility) {
+            var count = 0
+            for entry in items.entries {
+                let fallback = (try? entry.url.resourceValues(forKeys: [.tagNamesKey]).tagNames) ?? []
+                var existing = tagResourceNames(for: entry.url, fallback: fallback).map(FinderTag.init(resourceName:))
+                let before = existing.count
+                existing.removeAll { $0.name.precomposedStringWithCanonicalMapping == targetName }
+                if existing.count != before {
+                    try setTagResourceNames(existing.map(\.resourceName), on: entry.url)
+                    count += 1
+                }
+            }
+            return count
         }.value
     }
 

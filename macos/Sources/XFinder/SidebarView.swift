@@ -204,8 +204,8 @@ struct SidebarView: View {
                         ForEach(model.tagGroups) { tag in
                             sidebarItemRow(
                                 id: "tag:\(tag.id)",
-                                isSelected: false,
-                                help: "显示标签“\(tag.name)”的项目",
+                                isSelected: model.current.activeTag?.id == tag.id,
+                                help: L("显示标签“\(tag.name)”的项目", "Show items tagged \"\(tag.name)\""),
                                 action: { model.openTag(tag) }
                             ) {
                                 Circle()
@@ -214,6 +214,21 @@ struct SidebarView: View {
                                 Text(tag.name).lineLimit(1)
                                 Spacer(minLength: 0)
                             }
+                        }
+                        sidebarItemRow(
+                            id: "tag:__all__",
+                            isSelected: model.current.showingAllTags,
+                            help: L("浏览并管理所有 Finder 标签", "Browse and manage all Finder tags"),
+                            action: { model.openAllTags() }
+                        ) {
+                            Image(systemName: "tag")
+                                .font(.system(size: 11))
+                                .foregroundStyle(model.current.showingAllTags ? Color.accentColor : .secondary)
+                                .frame(width: 12)
+                            Text(L("所有标签…", "All Tags…"))
+                                .foregroundStyle(model.current.showingAllTags ? .primary : .secondary)
+                                .lineLimit(1)
+                            Spacer(minLength: 0)
                         }
                     }
                 }

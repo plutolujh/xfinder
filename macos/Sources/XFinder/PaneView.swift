@@ -24,7 +24,7 @@ struct PaneView: View {
             if model.showPathBar || pane.editingPath { PathBar(pane: pane, index: index) }
             HStack(spacing: 6) {
                 TextField(
-                    L("筛选或搜索（支持 *.mp3 / a?c）", "Filter or search (*.mp3, a?c)"),
+                    L("筛选或搜索", "Filter or search"),
                     text: $pane.filter
                 )
                     .textFieldStyle(.roundedBorder)
@@ -37,7 +37,11 @@ struct PaneView: View {
                     .onChange(of: filterFocused) { focused in
                         if focused { model.focus(index) }
                     }
-                    .onChange(of: pane.filter) { _ in pane.clearSearch() }
+                    .onChange(of: pane.filter) { newValue in
+                        if !newValue.isEmpty || pane.activeTag == nil {
+                            pane.clearSearch()
+                        }
+                    }
                     .onSubmit {
                         if !pane.filter.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                             model.focus(index)
@@ -72,6 +76,39 @@ struct PaneView: View {
             if showQuickFilters || !pane.activeFilters.isEmpty {
                 QuickFilterBar(activeFilters: $pane.activeFilters)
             }
+            if let activeTag = pane.activeTag {
+                HStack(spacing: 8) {
+                    if pane.openedTagFromAllTags {
+                        Button {
+                            model.openAllTags(in: pane)
+                        } label: {
+                            Label(L("所有标签", "All Tags"), systemImage: "chevron.left")
+                                .font(.caption)
+                        }
+                        .buttonStyle(.borderless)
+                    }
+                    Circle()
+                        .fill(tagColor(activeTag.color))
+                        .frame(width: 9, height: 9)
+                    Text(L("标签：\(activeTag.name)", "Tag: \(activeTag.name)"))
+                        .font(.caption.weight(.semibold))
+                    if pane.tagLoading {
+                        ProgressView().controlSize(.mini)
+                    } else {
+                        Text(L("共 \(pane.visible.count) 项", "\(pane.visible.count) item(s)"))
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                    Spacer(minLength: 0)
+                    Button(L("清除标签", "Clear Tag")) {
+                        pane.clearSearch()
+                    }
+                    .controlSize(.small)
+                }
+                .padding(.horizontal, 10)
+                .padding(.vertical, 5)
+                .background(.bar)
+            }
             if pane.url.standardizedFileURL == FileService.home.appendingPathComponent(".Trash").standardizedFileURL {
                 HStack(spacing: 8) {
                     Text(L("废纸篓")).font(.caption.weight(.medium)).foregroundStyle(.secondary)
@@ -98,7 +135,9 @@ struct PaneView: View {
                 }
             }
             Group {
-                if let error = pane.error {
+                if pane.showingAllTags {
+                    AllTagsManagerView(pane: pane)
+                } else if let error = pane.error {
                     VStack(spacing: 8) {
                         Text(error).font(.headline)
                         Text(L("可以返回上一级，或重新输入路径。"))
@@ -112,23 +151,34 @@ struct PaneView: View {
                     }
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .contentShape(Rectangle())
-                } else if pane.loading && pane.visible.isEmpty {
-                    ProgressView(L("正在读取目录")).controlSize(.small)
+                } else if (pane.loading || pane.tagLoading) && pane.visible.isEmpty {
+                    ProgressView(pane.tagLoading ? L("正在查找标签项目…", "Finding tagged items…") : L("正在读取目录")).controlSize(.small)
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                         .contentShape(Rectangle())
                 } else if pane.visible.isEmpty {
                     let hasFilter = !pane.filter.isEmpty || !pane.activeFilters.isEmpty
                     VStack(spacing: 8) {
-                        Text(hasFilter ? L("没有符合筛选的项目") : L("此文件夹是空的"))
-                            .font(.headline)
-                        Text(hasFilter ? L("地址栏路径没有改变。") : L("可以从另一栏复制文件过来。"))
-                            .foregroundStyle(.secondary)
-                        if hasFilter {
-                            Button(L("清除筛选", "Clear Filters")) {
-                                pane.filter = ""
-                                pane.activeFilters.removeAll()
+                        if let activeTag = pane.activeTag {
+                            Text(L("没有标记为“\(activeTag.name)”的项目", "No items tagged \"\(activeTag.name)\""))
+                                .font(.headline)
+                            Text(L("可以先右键文件为其添加此标签。", "Right-click any file and choose Tags to apply this tag."))
+                                .foregroundStyle(.secondary)
+                            Button(L("返回文件夹", "Back to Folder")) {
+                                pane.clearSearch()
                             }
                             .controlSize(.small)
+                        } else {
+                            Text(hasFilter ? L("没有符合筛选的项目") : L("此文件夹是空的"))
+                                .font(.headline)
+                            Text(hasFilter ? L("地址栏路径没有改变。") : L("可以从另一栏复制文件过来。"))
+                                .foregroundStyle(.secondary)
+                            if hasFilter {
+                                Button(L("清除筛选", "Clear Filters")) {
+                                    pane.filter = ""
+                                    pane.activeFilters.removeAll()
+                                }
+                                .controlSize(.small)
+                            }
                         }
                     }
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -491,7 +541,7 @@ struct PaneView: View {
                         Label {
                             Text(L(color.displayName))
                         } icon: {
-                            Image(nsImage: TagColorSwatch.image(for: color))
+                            Image(nsImage: TagColorSwatch.menuSymbolImage(for: color))
                         }
                     }
                 }
@@ -844,20 +894,20 @@ struct FileRow: View {
                 if let onBrowseArchive { Button("浏览归档内容…", action: onBrowseArchive) }
             }
             Divider()
-            Menu("标签") {
+            Menu(L("标签")) {
                 ForEach(TagColor.allCases, id: \.self) { color in
                     Button {
                         onToggleTag(color)
                     } label: {
                         Label {
-                            Text(color.displayName)
+                            Text(L(color.displayName))
                         } icon: {
-                            Image(nsImage: TagColorSwatch.image(for: color))
+                            Image(nsImage: TagColorSwatch.menuSymbolImage(for: color))
                         }
                     }
                 }
                 Divider()
-                Button("编辑标签…", action: onEditTags)
+                Button(L("编辑标签…"), action: onEditTags)
             }
             Button("复制路径", action: onCopyPath)
             Button("复制为 URL", action: onCopyURL)

@@ -206,18 +206,25 @@ struct OutlineFileListView: NSViewRepresentable {
             lastSortKey = nil
             lastSortAscending = nil
 
-            for col in outline.tableColumns.reversed() {
+            // NSOutlineView refuses to remove `outlineTableColumn` via `removeTableColumn(_:)`.
+            // Keep the existing Name column in place (preserving its width) and only swap secondary columns.
+            for col in outline.tableColumns.reversed() where col.identifier != Self.colName {
                 outline.removeTableColumn(col)
             }
 
-            let nameCol = NSTableColumn(identifier: Self.colName)
-            nameCol.title = L("名称")
-            nameCol.minWidth = 140
-            nameCol.width = 240
-            nameCol.resizingMask = [.autoresizingMask, .userResizingMask]
-            nameCol.sortDescriptorPrototype = NSSortDescriptor(key: "name", ascending: true)
-            outline.addTableColumn(nameCol)
-            outline.outlineTableColumn = nameCol
+            if let existingName = outline.tableColumn(withIdentifier: Self.colName) {
+                existingName.title = L("名称")
+                outline.outlineTableColumn = existingName
+            } else {
+                let nameCol = NSTableColumn(identifier: Self.colName)
+                nameCol.title = L("名称")
+                nameCol.minWidth = 140
+                nameCol.width = 240
+                nameCol.resizingMask = [.autoresizingMask, .userResizingMask]
+                nameCol.sortDescriptorPrototype = NSSortDescriptor(key: "name", ascending: true)
+                outline.addTableColumn(nameCol)
+                outline.outlineTableColumn = nameCol
+            }
 
             if isSearchMode {
                 let pathCol = NSTableColumn(identifier: Self.colPath)
@@ -965,15 +972,15 @@ struct OutlineFileListView: NSViewRepresentable {
             menu.addItem(.separator())
             let tagMenuItem = NSMenuItem(title: L("标签"), action: nil, keyEquivalent: "")
             let tagSub = NSMenu()
-            let existingTagNames = Set(entry.tags.map(\.name))
             for color in TagColor.allCases {
+                let title = L(color.displayName)
                 let item = makeItem(
-                    L(color.displayName),
+                    title,
                     action: #selector(ctxToggleTag(_:)),
                     object: (color, targetURLs)
                 )
-                item.image = TagColorSwatch.image(for: color)
-                if existingTagNames.contains(color.displayName) {
+                item.attributedTitle = TagColorSwatch.attributedMenuTitle(for: color, title: title)
+                if entry.tags.contains(where: { $0.matchesStandardColor(color) }) {
                     item.state = .on
                 }
                 tagSub.addItem(item)
@@ -1147,6 +1154,7 @@ private final class FileNameCellView: NSTableCellView {
         tagsStack.alignment = .centerY
         tagsStack.translatesAutoresizingMaskIntoConstraints = false
         tagsStack.setContentHuggingPriority(.required, for: .horizontal)
+        tagsStack.setContentCompressionResistancePriority(.required, for: .horizontal)
 
         addSubview(iconImageView)
         addSubview(nameField)
@@ -1206,29 +1214,15 @@ private final class FileNameCellView: NSTableCellView {
             tagsStack.addArrangedSubview(cloudView)
         }
         for tag in entry.tags.prefix(3) {
-            let dot = NSView(frame: NSRect(x: 0, y: 0, width: 8, height: 8))
-            dot.wantsLayer = true
-            dot.layer?.cornerRadius = 4
-            dot.layer?.backgroundColor = nsColor(for: tag.color).cgColor
+            let dot = NSImageView(image: TagColorSwatch.image(for: tag.color, diameter: 10))
+            dot.imageScaling = .scaleProportionallyDown
             dot.translatesAutoresizingMaskIntoConstraints = false
             NSLayoutConstraint.activate([
-                dot.widthAnchor.constraint(equalToConstant: 8),
-                dot.heightAnchor.constraint(equalToConstant: 8),
+                dot.widthAnchor.constraint(equalToConstant: 10),
+                dot.heightAnchor.constraint(equalToConstant: 10),
             ])
             dot.toolTip = tag.name
             tagsStack.addArrangedSubview(dot)
-        }
-    }
-
-    private func nsColor(for color: TagColor) -> NSColor {
-        switch color {
-        case .red: return .systemRed
-        case .orange: return .systemOrange
-        case .yellow: return .systemYellow
-        case .green: return .systemGreen
-        case .blue: return .systemBlue
-        case .purple: return .systemPurple
-        case .gray: return .systemGray
         }
     }
 }

@@ -291,14 +291,15 @@ extension WorkspaceModel {
     func toggleQuickTag(_ color: TagColor, on urls: [URL]? = nil) {
         let targets = urls ?? current.selectedEntries.map(\.url)
         guard !targets.isEmpty else { show("先选择文件"); return }
-        let tag = FinderTag(name: color.displayName, color: color)
+        let tagName = FileService.preferredTagName(for: color)
+        let tag = FinderTag(name: tagName, color: color)
         let folders = targets.map { $0.deletingLastPathComponent() }
         Task {
             do {
                 try await FileService.toggleTag(tag, on: targets)
                 notifyDirectories(folders)
                 refreshPlaces()
-                show(L("已更新「\(color.displayName)」标签", "Updated \(L(color.displayName)) tag"))
+                show(L("已更新「\(tagName)」标签", "Updated \(tagName) tag"))
             } catch {
                 show(error.localizedDescription)
             }

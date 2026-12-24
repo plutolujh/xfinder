@@ -71,6 +71,10 @@ final class PaneModel: ObservableObject, Identifiable {
     @Published var activeFilters: Set<QuickFilterKind> = [] { didSet { filterEntries() } }
     @Published var searchIncludeContent = false
     @Published var searchHits: [FileEntry]? { didSet { sortEntries() } }
+    @Published var activeTag: TagGroup?
+    @Published var tagLoading = false
+    @Published var showingAllTags = false
+    @Published var openedTagFromAllTags = false
     @Published var scrollTarget: URL?
     @Published private(set) var scrollRequestCount = 0
     @Published var showHidden = false { didSet { filterEntries(); onLocationChange?() } }
@@ -676,7 +680,7 @@ final class PaneModel: ObservableObject, Identifiable {
             Task { @MainActor [weak self] in
                 guard let self, self.url.standardizedFileURL.path == normalizedPath else { return }
                 self.reload(showSpinner: false)
-                if self.searchHits != nil {
+                if self.searchHits != nil && self.activeTag == nil && !self.filter.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                     self.search()
                 }
             }
@@ -684,6 +688,10 @@ final class PaneModel: ObservableObject, Identifiable {
     }
 
     func search() {
+        activeTag = nil
+        tagLoading = false
+        showingAllTags = false
+        openedTagFromAllTags = false
         searchTask?.cancel()
         let root = url
         let query = filter
@@ -700,9 +708,18 @@ final class PaneModel: ObservableObject, Identifiable {
         }
     }
 
+    func cancelPendingSearchOnly() {
+        searchTask?.cancel()
+        searchTask = nil
+    }
+
     func clearSearch() {
         searchTask?.cancel()
         searchTask = nil
+        activeTag = nil
+        tagLoading = false
+        showingAllTags = false
+        openedTagFromAllTags = false
         if searchHits != nil { searchHits = nil }
     }
 
@@ -856,6 +873,7 @@ final class WorkspaceModel: ObservableObject {
     @Published var volumes: [VolumeInfo] = []
     @Published var recents: [Place] = []
     @Published var tagGroups: [TagGroup] = []
+    @Published var allTagGroups: [TagGroup] = []
     private var tagSearchTask: Task<TaggedItems, Never>?
     private var tagSearchID = UUID()
 
@@ -1200,32 +1218,95 @@ final class WorkspaceModel: ObservableObject {
         persistSidebarPreferences()
     }
 
-    func openTag(_ tag: TagGroup) {
+    func openAllTags(in targetPane: PaneModel? = nil) {
+        tagSearchTask?.cancel()
+        let pane = targetPane ?? current
+        pane.clearSearch()
+        if !pane.filter.isEmpty {
+            pane.filter = ""
+        }
+        pane.showingAllTags = true
+        objectWillChange.send()
+        refreshPlaces()
+    }
+
+    func openTag(_ tag: TagGroup, in targetPane: PaneModel? = nil, fromAllTags: Bool = false) {
         tagSearchTask?.cancel()
         tagSearchID = UUID()
         let requestID = tagSearchID
-        let pane = current
-        pane.clearSearch()
-        pane.filter = ""
+        let pane = targetPane ?? current
+        // Avoid calling clearSearch() (which sets searchHits = nil and forces a full folder re-sort
+        // and NSOutlineView column teardown/rebuild) when switching directly between tags.
+        pane.cancelPendingSearchOnly()
+        if !pane.filter.isEmpty {
+            pane.filter = ""
+        }
+        pane.showingAllTags = false
+        pane.openedTagFromAllTags = fromAllTags
+        pane.activeTag = tag
+        pane.tagLoading = true
+        objectWillChange.send()
         let origin = pane.url
         let task = Task.detached(priority: .userInitiated) {
-            await FileService.taggedItems(tag)
+            await FileService.taggedItems(tag, extraRoots: [origin])
         }
         tagSearchTask = task
         Task { [weak self] in
             let result = await task.value
             guard let self, !task.isCancelled, self.tagSearchID == requestID,
-                  pane.url == origin, pane.filter.isEmpty else { return }
+                  pane.url == origin, pane.activeTag?.id == tag.id else { return }
+            pane.tagLoading = false
             pane.searchHits = result.entries
             pane.selection = []
             var notices = [result.notice].compactMap { $0 }
             if result.truncated {
-                notices.append("常用位置标签补充扫描已达到每个位置 5,000 项的上限")
+                notices.append(L(
+                    "常用位置标签补充扫描已达到每个位置 2,000 项的上限",
+                    "Fallback tag scan reached the 2,000-item limit per common folder"
+                ))
             }
             if !notices.isEmpty {
                 self.show(notices.joined(separator: "；"))
             }
             self.tagSearchTask = nil
+        }
+    }
+
+    func renameFinderTag(_ tag: TagGroup, to newName: String) {
+        let trimmed = newName.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, trimmed != tag.name else { return }
+        Task {
+            do {
+                let count = try await FileService.renameTag(from: tag, to: trimmed)
+                reloadAll()
+                show(L("已重命名标签（更新 \(count) 个文件）", "Renamed tag (\(count) file(s) updated)"))
+            } catch {
+                show(error.localizedDescription)
+            }
+        }
+    }
+
+    func recolorFinderTag(_ tag: TagGroup, to color: TagColor) {
+        Task {
+            do {
+                let count = try await FileService.recolorTag(tag, to: color)
+                reloadAll()
+                show(L("已更新标签颜色（更新 \(count) 个文件）", "Updated tag color (\(count) file(s) updated)"))
+            } catch {
+                show(error.localizedDescription)
+            }
+        }
+    }
+
+    func deleteFinderTag(_ tag: TagGroup) {
+        Task {
+            do {
+                let count = try await FileService.deleteTag(tag)
+                reloadAll()
+                show(L("已从 \(count) 个文件中移除标签「\(tag.name)」", "Removed tag \"\(tag.name)\" from \(count) file(s)"))
+            } catch {
+                show(error.localizedDescription)
+            }
         }
     }
 
@@ -1646,9 +1727,15 @@ final class WorkspaceModel: ObservableObject {
 
     func reloadAffected(_ folders: [URL]) {
         let paths = Set(folders.map(\.path))
-        for pane in panes where paths.contains(pane.url.path) {
-            pane.reload()
-            if pane.searchHits != nil { pane.search() }
+        for pane in panes {
+            if let tag = pane.activeTag {
+                openTag(tag, in: pane)
+            } else if paths.contains(pane.url.path) {
+                pane.reload()
+                if pane.searchHits != nil && !pane.filter.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    pane.search()
+                }
+            }
         }
     }
 
@@ -2073,6 +2160,7 @@ final class WorkspaceModel: ObservableObject {
             self.recents = recents
             let tagResult = await tagsTask.value
             self.tagGroups = tagResult.groups
+            self.allTagGroups = tagResult.allGroups
             if let notice = tagResult.notice {
                 self.show(notice)
             }
