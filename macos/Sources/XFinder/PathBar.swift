@@ -175,8 +175,11 @@ private struct SiblingPopoverRow: View {
 @MainActor
 private struct PathSuggestionRow: View {
     let url: URL
+    let isSelected: Bool
     let action: () -> Void
     @State private var hovered = false
+
+    private var isHighlighted: Bool { isSelected || hovered }
 
     var body: some View {
         Button(action: action) {
@@ -193,8 +196,8 @@ private struct PathSuggestionRow: View {
             }
             .padding(.horizontal, 7)
             .padding(.vertical, 4)
-            .background(hovered ? Color.accentColor : Color.clear, in: RoundedRectangle(cornerRadius: 5))
-            .foregroundStyle(hovered ? Color.white : Color.primary)
+            .background(isHighlighted ? Color.accentColor : Color.clear, in: RoundedRectangle(cornerRadius: 5))
+            .foregroundStyle(isHighlighted ? Color.white : Color.primary)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -210,6 +213,9 @@ struct PathBar: View {
     @EnvironmentObject private var model: WorkspaceModel
     @Environment(\.controlActiveState) private var controlActiveState
     @State private var suggestions: [URL] = []
+    @State private var selectedSuggestionIndex: Int? = nil
+
+    private var visibleSuggestions: [URL] { Array(suggestions.prefix(6)) }
 
     private var isWindowActive: Bool { controlActiveState == .key }
     private var isFocusedPane: Bool { isWindowActive && model.active == index }
@@ -240,10 +246,42 @@ struct PathBar: View {
             HStack(spacing: 6) {
                 if pane.editingPath {
                     EditableField(text: $pane.editText, onSubmit: {
-                        model.go(raw: pane.editText, pane: pane)
-                    }, onCancel: { pane.editingPath = false }, onComplete: {
-                        guard let first = suggestions.first else { return false }
-                        pane.editText = first.path
+                        let shown = visibleSuggestions
+                        if let idx = selectedSuggestionIndex, shown.indices.contains(idx) {
+                            let picked = shown[idx]
+                            selectedSuggestionIndex = nil
+                            pane.editText = picked.path
+                            model.go(raw: picked.path, pane: pane)
+                        } else {
+                            model.go(raw: pane.editText, pane: pane)
+                        }
+                    }, onCancel: {
+                        selectedSuggestionIndex = nil
+                        pane.editingPath = false
+                    }, onComplete: {
+                        let shown = visibleSuggestions
+                        guard !shown.isEmpty else { return false }
+                        let idx = selectedSuggestionIndex.flatMap { shown.indices.contains($0) ? $0 : nil } ?? 0
+                        pane.editText = shown[idx].path
+                        selectedSuggestionIndex = nil
+                        return true
+                    }, onMoveUp: {
+                        let shown = visibleSuggestions
+                        guard !shown.isEmpty else { return false }
+                        if let current = selectedSuggestionIndex {
+                            selectedSuggestionIndex = (current - 1 + shown.count) % shown.count
+                        } else {
+                            selectedSuggestionIndex = shown.count - 1
+                        }
+                        return true
+                    }, onMoveDown: {
+                        let shown = visibleSuggestions
+                        guard !shown.isEmpty else { return false }
+                        if let current = selectedSuggestionIndex {
+                            selectedSuggestionIndex = (current + 1) % shown.count
+                        } else {
+                            selectedSuggestionIndex = 0
+                        }
                         return true
                     })
                     .frame(height: 23)
@@ -268,10 +306,12 @@ struct PathBar: View {
             .frame(height: 23)
             .overlay(alignment: .topLeading) {
                 // 补全建议浮在内容之上，不占用布局高度，避免输入时下方列表上下跳动
-                if pane.editingPath && !suggestions.isEmpty {
+                let shown = visibleSuggestions
+                if pane.editingPath && !shown.isEmpty {
                     VStack(alignment: .leading, spacing: 2) {
-                        ForEach(suggestions.prefix(6), id: \.self) { url in
-                            PathSuggestionRow(url: url) {
+                        ForEach(Array(shown.enumerated()), id: \.element) { idx, url in
+                            PathSuggestionRow(url: url, isSelected: selectedSuggestionIndex == idx) {
+                                selectedSuggestionIndex = nil
                                 pane.editText = url.path
                                 model.go(raw: url.path, pane: pane)
                             }
@@ -283,9 +323,9 @@ struct PathBar: View {
                     .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color(nsColor: .separatorColor), lineWidth: 0.75))
                     .shadow(color: .black.opacity(0.14), radius: 8, x: 0, y: 4)
                     .offset(y: 28)
-                    .zIndex(10)
                 }
             }
+            .zIndex(50)
             // 选中信息区：始终占位且高度固定，选中/取消选中时下方列表不会上下跳动
             HStack(spacing: 6) {
                 if let entry = picks.first {
@@ -340,13 +380,17 @@ struct PathBar: View {
         .overlay(alignment: .bottom) { Divider() }
         .task(id: pane.editingPath ? pane.editText : nil) {
             suggestions = []
+            selectedSuggestionIndex = nil
             guard pane.editingPath, pane.editText != pane.url.path else { return }
             do { try await Task.sleep(nanoseconds: 150_000_000) } catch { return }
             let text = pane.editText
             let base = pane.url
             let task = Task.detached(priority: .utility) { FileService.complete(prefix: text, base: base) }
             let result = await withTaskCancellationHandler(operation: { await task.value }, onCancel: { task.cancel() })
-            if !Task.isCancelled, pane.editingPath, pane.editText == text { suggestions = result }
+            if !Task.isCancelled, pane.editingPath, pane.editText == text {
+                suggestions = result
+                selectedSuggestionIndex = nil
+            }
         }
     }
 

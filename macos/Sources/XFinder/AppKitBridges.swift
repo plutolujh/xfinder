@@ -227,6 +227,8 @@ struct EditableField: NSViewRepresentable {
     let onSubmit: () -> Void
     let onCancel: () -> Void
     var onComplete: () -> Bool = { false }
+    var onMoveUp: () -> Bool = { false }
+    var onMoveDown: () -> Bool = { false }
 
     func makeCoordinator() -> Coordinator { Coordinator(self) }
     func makeNSView(context: Context) -> NSTextField {
@@ -282,6 +284,8 @@ struct EditableField: NSViewRepresentable {
                 return true
             }
             if command == #selector(NSResponder.insertTab(_:)) { return owner.onComplete() }
+            if command == #selector(NSResponder.moveUp(_:)) { return owner.onMoveUp() }
+            if command == #selector(NSResponder.moveDown(_:)) { return owner.onMoveDown() }
             return false
         }
     }

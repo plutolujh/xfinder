@@ -21,7 +21,10 @@ struct PaneView: View {
             if pane.tabs.count > 1 {
                 paneTabStrip
             }
-            if model.showPathBar || pane.editingPath { PathBar(pane: pane, index: index) }
+            if model.showPathBar || pane.editingPath {
+                PathBar(pane: pane, index: index)
+                    .zIndex(50)
+            }
             HStack(spacing: 6) {
                 TextField(
                     L("筛选或搜索", "Filter or search"),
