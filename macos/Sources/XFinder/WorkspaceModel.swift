@@ -1272,38 +1272,17 @@ final class WorkspaceModel: ObservableObject {
         }
     }
 
-    func renameFinderTag(_ tag: TagGroup, to newName: String) {
-        let trimmed = newName.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty, trimmed != tag.name else { return }
-        Task {
-            do {
-                let count = try await FileService.renameTag(from: tag, to: trimmed)
-                reloadAll()
-                show(L("已重命名标签（更新 \(count) 个文件）", "Renamed tag (\(count) file(s) updated)"))
-            } catch {
-                show(error.localizedDescription)
-            }
-        }
-    }
-
-    func recolorFinderTag(_ tag: TagGroup, to color: TagColor) {
-        Task {
-            do {
-                let count = try await FileService.recolorTag(tag, to: color)
-                reloadAll()
-                show(L("已更新标签颜色（更新 \(count) 个文件）", "Updated tag color (\(count) file(s) updated)"))
-            } catch {
-                show(error.localizedDescription)
-            }
-        }
-    }
-
     func deleteFinderTag(_ tag: TagGroup) {
         Task {
             do {
                 let count = try await FileService.deleteTag(tag)
+                notifyDirectories(panes.map(\.url))
                 reloadAll()
-                show(L("已从 \(count) 个文件中移除标签「\(tag.name)」", "Removed tag \"\(tag.name)\" from \(count) file(s)"))
+                if count == 0 {
+                    show(L("没有本地文件带有「\(tag.name)」标签", "No local files carry the \"\(tag.name)\" tag"))
+                } else {
+                    show(L("已从 \(count) 个本地文件中移除「\(tag.name)」标签", "Removed \"\(tag.name)\" from \(count) local file(s)"))
+                }
             } catch {
                 show(error.localizedDescription)
             }

@@ -1625,58 +1625,6 @@ enum FileService {
         }.value
     }
 
-    /// Renames a Finder tag across all local files carrying it. Returns the number of updated files.
-    static func renameTag(from oldTag: TagGroup, to newName: String) async throws -> Int {
-        let trimmed = newName.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty, trimmed != oldTag.name else { return 0 }
-        let items = await taggedItems(oldTag)
-        let targetOld = oldTag.name.precomposedStringWithCanonicalMapping
-        return try await Task.detached(priority: .utility) {
-            var count = 0
-            for entry in items.entries {
-                let fallback = (try? entry.url.resourceValues(forKeys: [.tagNamesKey]).tagNames) ?? []
-                var existing = tagResourceNames(for: entry.url, fallback: fallback).map(FinderTag.init(resourceName:))
-                var changed = false
-                for i in existing.indices {
-                    if existing[i].name.precomposedStringWithCanonicalMapping == targetOld {
-                        existing[i] = FinderTag(name: trimmed, color: existing[i].color)
-                        changed = true
-                    }
-                }
-                if changed {
-                    try setTagResourceNames(existing.map(\.resourceName), on: entry.url)
-                    count += 1
-                }
-            }
-            return count
-        }.value
-    }
-
-    /// Updates a Finder tag's color across all local files carrying it. Returns the number of updated files.
-    static func recolorTag(_ tag: TagGroup, to newColor: TagColor) async throws -> Int {
-        let items = await taggedItems(tag)
-        let targetName = tag.name.precomposedStringWithCanonicalMapping
-        return try await Task.detached(priority: .utility) {
-            var count = 0
-            for entry in items.entries {
-                let fallback = (try? entry.url.resourceValues(forKeys: [.tagNamesKey]).tagNames) ?? []
-                var existing = tagResourceNames(for: entry.url, fallback: fallback).map(FinderTag.init(resourceName:))
-                var changed = false
-                for i in existing.indices {
-                    if existing[i].name.precomposedStringWithCanonicalMapping == targetName {
-                        existing[i] = FinderTag(name: existing[i].name, color: newColor)
-                        changed = true
-                    }
-                }
-                if changed {
-                    try setTagResourceNames(existing.map(\.resourceName), on: entry.url)
-                    count += 1
-                }
-            }
-            return count
-        }.value
-    }
-
     /// Removes a Finder tag from all local files carrying it. Returns the number of updated files.
     static func deleteTag(_ tag: TagGroup) async throws -> Int {
         let items = await taggedItems(tag)

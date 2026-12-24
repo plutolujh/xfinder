@@ -196,9 +196,7 @@ struct AllTagsManagerView: View {
     @State private var query = ""
     @State private var selectedTag: TagGroup?
     @State private var hoveredTagID: String?
-    @State private var renamingTag: TagGroup?
-    @State private var renameText = ""
-    @State private var deletingTag: TagGroup?
+    @State private var untaggingTag: TagGroup?
     @State private var hasFullDiskAccess = FileService.hasFullDiskAccessForFinderTags()
 
     // Sort & resizable column widths
@@ -406,6 +404,24 @@ struct AllTagsManagerView: View {
                 // Lower sub-pane: Tagged files & folders for the selected tag
                 taggedItemsSubPane
                     .frame(height: min(detailHeight, max(140, geo.size.height * 0.65)))
+
+                Divider()
+
+                HStack(spacing: 6) {
+                    Image(systemName: "info.circle")
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                    Text(L(
+                        "如需增删或重命名 Finder 的全局 iCloud 标签定义，请在「访达 → 设置 → 标签」中管理。",
+                        "To add, rename, or delete global iCloud tag definitions, manage them in Finder → Settings → Tags."
+                    ))
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+                    Spacer()
+                }
+                .padding(.horizontal, 12)
+                .padding(.vertical, 5)
+                .background(.bar)
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -420,37 +436,30 @@ struct AllTagsManagerView: View {
             previewTask?.cancel()
             previewTask = nil
         }
-        .alert(L("重命名标签", "Rename Tag"), isPresented: Binding(
-            get: { renamingTag != nil },
-            set: { if !$0 { renamingTag = nil } }
-        )) {
-            TextField(L("新标签名称", "New tag name"), text: $renameText)
-            Button(L("取消", "Cancel"), role: .cancel) { renamingTag = nil }
-            Button(L("重命名", "Rename")) {
-                if let tag = renamingTag {
-                    model.renameFinderTag(tag, to: renameText)
-                }
-                renamingTag = nil
-            }
-        } message: {
-            if let tag = renamingTag {
-                Text(L("将本地文件中所有「\(tag.name)」标签重命名为：", "Rename \"\(tag.name)\" across all tagged local files:"))
+        .onReceive(NotificationCenter.default.publisher(for: .xfinderFilesChanged)) { _ in
+            previewCache.removeAll()
+            if let selectedTag {
+                loadPreview(for: selectedTag, forceRefresh: true)
             }
         }
-        .alert(L("移除标签？", "Remove Tag?"), isPresented: Binding(
-            get: { deletingTag != nil },
-            set: { if !$0 { deletingTag = nil } }
+        .alert(L("移除所有本地文件的此标签？", "Untag All Local Files?"), isPresented: Binding(
+            get: { untaggingTag != nil },
+            set: { if !$0 { untaggingTag = nil } }
         )) {
-            Button(L("取消", "Cancel"), role: .cancel) { deletingTag = nil }
-            Button(L("移除", "Remove"), role: .destructive) {
-                if let tag = deletingTag {
+            Button(L("取消", "Cancel"), role: .cancel) { untaggingTag = nil }
+            Button(L("移除标签", "Untag Files"), role: .destructive) {
+                if let tag = untaggingTag {
+                    previewCache.removeValue(forKey: tag.id)
                     model.deleteFinderTag(tag)
                 }
-                deletingTag = nil
+                untaggingTag = nil
             }
         } message: {
-            if let tag = deletingTag {
-                Text(L("将从所有已标记的本地文件中移除「\(tag.name)」标签（不会删除文件本身）。", "This removes \"\(tag.name)\" from all tagged local files (files themselves are not deleted)."))
+            if let tag = untaggingTag {
+                Text(L(
+                    "将从所有本地文件中移除「\(tag.name)」标签（不会删除文件本身；Finder 的全局标签定义不受影响）。",
+                    "This removes \"\(tag.name)\" from all tagged local files (files are not deleted; Finder's global tag definition remains unchanged)."
+                ))
             }
         }
     }
@@ -707,7 +716,7 @@ struct AllTagsManagerView: View {
                 .padding(.horizontal, 6)
                 .frame(width: sourceColWidth + 7, alignment: .leading)
 
-            HStack(spacing: 6) {
+            HStack(spacing: 8) {
                 Button {
                     model.openTag(tag, in: pane, fromAllTags: true)
                 } label: {
@@ -718,24 +727,14 @@ struct AllTagsManagerView: View {
                 .help(L("在当前栏打开此标签的文件", "Open tagged files in pane"))
 
                 Button {
-                    renameText = tag.name
-                    renamingTag = tag
+                    untaggingTag = tag
                 } label: {
-                    Image(systemName: "pencil")
-                        .font(.system(size: 12))
-                }
-                .buttonStyle(.borderless)
-                .help(L("重命名标签…", "Rename tag…"))
-
-                Button {
-                    deletingTag = tag
-                } label: {
-                    Image(systemName: "trash")
+                    Image(systemName: "tag.slash")
                         .font(.system(size: 12))
                         .foregroundStyle(.secondary)
                 }
                 .buttonStyle(.borderless)
-                .help(L("从文件中移除此标签…", "Remove tag from files…"))
+                .help(L("移除所有本地文件的此标签…", "Untag all local files…"))
             }
             .opacity(isHovered || isSelected ? 1.0 : 0.45)
             .padding(.horizontal, 6)
@@ -770,26 +769,8 @@ struct AllTagsManagerView: View {
                 model.openTag(tag, in: pane, fromAllTags: true)
             }
             Divider()
-            Menu(L("更改颜色", "Change Color")) {
-                ForEach(TagColor.allCases, id: \.self) { color in
-                    Button {
-                        model.recolorFinderTag(tag, to: color)
-                    } label: {
-                        Label {
-                            Text(L(color.displayName))
-                        } icon: {
-                            Image(nsImage: TagColorSwatch.menuSymbolImage(for: color))
-                        }
-                    }
-                }
-            }
-            Button(L("重命名标签…", "Rename Tag…")) {
-                renameText = tag.name
-                renamingTag = tag
-            }
-            Divider()
-            Button(L("从所有文件中移除标签…", "Remove Tag from All Files…"), role: .destructive) {
-                deletingTag = tag
+            Button(L("移除所有本地文件的此标签…", "Untag All Local Files…"), role: .destructive) {
+                untaggingTag = tag
             }
         }
     }
