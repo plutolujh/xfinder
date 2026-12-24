@@ -208,7 +208,11 @@ struct PathBar: View {
     @ObservedObject var pane: PaneModel
     let index: Int
     @EnvironmentObject private var model: WorkspaceModel
+    @Environment(\.controlActiveState) private var controlActiveState
     @State private var suggestions: [URL] = []
+
+    private var isWindowActive: Bool { controlActiveState == .key }
+    private var isFocusedPane: Bool { isWindowActive && model.active == index }
 
     var body: some View {
         let picks = pane.selectedEntries
@@ -318,9 +322,20 @@ struct PathBar: View {
         }
         .padding(.horizontal, 9)
         .padding(.vertical, 6)
-        .background(model.active == index ? Color.accentColor.opacity(0.08) : Color(nsColor: .windowBackgroundColor))
+        .background(
+            isFocusedPane
+                ? Color.accentColor.opacity(0.13)
+                : (model.active == index ? Color.primary.opacity(0.04) : Color(nsColor: .windowBackgroundColor))
+        )
+        .overlay(alignment: .top) {
+            Rectangle()
+                .fill(isFocusedPane ? Color.accentColor : (model.active == index ? Color.secondary.opacity(0.22) : .clear))
+                .frame(height: 2.5)
+        }
         .overlay(alignment: .leading) {
-            Rectangle().fill(model.active == index ? Color.accentColor : .clear).frame(width: 2)
+            Rectangle()
+                .fill(isFocusedPane ? Color.accentColor : .clear)
+                .frame(width: 3)
         }
         .overlay(alignment: .bottom) { Divider() }
         .task(id: pane.editingPath ? pane.editText : nil) {

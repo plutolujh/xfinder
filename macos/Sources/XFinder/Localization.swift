@@ -404,6 +404,41 @@ enum L10n {
         "检查更新失败": "Update Check Failed",
         "打开 Release 页面": "Open Release Page",
         "稍后": "Later",
+
+        // Sidebar Locations & File Kinds
+        "家目录": "Home",
+        "网络": "Network",
+        "隔空投送": "AirDrop",
+        "iCloud 云盘": "iCloud Drive",
+        "文件": "File",
+        "文件夹": "Folder",
+        "符号链接": "Symlink",
+        "符号链接，文件夹": "Symlink Folder",
+        "替身": "Alias",
+
+        // Additional Toasts & Action Feedback
+        "剪贴板里没有文件": "No files on clipboard",
+        "已制作替身": "Alias created",
+        "已复制 cd 命令": "Copied cd command",
+        "已清倒废纸篓": "Trash emptied",
+        "先在筛选框输入名字": "Enter a name in the search field first",
+        "请选择 2 个或更多项目进行批量重命名": "Select 2 or more items to batch rename",
+        "未记录所选项目的原始位置": "Original location not recorded for selected items",
+        "侧栏收藏目前只支持本地文件夹": "Sidebar favorites only support local folders",
+        "此位置已在侧栏收藏中": "Already in sidebar favorites",
+        "名称、分组和本地路径不能为空": "Name, group, and local path cannot be empty",
+        "收藏夹组名称不能为空或重复": "Group name cannot be empty or duplicate",
+        "无法重命名此收藏夹组": "Cannot rename this group",
+        "收藏位置不存在，请编辑收藏并修复路径": "Favorite location missing — edit it to fix the path",
+        "此侧栏位置没有可打开的路径": "This sidebar item has no openable path",
+        "已移动": "Moved",
+        "已复制": "Copied",
+        "已取消移动": "Move cancelled",
+        "已取消复制": "Copy cancelled",
+        "没有需要移动的项目": "Nothing to move",
+        "没有需要复制的项目": "Nothing to copy",
+        "粘贴图片": "Paste Image",
+        "粘贴文本": "Paste Text",
     ]
 }
 

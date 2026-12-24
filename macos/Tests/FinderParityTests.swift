@@ -253,4 +253,50 @@ final class FinderParityTests: XCTestCase {
         proc.waitUntilExit()
         XCTAssertEqual(proc.terminationStatus, 0)
     }
+
+    func testWildcardSearchFindsChineseMP3InSpotlightQueryAndLocalSearch() throws {
+        // Spotlight query preserves wildcards instead of escaping '*'
+        let mdfindQuery = SpotlightTagQuery.mdfindSearchQuery(for: "*.mp3", includeContent: false)
+        XCTAssertEqual(mdfindQuery, #"kMDItemFSName == "*.mp3"cd"#)
+
+        // Plain query without wildcards still wraps in *...*
+        let plainQuery = SpotlightTagQuery.mdfindSearchQuery(for: "老梁", includeContent: false)
+        XCTAssertEqual(plainQuery, #"kMDItemFSName == "*老梁*"cdw"#)
+
+        // Local pattern matcher & FileService.search find Chinese mp3 with *.mp3
+        let filename = "老梁：mz不是中国人的期权.mp3"
+        XCTAssertTrue(FileService.matchesSearchPattern(filename, query: "*.mp3"))
+        XCTAssertTrue(FileService.matchesSearchPattern(filename, query: "老梁*.MP3"))
+        XCTAssertFalse(FileService.matchesSearchPattern("notes.txt", query: "*.mp3"))
+
+        let fm = FileManager.default
+        let dir = fm.temporaryDirectory.appendingPathComponent("xfinder-mp3-\(UUID().uuidString)", isDirectory: true)
+        try fm.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: dir) }
+
+        let mp3 = dir.appendingPathComponent(filename)
+        try Data("audio".utf8).write(to: mp3)
+        try Data("text".utf8).write(to: dir.appendingPathComponent("readme.txt"))
+
+        let hits = FileService.search(root: dir, query: "*.mp3")
+        XCTAssertEqual(hits.map(\.name), [filename])
+    }
+
+    func testEnglishLocalizationTranslatesSidebarLocationsAndToasts() {
+        let original = L10n.language
+        defer { L10n.language = original }
+
+        L10n.language = .english
+        XCTAssertEqual(SidebarLocation.home.title, "Home")
+        XCTAssertEqual(SidebarLocation.network.title, "Network")
+        XCTAssertEqual(SidebarLocation.iCloudDrive.title, "iCloud Drive")
+        XCTAssertEqual(SidebarLocation.airDrop.title, "AirDrop")
+        XCTAssertEqual(SidebarLocation.trash.title, "Trash")
+        XCTAssertEqual(L("剪贴板里没有文件"), "No files on clipboard")
+        XCTAssertEqual(L("已制作替身"), "Alias created")
+
+        L10n.language = .chinese
+        XCTAssertEqual(SidebarLocation.home.title, "家目录")
+        XCTAssertEqual(SidebarLocation.network.title, "网络")
+    }
 }

@@ -219,7 +219,7 @@ extension WorkspaceModel {
                 ActivityLogStore.shared.update(id: logID, status: .success, detail: archive.path)
                 notifyDirectories([directory, targetPane.url])
                 targetPane.selection = [archive]
-                show("已压缩为 \(archive.lastPathComponent)")
+                show(L("已压缩为 \(archive.lastPathComponent)", "Compressed to \(archive.lastPathComponent)"))
             } catch {
                 ActivityLogStore.shared.update(id: logID, status: .failed, detail: error.localizedDescription)
                 show(error.localizedDescription)
@@ -280,7 +280,7 @@ extension WorkspaceModel {
                 ActivityLogStore.shared.update(id: logID, status: .success, detail: folder.path)
                 notifyDirectories([directory])
                 targetPane.selection = [folder]
-                show("已解压到 \(folder.lastPathComponent)")
+                show(L("已解压到 \(folder.lastPathComponent)", "Extracted to \(folder.lastPathComponent)"))
             } catch {
                 ActivityLogStore.shared.update(id: logID, status: .failed, detail: error.localizedDescription)
                 show(error.localizedDescription)
@@ -298,7 +298,7 @@ extension WorkspaceModel {
                 try await FileService.toggleTag(tag, on: targets)
                 notifyDirectories(folders)
                 refreshPlaces()
-                show("已更新「\(color.displayName)」标签")
+                show(L("已更新「\(color.displayName)」标签", "Updated \(L(color.displayName)) tag"))
             } catch {
                 show(error.localizedDescription)
             }

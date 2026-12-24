@@ -7,6 +7,7 @@ struct PaneView: View {
     @ObservedObject var pane: PaneModel
     let index: Int
     @EnvironmentObject private var model: WorkspaceModel
+    @Environment(\.controlActiveState) private var controlActiveState
     @State private var dropTarget = false
     @State private var hoveredDropFolder: URL?
     @State private var confirmEmptyTrash = false
@@ -22,8 +23,15 @@ struct PaneView: View {
             }
             if model.showPathBar || pane.editingPath { PathBar(pane: pane, index: index) }
             HStack(spacing: 6) {
-                TextField(L("筛选此目录"), text: $pane.filter)
+                TextField(
+                    L("筛选或搜索（支持 *.mp3 / a?c）", "Filter or search (*.mp3, a?c)"),
+                    text: $pane.filter
+                )
                     .textFieldStyle(.roundedBorder)
+                    .help(L(
+                        "支持通配符（不区分大小写）：\n• * 匹配任意字符：*.mp3、老梁*.mp3、*2026*\n• ? 匹配单个字符：img_0?.png、v1.?.zip\n• 直接输入关键字默认模糊包含匹配，按回车全目录 Spotlight 搜索",
+                        "Supports case-insensitive wildcards:\n• * matches any characters: *.mp3, report*.pdf, *2026*\n• ? matches a single character: img_0?.png, v1.?.zip\n• Plain text matches anywhere in the name; press Return for Spotlight search"
+                    ))
                     .focused($filterFocused)
                     .onChange(of: pane.filterFocus) { _ in filterFocused = true }
                     .onChange(of: filterFocused) { focused in
@@ -53,17 +61,6 @@ struct PaneView: View {
                         }
                     }
                     .foregroundStyle(pane.activeFilters.isEmpty ? Color.secondary : Color.accentColor)
-                    .overlay(alignment: .topTrailing) {
-                        if !pane.activeFilters.isEmpty {
-                            Text("\(pane.activeFilters.count)")
-                                .font(.system(size: 8.5, weight: .bold))
-                                .foregroundStyle(.white)
-                                .padding(.horizontal, 3.5)
-                                .padding(.vertical, 0.5)
-                                .background(Color.accentColor, in: Capsule())
-                                .offset(x: 6, y: -5)
-                        }
-                    }
                 }
                 .buttonStyle(.borderless)
                 .help(L("按类型、大小或修改时间快捷筛选", "Quick filter by kind, size, or recency"))
@@ -152,7 +149,9 @@ struct PaneView: View {
             .contentShape(Rectangle())
         }
         .background(
-            (model.active == index ? Color.accentColor.opacity(0.04) : Color(nsColor: .controlBackgroundColor))
+            ((controlActiveState == .key && model.active == index)
+                ? Color.accentColor.opacity(0.045)
+                : Color(nsColor: .controlBackgroundColor))
                 .contentShape(Rectangle())
         )
         .overlay {
@@ -160,6 +159,10 @@ struct PaneView: View {
                 RoundedRectangle(cornerRadius: 8)
                     .stroke(Color.accentColor, lineWidth: 2)
                     .padding(4)
+            } else if model.paneCount > 1 && controlActiveState == .key && model.active == index {
+                Rectangle()
+                    .stroke(Color.accentColor.opacity(0.45), lineWidth: 1.5)
+                    .allowsHitTesting(false)
             }
         }
         .simultaneousGesture(TapGesture().onEnded { model.focus(index) })

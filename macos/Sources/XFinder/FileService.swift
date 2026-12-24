@@ -160,14 +160,14 @@ enum SidebarLocation: String, CaseIterable, Identifiable, Sendable {
 
     var title: String {
         switch self {
-        case .iCloudDrive: return "iCloud 云盘"
-        case .home: return "家目录"
+        case .iCloudDrive: return L("iCloud 云盘", "iCloud Drive")
+        case .home: return L("家目录", "Home")
         case .disk:
             let name = FileManager.default.displayName(atPath: "/")
             return name.isEmpty || name == "/" ? "Macintosh HD" : name
-        case .airDrop: return "隔空投送"
-        case .network: return "网络"
-        case .trash: return "废纸篓"
+        case .airDrop: return L("隔空投送", "AirDrop")
+        case .network: return L("网络", "Network")
+        case .trash: return L("废纸篓", "Trash")
         }
     }
 
@@ -743,7 +743,7 @@ enum FileService {
             size: itemSize,
             modified: modifiedDate,
             created: values.creationDate ?? .distantPast,
-            kind: isAlias ? "替身" : (isPackage && item.pathExtension.lowercased() == "app" && (values.localizedTypeDescription?.isEmpty ?? true) ? "应用程序" : kindLabel(name: rawName, isDirectory: directory, isLink: isLink, system: values.localizedTypeDescription)),
+            kind: isAlias ? L("替身", "Alias") : (isPackage && item.pathExtension.lowercased() == "app" && (values.localizedTypeDescription?.isEmpty ?? true) ? L("应用程序", "Application") : kindLabel(name: rawName, isDirectory: directory, isLink: isLink, system: values.localizedTypeDescription)),
             hidden: values.isHidden == true || rawName.hasPrefix("."),
             tags: parsedTags,
             iCloudStatus: cloudStatus
@@ -751,11 +751,11 @@ enum FileService {
     }
 
     static func kindLabel(name: String, isDirectory: Bool, isLink: Bool, system: String?) -> String {
-        if isLink && isDirectory { return "符号链接，文件夹" }
-        if isLink { return "符号链接" }
-        if isDirectory { return "文件夹" }
+        if isLink && isDirectory { return L("符号链接，文件夹", "Symlink Folder") }
+        if isLink { return L("符号链接", "Symlink") }
+        if isDirectory { return L("文件夹", "Folder") }
         if let system, !system.isEmpty { return system }
-        return "文件"
+        return L("文件", "File")
     }
 
     private static func pathInput(_ raw: String) -> String {
@@ -1433,8 +1433,20 @@ enum FileService {
         }.value
     }
 
+    static func matchesSearchPattern(_ name: String, query: String) -> Bool {
+        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return true }
+        if trimmed.contains("*") || trimmed.contains("?") {
+            let normalizedName = name.precomposedStringWithCanonicalMapping
+            let normalizedPattern = trimmed.precomposedStringWithCanonicalMapping
+                .replacingOccurrences(of: "[", with: "\\[")
+            return fnmatch(normalizedPattern, normalizedName, FNM_CASEFOLD) == 0
+        }
+        return name.localizedCaseInsensitiveContains(trimmed)
+    }
+
     static func search(root: URL, query: String) -> [FileEntry] {
-        let needle = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let needle = query.trimmingCharacters(in: .whitespacesAndNewlines)
         let resolvedRoot = root.resolvingSymlinksInPath().standardizedFileURL
         guard !needle.isEmpty, resolvedRoot.path != "/" else { return [] }
         var hits: [FileEntry] = []
@@ -1458,7 +1470,7 @@ enum FileService {
                 walker.skipDescendants()
                 continue
             }
-            if item.lastPathComponent.lowercased().contains(needle) {
+            if matchesSearchPattern(item.lastPathComponent, query: needle) {
                 let values = (try? item.resourceValues(forKeys: entryKeys))
                     ?? (try? item.resourceValues(forKeys: coreEntryKeys))
                 if let values, let entry = makeEntry(item: item, values: values) {

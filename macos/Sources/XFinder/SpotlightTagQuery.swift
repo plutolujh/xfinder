@@ -51,10 +51,22 @@ enum SpotlightTagQuery {
     }
 
     static func mdfindSearchQuery(for query: String, includeContent: Bool) -> String {
-        let escaped = escapeMdfindLiteral(query)
-        let nameMatch = "kMDItemFSName == \"*\(escaped)*\"cdw"
+        let hasWildcard = query.contains("*") || query.contains("?")
+        let nameMatch: String
+        if hasWildcard {
+            let escaped = escapeMdfindWildcard(query)
+            nameMatch = "kMDItemFSName == \"\(escaped)\"cd"
+        } else {
+            let escaped = escapeMdfindLiteral(query)
+            nameMatch = "kMDItemFSName == \"*\(escaped)*\"cdw"
+        }
         guard includeContent else { return nameMatch }
-        return "(\(nameMatch) || kMDItemTextContent == \"*\(escaped)*\"cdw)"
+        let contentQuery = hasWildcard
+            ? query.replacingOccurrences(of: "*", with: "").replacingOccurrences(of: "?", with: "").trimmingCharacters(in: .whitespacesAndNewlines)
+            : query
+        guard !contentQuery.isEmpty else { return nameMatch }
+        let escapedContent = escapeMdfindLiteral(contentQuery)
+        return "(\(nameMatch) || kMDItemTextContent == \"*\(escapedContent)*\"cdw)"
     }
 
     static func mdfindQuery(named name: String) -> String {
@@ -62,10 +74,14 @@ enum SpotlightTagQuery {
         return "\(tagAttribute) == \"\(escapedName)*\""
     }
 
-    private static func escapeMdfindLiteral(_ value: String) -> String {
+    private static func escapeMdfindWildcard(_ value: String) -> String {
         value
             .replacingOccurrences(of: "\\", with: "\\\\")
             .replacingOccurrences(of: "\"", with: "\\\"")
+    }
+
+    private static func escapeMdfindLiteral(_ value: String) -> String {
+        escapeMdfindWildcard(value)
             .replacingOccurrences(of: "*", with: "\\*")
             .replacingOccurrences(of: "?", with: "\\?")
     }

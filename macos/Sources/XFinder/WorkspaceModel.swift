@@ -481,7 +481,7 @@ final class PaneModel: ObservableObject, Identifiable {
         for (index, entry) in source.enumerated() {
             if index.isMultiple(of: 256), Task.isCancelled { return [] }
             if (showHidden || !entry.hidden) &&
-                (query.isEmpty || isSearch || entry.name.localizedCaseInsensitiveContains(query) || entry.displayName.localizedCaseInsensitiveContains(query)) &&
+                (query.isEmpty || isSearch || FileService.matchesSearchPattern(entry.name, query: query) || FileService.matchesSearchPattern(entry.displayName, query: query)) &&
                 QuickFilterKind.matchesAll(quickFilters, entry: entry, now: now) {
                 result.append(entry)
             }
@@ -1317,12 +1317,12 @@ final class WorkspaceModel: ObservableObject {
         guard paneCount >= 2 else { show("请先添加第二个目录栏"); return }
         splitOrientation = splitOrientation == .vertical ? .horizontal : .vertical
         save()
-        show("已切换为" + splitOrientation.title)
+        show(L("已切换为\(splitOrientation.title)", "Switched to \(splitOrientation.title)"))
     }
 
     func saveWorkspacePreset(named name: String) {
         guard let preset = presetStore.save(name: name, workspace: snapshotWorkspace()) else { return }
-        show("已保存工作区预设：" + preset.name)
+        show(L("已保存工作区预设：\(preset.name)", "Saved workspace preset: \(preset.name)"))
         ActivityLogStore.shared.log(category: .general, title: "保存工作区预设：" + preset.name)
     }
 
@@ -1333,7 +1333,7 @@ final class WorkspaceModel: ObservableObject {
         if panes.isEmpty { attach(PaneModel(url: FileService.home)); active = 0 }
         panes.forEach { $0.reload() }
         save()
-        show("已应用工作区：" + preset.name)
+        show(L("已应用工作区：\(preset.name)", "Applied workspace: \(preset.name)"))
         ActivityLogStore.shared.log(category: .general, title: "应用工作区预设：" + preset.name)
     }
 
@@ -1432,7 +1432,7 @@ final class WorkspaceModel: ObservableObject {
         dropStack.add(urls)
         showDropStack = true
         save()
-        show("已加入暂存篮（\(urls.count) 项）")
+        show(L("已加入暂存篮（\(urls.count) 项）", "Added \(urls.count) item(s) to Drop Stack"))
     }
 
     func handleSyncNavigation(fromPane sourcePane: PaneModel, from oldURL: URL, to newURL: URL) {
@@ -1660,7 +1660,7 @@ final class WorkspaceModel: ObservableObject {
         clipboardChange = NSPasteboard.general.changeCount
         cut = urls
         Self.cutOwner = self
-        show("待移动 \(urls.count) 项")
+        show(L("待移动 \(urls.count) 项", "Ready to move \(urls.count) item(s)"))
     }
 
     func copySelection() {
@@ -1669,7 +1669,7 @@ final class WorkspaceModel: ObservableObject {
         cancelCut()
         NSPasteboard.general.clearContents()
         NSPasteboard.general.writeObjects(urls.map { $0 as NSURL })
-        show("已拷贝 \(urls.count) 项")
+        show(L("已拷贝 \(urls.count) 项", "Copied \(urls.count) item(s)"))
     }
 
     func cancelCut() {
@@ -1898,7 +1898,7 @@ final class WorkspaceModel: ObservableObject {
                 let folders = applied.flatMap { [$0.from.deletingLastPathComponent(), $0.to.deletingLastPathComponent()] }
                 notifyDirectories(folders)
                 pane.selection = Set(applied.map(\.to))
-                show("已重命名 \(applied.count) 项")
+                show(L("已重命名 \(applied.count) 项", "Renamed \(applied.count) item(s)"))
             } catch {
                 ActivityLogStore.shared.log(
                     category: .rename,
@@ -1965,10 +1965,10 @@ final class WorkspaceModel: ObservableObject {
                 let result = try await undoStack.undo()
                 ActivityLogStore.shared.log(category: .undo, title: "撤销\(result.label)")
                 notifyDirectories(result.affectedFolders)
-                show("已撤销\(result.label)")
+                show(L("已撤销\(result.label)", "Undid \(L(result.label))"))
             } catch {
                 ActivityLogStore.shared.log(category: .undo, title: "撤销失败", detail: error.localizedDescription, status: .failed)
-                show("无法撤销：" + error.localizedDescription)
+                show(L("无法撤销：", "Cannot undo: ") + error.localizedDescription)
             }
         }
     }
@@ -1980,10 +1980,10 @@ final class WorkspaceModel: ObservableObject {
                 let result = try await undoStack.redo()
                 ActivityLogStore.shared.log(category: .undo, title: "重做\(result.label)")
                 notifyDirectories(result.affectedFolders)
-                show("已重做\(result.label)")
+                show(L("已重做\(result.label)", "Redid \(L(result.label))"))
             } catch {
                 ActivityLogStore.shared.log(category: .undo, title: "重做失败", detail: error.localizedDescription, status: .failed)
-                show("无法重做：" + error.localizedDescription)
+                show(L("无法重做：", "Cannot redo: ") + error.localizedDescription)
             }
         }
     }
@@ -2013,7 +2013,7 @@ final class WorkspaceModel: ObservableObject {
                 }
                 let folders = pairs.flatMap { [$0.from.deletingLastPathComponent(), $0.to.deletingLastPathComponent()] }
                 notifyDirectories(folders)
-                show("已放回原处 \(pairs.count) 项")
+                show(L("已放回原处 \(pairs.count) 项", "Put back \(pairs.count) item(s)"))
             } catch {
                 show(error.localizedDescription)
             }
@@ -2036,7 +2036,7 @@ final class WorkspaceModel: ObservableObject {
                 notifyDirectories([trashURL])
                 show("已清倒废纸篓")
             } catch {
-                show("清倒废纸篓失败：" + error.localizedDescription)
+                show(L("清倒废纸篓失败：", "Failed to empty Trash: ") + error.localizedDescription)
             }
         }
     }
