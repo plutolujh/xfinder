@@ -525,8 +525,8 @@ struct ShortcutsSheet: View {
                 tint: .green,
                 items: [
                     ShortcutItem(keys: ["Space"], action: L("快速查看", "Quick Look Preview")),
-                    ShortcutItem(keys: ["Return", "F2"], action: L("重命名", "Rename"), note: L("多选时打开批量重命名", "Batch Rename on multi-select")),
-                    ShortcutItem(keys: ["⌘C", "⌘V"], action: L("拷贝 / 粘贴", "Copy / Paste")),
+                    ShortcutItem(keys: ["Return", "F2"], action: L("重命名", "Rename"), note: L("重命名中按 Tab / ⇧Tab 连续切换 · 多选触发批量重命名", "Tab / ⇧Tab for next/prev · Batch Rename on multi-select")),
+                    ShortcutItem(keys: ["⌘C", "⌘V"], action: L("拷贝 / 粘贴", "Copy / Paste"), note: L("剪贴板图片/文本直接存为 .png / .json / .md / .txt", "Clipboard image/text pastes as .png / .json / .md / .txt")),
                     ShortcutItem(keys: ["⌥⌘V"], action: L("将项目移动到此处", "Move Item Here"), note: L("与 Finder 一致", "Finder-style Move")),
                     ShortcutItem(keys: ["⌘Z", "⇧⌘Z"], action: L("撤销 / 重做", "Undo / Redo")),
                     ShortcutItem(keys: ["⌘D"], action: L("复制副本", "Duplicate")),
@@ -545,6 +545,7 @@ struct ShortcutsSheet: View {
                     ShortcutItem(keys: ["⌘N"], action: L("新建窗口", "New Window")),
                     ShortcutItem(keys: ["⌘T"], action: L("新建标签页", "New Tab")),
                     ShortcutItem(keys: ["⌘W"], action: L("关闭标签页", "Close Tab"), note: L("仅剩 1 个标签时关闭窗口", "Closes window on last tab")),
+                    ShortcutItem(keys: ["⇧⌘T"], action: L("重新打开关闭的标签页", "Reopen Closed Tab")),
                     ShortcutItem(keys: ["⌃Tab"], action: L("切换下一个标签页", "Next Tab")),
                     ShortcutItem(keys: ["⌥⌘=", "⌥⌘−"], action: L("添加 / 关闭目录栏", "Add / Close Pane")),
                     ShortcutItem(keys: ["⌃⌘←", "⌃⌘→"], action: L("聚焦左 / 右目录栏", "Focus Left / Right Pane")),
@@ -559,15 +560,15 @@ struct ShortcutsSheet: View {
                 tint: .orange,
                 items: [
                     ShortcutItem(keys: ["⌘1", "⌘2", "⌘3", "⌘4"], action: L("图标 / 列表 / 分栏 / 画廊", "Icon / List / Column / Gallery")),
-                    ShortcutItem(keys: ["⌘I"], action: L("检查器与实时预览", "Inspector & Live Preview")),
+                    ShortcutItem(keys: ["⌘I"], action: L("检查器与实时预览", "Inspector & Live Preview"), note: L("支持原地编辑 (⌘S) 与多算法校验和比对", "Inline quick-edit (⌘S) & checksum verifier")),
                     ShortcutItem(keys: ["⌘J"], action: L("视图选项", "View Options"), note: L("含文件夹大小计算开关", "Incl. Folder Size Toggle")),
                     ShortcutItem(keys: ["⇧⌘."], action: L("显示 / 隐藏隐藏文件", "Toggle Hidden Files")),
                     ShortcutItem(keys: ["⌥⌘S", "⌥⌘P", "⌥⌘T"], action: L("切换边栏 / 路径栏 / 工具栏", "Toggle Sidebar / Path / Toolbar")),
                     ShortcutItem(keys: ["⌥⌘D"], action: L("显示 / 隐藏暂存篮", "Toggle Drop Stack")),
                     ShortcutItem(keys: ["⌥⌘A"], action: L("活动日志", "Activity Log")),
-                    ShortcutItem(keys: ["⇧⌘U"], action: L("分析目录占用空间", "Disk Usage Analyzer")),
+                    ShortcutItem(keys: ["⇧⌘U"], action: L("分析目录占用空间", "Disk Usage Analyzer"), note: L("交互式环形图 + 占比条下钻", "Interactive ring chart + drill-down")),
                     ShortcutItem(keys: ["⌥⌘F"], action: L("查找重复文件", "Duplicate File Finder")),
-                    ShortcutItem(keys: ["⇧⌘T"], action: L("在终端中打开", "Open in Terminal")),
+                    ShortcutItem(keys: ["⌃⌘T"], action: L("在终端中打开", "Open in Terminal"), note: L("支持 Terminal / iTerm2 / Warp / Ghostty", "Terminal / iTerm2 / Warp / Ghostty")),
                 ]
             ),
         ]
@@ -710,9 +711,9 @@ struct ShortcutsSheet: View {
             Divider()
 
             HStack(spacing: 14) {
-                Label(L("按住 ⌥ 拖动文件可拷贝（同目录自动生成副本）", "Hold ⌥ while dragging to copy (auto-duplicates in same folder)"), systemImage: "lightbulb")
+                Label(L("剪贴板截图/文本可直接 ⌘V 粘贴为文件", "Press ⌘V to paste clipboard images or text directly as files"), systemImage: "sparkles")
                 Spacer()
-                Label(L("直接键入字母可快速定位文件", "Type letters directly to jump to files"), systemImage: "character.cursor.ibeam")
+                Label(L("按住 ⌥ 拖动可拷贝 · 直接键入字母快速定位", "Hold ⌥ while dragging to copy · Type letters to jump"), systemImage: "lightbulb")
             }
             .font(.caption)
             .foregroundStyle(.secondary)
@@ -737,5 +738,74 @@ private struct ShortcutKeycap: View {
                     .stroke(Color(nsColor: .separatorColor), lineWidth: 0.8)
             )
             .shadow(color: .black.opacity(0.08), radius: 0.5, x: 0, y: 1)
+    }
+}
+
+@MainActor
+struct EncryptedZipSheet: View {
+    let request: EncryptedZipRequest
+    @EnvironmentObject private var model: WorkspaceModel
+    @Environment(\.dismiss) private var dismiss
+    @State private var password = ""
+    @State private var confirm = ""
+    @State private var reveal = false
+
+    private var canSubmit: Bool {
+        !password.isEmpty && password == confirm
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(spacing: 8) {
+                Image(systemName: "lock.doc.fill")
+                    .foregroundStyle(Color.accentColor)
+                Text(L("加密压缩为 ZIP", "Create Encrypted ZIP"))
+                    .font(.headline)
+            }
+            Text(L(
+                "将为 \(request.urls.count) 个项目创建受密码保护的 ZIP 归档（存放在同级目录）。",
+                "Creates a password-protected ZIP archive for \(request.urls.count) item(s) in the same folder."
+            ))
+            .font(.caption)
+            .foregroundStyle(.secondary)
+
+            VStack(alignment: .leading, spacing: 8) {
+                if reveal {
+                    TextField(L("输入密码", "Password"), text: $password)
+                        .textFieldStyle(.roundedBorder)
+                    TextField(L("再次确认密码", "Confirm password"), text: $confirm)
+                        .textFieldStyle(.roundedBorder)
+                } else {
+                    SecureField(L("输入密码", "Password"), text: $password)
+                        .textFieldStyle(.roundedBorder)
+                    SecureField(L("再次确认密码", "Confirm password"), text: $confirm)
+                        .textFieldStyle(.roundedBorder)
+                }
+                HStack {
+                    Toggle(L("显示密码", "Show password"), isOn: $reveal)
+                        .toggleStyle(.checkbox)
+                        .controlSize(.small)
+                    Spacer()
+                    if !confirm.isEmpty && password != confirm {
+                        Text(L("两次输入的密码不一致", "Passwords do not match"))
+                            .font(.caption)
+                            .foregroundStyle(.red)
+                    }
+                }
+            }
+
+            HStack {
+                Spacer()
+                Button(L("取消")) { dismiss() }.keyboardShortcut(.cancelAction)
+                Button(L("创建加密 ZIP", "Create Encrypted ZIP")) {
+                    model.compressWithPassword(request.urls, in: request.directory, password: password)
+                    dismiss()
+                }
+                .keyboardShortcut(.defaultAction)
+                .disabled(!canSubmit)
+            }
+        }
+        .padding(18)
+        .frame(width: 390)
     }
 }

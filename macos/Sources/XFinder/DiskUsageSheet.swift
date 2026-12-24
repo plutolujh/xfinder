@@ -286,6 +286,7 @@ struct DiskUsageSheet: View {
             }.value
             switch result {
             case .success:
+                FinderSound.play(.moveToTrash)
                 ActivityLogStore.shared.log(category: .delete, title: "从空间分析移到废纸篓：\(item.name)", detail: target.path)
                 model.notifyDirectories([target.deletingLastPathComponent()])
                 startScan()

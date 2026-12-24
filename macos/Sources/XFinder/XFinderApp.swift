@@ -85,7 +85,7 @@ private struct WorkspaceWindow: View {
 
 @MainActor
 struct XFinderCommands: Commands {
-    private static let fallbackVersion = "0.7.3"
+    private static let fallbackVersion = "0.8.0"
     @FocusedObject private var model: WorkspaceModel?
     @ObservedObject private var localization = AppLocalization.shared
     @AppStorage(PreferredTerminalApp.defaultsKey) private var preferredTerminal = PreferredTerminalApp.terminal.rawValue
@@ -123,12 +123,23 @@ struct XFinderCommands: Commands {
             }
             .keyboardShortcut("w", modifiers: [.command, .shift])
             .disabled((model?.current.tabs.count ?? 0) <= 1)
+            Button(L("重新打开关闭的标签页", "Reopen Closed Tab")) {
+                model?.current.reopenLastClosedTab()
+            }
+            .keyboardShortcut("t", modifiers: [.command, .shift])
+            .disabled(!(model?.current.canReopenClosedTab ?? false))
             Button(L("新建文件夹")) { model?.create(folder: true) }
                 .keyboardShortcut("n", modifiers: [.command, .shift])
                 .disabled(model == nil)
             Button(L("新建文件")) { model?.create(folder: false) }
                 .keyboardShortcut("n", modifiers: [.command, .option])
                 .disabled(model == nil)
+            Menu(L("从模板新建", "New From Template")) {
+                ForEach(FileService.FileTemplate.allCases) { template in
+                    Button(template.title) { model?.createFromTemplate(template) }
+                }
+            }
+            .disabled(model == nil)
             Divider()
             Button(L("打开")) { model?.openSelected() }
                 .keyboardShortcut("o")
@@ -139,6 +150,8 @@ struct XFinderCommands: Commands {
             Button(L("制作替身")) { model?.makeSymlinkSelection() }
                 .disabled(model == nil)
             Button(L("压缩为 ZIP")) { model?.compressSelection() }
+                .disabled(model == nil)
+            Button(L("加密压缩为 ZIP…", "Compress with Password…")) { model?.requestEncryptedCompressSelection() }
                 .disabled(model == nil)
             Button(L("批量重命名…")) { model?.startBatchRename() }
                 .disabled((model?.current.selection.count ?? 0) < 2)
@@ -153,7 +166,7 @@ struct XFinderCommands: Commands {
             Button(L("在终端中打开")) {
                 if let model { model.openTerminal(at: model.current.url) }
             }
-            .keyboardShortcut("t", modifiers: [.command, .shift])
+            .keyboardShortcut("t", modifiers: [.command, .control])
             .disabled(model == nil)
         }
         CommandGroup(replacing: .undoRedo) {

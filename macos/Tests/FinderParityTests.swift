@@ -180,4 +180,77 @@ final class FinderParityTests: XCTestCase {
         XCTAssertEqual(appZip.lastPathComponent, "xfinder1.zip")
         XCTAssertTrue(fm.fileExists(atPath: appZip.path))
     }
+
+    func testClipboardTextAutoDetectsJSONMarkdownAndPlainText() throws {
+        let fm = FileManager.default
+        let dir = fm.temporaryDirectory.appendingPathComponent("xfinder-clip-\(UUID().uuidString)", isDirectory: true)
+        try fm.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: dir) }
+
+        let jsonURL = try FileService.createFileFromClipboardText("{\"ok\": true}", in: dir)
+        XCTAssertEqual(jsonURL.pathExtension, "json")
+
+        let mdURL = try FileService.createFileFromClipboardText("# Heading\nBody", in: dir)
+        XCTAssertEqual(mdURL.pathExtension, "md")
+
+        let txtURL = try FileService.createFileFromClipboardText("plain note", in: dir)
+        XCTAssertEqual(txtURL.pathExtension, "txt")
+    }
+
+    func testCreateFileFromTemplateCreatesExecutableShellScript() throws {
+        let fm = FileManager.default
+        let dir = fm.temporaryDirectory.appendingPathComponent("xfinder-tpl-\(UUID().uuidString)", isDirectory: true)
+        try fm.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: dir) }
+
+        let shURL = try FileService.createFile(in: dir, template: .shellScript)
+        XCTAssertEqual(shURL.pathExtension, "sh")
+        XCTAssertTrue(try String(contentsOf: shURL).hasPrefix("#!/bin/zsh"))
+        let mode = FileService.posixPermissions(of: shURL)
+        XCTAssertEqual(mode, 0o755)
+    }
+
+    func testReopenLastClosedTabRestoresClosedTabURL() throws {
+        let fm = FileManager.default
+        let root = fm.temporaryDirectory.appendingPathComponent("xfinder-reopen-tab-\(UUID().uuidString)", isDirectory: true)
+        let tabB = root.appendingPathComponent("TabB", isDirectory: true)
+        try fm.createDirectory(at: tabB, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: root) }
+
+        let pane = PaneModel(url: root)
+        pane.addTab(at: tabB, select: true)
+        XCTAssertEqual(pane.tabs.count, 2)
+        XCTAssertFalse(pane.canReopenClosedTab)
+
+        pane.closeTab(pane.activeTabID)
+        XCTAssertEqual(pane.tabs.count, 1)
+        XCTAssertTrue(pane.canReopenClosedTab)
+
+        pane.reopenLastClosedTab()
+        XCTAssertEqual(pane.tabs.count, 2)
+        XCTAssertEqual(pane.url.standardizedFileURL.path, tabB.standardizedFileURL.path)
+        XCTAssertFalse(pane.canReopenClosedTab)
+    }
+
+    func testCompressWithPasswordCreatesValidEncryptedZip() async throws {
+        let fm = FileManager.default
+        let dir = fm.temporaryDirectory.appendingPathComponent("xfinder-ezip-test-\(UUID().uuidString)", isDirectory: true)
+        try fm.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: dir) }
+
+        let file = dir.appendingPathComponent("secret.txt")
+        try Data("top secret".utf8).write(to: file)
+
+        let archive = try await FileService.compressWithPassword([file], in: dir, password: "my-password")
+        XCTAssertEqual(archive.lastPathComponent, "secret.zip")
+        XCTAssertTrue(fm.fileExists(atPath: archive.path))
+
+        // Verify unzip succeeds with correct password
+        let proc = Process()
+        proc.executableURL = URL(fileURLWithPath: "/usr/bin/unzip")
+        proc.arguments = ["-t", "-P", "my-password", archive.path]
+        try proc.run()
+        proc.waitUntilExit()
+        XCTAssertEqual(proc.terminationStatus, 0)
+    }
 }

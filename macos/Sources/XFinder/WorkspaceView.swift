@@ -79,6 +79,7 @@ struct WorkspaceView: View {
         .sheet(item: $model.diskUsageRequest) { DiskUsageSheet(initialRoot: $0.root) }
         .sheet(item: $model.duplicateRequest) { DuplicateFinderSheet(root: $0.root) }
         .sheet(item: $model.archiveBrowseRequest) { ArchiveBrowserSheet(archiveURL: $0.url) }
+        .sheet(item: $model.encryptedZipRequest) { EncryptedZipSheet(request: $0) }
         .sheet(isPresented: $about) { ShortcutsSheet() }
         .onReceive(NotificationCenter.default.publisher(for: .xfinderAbout)) { note in
             if note.object as? WorkspaceModel === model { about = true }

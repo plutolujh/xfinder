@@ -101,6 +101,7 @@ final class PaneModel: ObservableObject, Identifiable {
     @Published var visibleColumns: Set<ListColumn> = [.modified, .size] { didSet { onLayoutChange?() } }
     @Published private(set) var tabs: [PaneTab] = []
     @Published private(set) var activeTabID: UUID = UUID()
+    @Published private(set) var closedTabs: [URL] = []
     @Published var error: String?
     @Published var loading = false
     @Published var editingPath = false
@@ -177,9 +178,16 @@ final class PaneModel: ObservableObject, Identifiable {
         switchToTab(id)
     }
 
+    var canReopenClosedTab: Bool { !closedTabs.isEmpty }
+
     func closeTab(_ id: UUID) {
         guard tabs.count > 1, let index = tabs.firstIndex(where: { $0.id == id }) else { return }
         let closingActive = (id == activeTabID)
+        let closedURL = tabs[index].url
+        closedTabs.append(closedURL)
+        if closedTabs.count > 20 {
+            closedTabs.removeFirst(closedTabs.count - 20)
+        }
         tabs.remove(at: index)
         if closingActive {
             let nextIndex = min(index, tabs.count - 1)
@@ -187,6 +195,11 @@ final class PaneModel: ObservableObject, Identifiable {
         } else {
             onLocationChange?()
         }
+    }
+
+    func reopenLastClosedTab() {
+        guard let url = closedTabs.popLast() else { return }
+        addTab(at: url, select: true)
     }
 
     func nextTab() {
@@ -787,6 +800,7 @@ final class WorkspaceModel: ObservableObject {
     @Published var diskUsageRequest: DiskUsageRequest?
     @Published var duplicateRequest: DuplicateScanRequest?
     @Published var archiveBrowseRequest: ArchiveBrowseRequest?
+    @Published var encryptedZipRequest: EncryptedZipRequest?
     let presetStore = WorkspacePresetStore()
     private var presetCancellable: AnyCancellable?
     private var localizationCancellable: AnyCancellable?
@@ -1674,6 +1688,16 @@ final class WorkspaceModel: ObservableObject {
         return !urls.isEmpty
     }
 
+    var hasClipboardPasteableContent: Bool {
+        if hasClipboardFiles { return true }
+        let pb = NSPasteboard.general
+        if pb.canReadObject(forClasses: [NSImage.self], options: nil) { return true }
+        if let text = pb.string(forType: .string), !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            return true
+        }
+        return false
+    }
+
     func paste() {
         if let owner = Self.cutOwner {
             if owner.clipboardChange == NSPasteboard.general.changeCount {
@@ -1682,10 +1706,47 @@ final class WorkspaceModel: ObservableObject {
             }
             cancelCut()
         }
-        let urls = NSPasteboard.general.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true])?
+        let pb = NSPasteboard.general
+        let urls = pb.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true])?
             .compactMap { ($0 as? NSURL).map { $0 as URL } } ?? []
-        guard !urls.isEmpty else { show("剪贴板里没有文件"); return }
-        transfer(op: .copy, sources: urls, dest: current.url)
+        if !urls.isEmpty {
+            transfer(op: .copy, sources: urls, dest: current.url)
+            return
+        }
+
+        // Magic paste: save clipboard image as PNG or clipboard text as .json/.md/.txt
+        if let pngData = pb.data(forType: .png)
+            ?? (NSImage(pasteboard: pb).flatMap { image -> Data? in
+                guard let tiff = image.tiffRepresentation,
+                      let rep = NSBitmapImageRep(data: tiff) else { return nil }
+                return rep.representation(using: .png, properties: [:])
+            }) {
+            do {
+                let created = try FileService.createFileFromClipboardPNG(pngData, in: current.url)
+                undoStack.record(.create([created]), label: "粘贴图片")
+                notifyDirectories([current.url])
+                current.selection = [created]
+                show(L("已粘贴剪贴板图片：\(created.lastPathComponent)", "Pasted image: \(created.lastPathComponent)"))
+            } catch {
+                show(error.localizedDescription)
+            }
+            return
+        }
+
+        if let text = pb.string(forType: .string), !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            do {
+                let created = try FileService.createFileFromClipboardText(text, in: current.url)
+                undoStack.record(.create([created]), label: "粘贴文本")
+                notifyDirectories([current.url])
+                current.selection = [created]
+                show(L("已粘贴剪贴板文本：\(created.lastPathComponent)", "Pasted text: \(created.lastPathComponent)"))
+            } catch {
+                show(error.localizedDescription)
+            }
+            return
+        }
+
+        show("剪贴板里没有文件")
     }
 
     /// Finder-style Option-Command-V: move files currently on the clipboard into the active directory.
@@ -1745,6 +1806,19 @@ final class WorkspaceModel: ObservableObject {
         do {
             let url = try folder ? FileService.createFolder(in: current.url) : FileService.createFile(in: current.url)
             undoStack.record(.create([url.standardizedFileURL]), label: folder ? "新建文件夹" : "新建文件")
+            notifyDirectories([url.deletingLastPathComponent()])
+            current.selection = [url]
+            current.renaming = url
+            current.renameText = url.lastPathComponent
+        } catch {
+            show(error.localizedDescription)
+        }
+    }
+
+    func createFromTemplate(_ template: FileService.FileTemplate) {
+        do {
+            let url = try FileService.createFile(in: current.url, template: template)
+            undoStack.record(.create([url.standardizedFileURL]), label: "新建\(template.title)")
             notifyDirectories([url.deletingLastPathComponent()])
             current.selection = [url]
             current.renaming = url
@@ -1846,6 +1920,7 @@ final class WorkspaceModel: ObservableObject {
         guard !urls.isEmpty else { return }
         let result = FileService.trash(urls)
         if !result.trashed.isEmpty {
+            FinderSound.play(.moveToTrash)
             let pairs = result.trashed.compactMap { original -> (original: URL, trashed: URL)? in
                 guard let trashedURL = result.trashedDestinations[original] else { return nil }
                 trashedOriginals[trashedURL] = original
@@ -1957,6 +2032,7 @@ final class WorkspaceModel: ObservableObject {
                     }
                 }.value
                 trashedOriginals.removeAll()
+                FinderSound.play(.emptyTrash)
                 notifyDirectories([trashURL])
                 show("已清倒废纸篓")
             } catch {

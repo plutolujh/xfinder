@@ -32,12 +32,15 @@
 |---|:---:|:---:|:---:|
 | Native SwiftUI + virtualized AppKit `NSOutlineView` | **Yes** | Yes | Yes |
 | Unlimited Multi-Pane (Horizontal / Vertical Split) & Per-Pane Tabs | **Yes** | Tabs only | Dual pane |
-| **Live Inspector Preview** (Code, Markdown, Image px, `PDFKit`, `AVKit`) | **Yes** | Basic thumbnail | Yes |
+| **Live Inspector Preview & Quick-Edit** (Code/Edit `⌘S`, Image px, `PDFKit`, `AVKit`) | **Yes** | Basic thumbnail | Yes |
+| **Magic Clipboard Paste (`⌘V`)** (Save copied screenshots/JSON/text directly as files) | **Yes** | No | No |
 | **3-Stage Duplicate File Finder** (Size → 4 KB Hash → Full SHA-256) | **Yes** | No | No |
 | **Multi-Dimensional Quick Filter Chips** (Type OR + Size/Date AND) | **Yes** | No | Text only |
-| **Directory Space Analyzer** (`⇧⌘U`) with drill-down & Trash | **Yes** | No | No |
-| **Archive Browser & Safe Single-File Extraction** (`.zip` / `.tar.*`) | **Yes** | Extract all only | Yes |
-| **Live Git Status Pill** (Branch, Ahead/Behind, Staged/Modified) | **Yes** | No | No |
+| **Directory Space Analyzer** (`⇧⌘U`) with Interactive Ring Chart & Trash | **Yes** | No | No |
+| **Archive Browser & Password-Protected ZIP** (`.zip` / `.tar.*`) | **Yes** | Unencrypted only | Yes |
+| **New File Templates & Reopen Closed Tab (`⇧⌘T`)** | **Yes** | No | Partial |
+| **Multi-Hash Checksum Verifier** (`MD5` / `SHA-1` / `SHA-256` / `SHA-512` + Match) | **Yes** | No | Yes |
+| **Live Git Status Pill** & **Configurable Terminal** (Terminal / iTerm2 / Warp / Ghostty) | **Yes** | No | Partial |
 | **Directory Comparison & Sync** (Size / Mtime / SHA-256) | **Yes** | No | Yes |
 | **Batch Rename** (Regex, Prefix/Suffix, Numbered, 2-phase safe) | **Yes** | Basic | Yes |
 | **Finder-Parity Ergonomics** (`⌥⌘V`, `→`/`←`, `⌘W`, `⌘⌫`, Drag to WeChat) | **Yes** | Yes | Partial |
@@ -49,7 +52,7 @@
 ## Features
 
 ### 1. Multi-Pane Workspace & Four Native Views
-- **Flexible Panes & Tabs**: Unlimited side-by-side (`HSplitView`) or stacked (`VSplitView`) panes, per-pane tabs (`⌘T` / `⌘W` / `⌃Tab`), right-click **Open in New Tab** everywhere, and **Named Workspace Presets** for one-click layout recall.
+- **Flexible Panes & Tabs**: Unlimited side-by-side (`HSplitView`) or stacked (`VSplitView`) panes, per-pane tabs (`⌘T` / `⌘W` / `⌃Tab`) with **Reopen Closed Tab (`⇧⌘T`)**, right-click **Open in New Tab** everywhere, and **Named Workspace Presets** for one-click layout recall.
 - **Four Native View Modes**:
   - **Icon (`⌘1`)** — `QLThumbnailGenerator` previews, `24–256 pt` continuous zoom, and spring-loaded folder drag-and-drop.
   - **List (`⌘2`)** — Virtualized AppKit `NSOutlineView` with `14–48 pt` real-time icon scaling, inline `→`/`←` folder expansion, customizable columns, async `.app` bundle sizes, and an optional **Calculate All Folder Sizes** toggle (`⌘J`).
@@ -58,16 +61,19 @@
 - **Redesigned Path Bar (`>`)**: Click any breadcrumb chevron to open a searchable sibling-folder popover with live icons, folder counts, and instant keyboard navigation.
 
 ### 2. Built-in Pro Tools (No Plugins Required)
-- **Live Inspector Content Preview (`⌘I`)**: Zero-latency inline preview without toggling Quick Look — scrollable code/Markdown/JSON/log reader with line count & one-click copy, image preview with pixel dimensions, native `PDFKit` page scrolling, and `AVKit` audio/video playback.
+- **Magic Clipboard Paste (`⌘V`)**: Press `⌘V` in any folder when your clipboard holds a **screenshot/image** to save it instantly as a timestamped `.png`, or copied **text** to auto-detect and save as `.json`, `.md`, or `.txt` (all undoable with `⌘Z`).
+- **New File From Templates**: Right-click or use the File menu to create ready-to-use `Markdown (.md)`, `JSON (.json)`, `Plain Text (.txt)`, executable `Shell Script (.sh, 0755)`, `Swift (.swift)`, and `Python (.py)` files — opening straight into inline rename.
+- **Live Inspector Preview, Quick-Edit & Checksum Verifier (`⌘I`)**: Zero-latency inline preview — edit & save (`⌘S`) text/code/JSON/Markdown directly, **"View as Text"** for extensionless configs, image pixel dimensions, native `PDFKit` scrolling, `AVKit` media playback, and an `MD5`/`SHA-1`/`SHA-256`/`SHA-512` verifier with paste-to-match badge.
 - **3-Stage Duplicate File Finder (`⌥⌘F`)**: Finds exact duplicates across folders in seconds (size buckets → 4 KB partial SHA-256 → full SHA-256), estimates reclaimable space, and offers one-click **Keep Newest / Keep Oldest** auto-selection with undoable Move to Trash.
 - **Multi-Dimensional Quick Filter Chips**: Instant in-memory filter bar next to the search field — combine *Folders, Images, Docs/PDF, Archives, Code/Text, Media* (OR) with `> 100 MB` and *Last 7 Days* (AND).
-- **Directory Space Analyzer (`⇧⌘U`)**: Interactive proportional-bar breakdown with drill-down, reveal, and direct Move to Trash.
-- **Read-Only Archive Browser**: Inspect `.zip`, `.tar`, `.tgz`, `.tar.gz`, `.tar.bz2`, and `.tar.xz` archives with safe single-file extraction (Zip-Slip protected, never silently overwrites).
+- **Directory Space Analyzer with Ring Chart (`⇧⌘U`)**: Interactive SwiftUI donut/ring chart + proportional-bar breakdown with drill-down, reveal, and direct Move to Trash.
+- **Archive Browser & Password-Protected ZIP**: Inspect `.zip`, `.tar`, `.tgz`, `.tar.gz`, `.tar.bz2`, and `.tar.xz` archives with safe single-file extraction (Zip-Slip protected), or right-click **Compress with Password…** to create encrypted `.zip` archives.
 - **Sync Browsing (`⇧⌘S`) & Directory Comparison**: Mirror navigation across two panes, or compare & sync directories by size, timestamp, or SHA-256 content hash.
 - **Drop Stack (`⌥⌘D`)**: Persistent staging shelf to collect files from multiple locations, then copy, move, or compress them in one shot.
 
 ### 3. Finder-Grade Ergonomics & Developer Integration
-- **True Finder Parity**: `⌘C` + `⌥⌘V` Move Item Here (plus `⌘X`+`⌘V`), `⌘⌫` Move to Trash (no accidental bare-Delete), silent in-place drags & auto-duplicating Option-drags, external drag-and-drop to WeChat / Slack / Mail (`NSURL` + `NSFilenamesPboardType`), and `⇧⌘H / D / A` + `⌥⌘L` Go-To shortcuts.
+- **True Finder Parity**: `⌘C` + `⌥⌘V` Move Item Here (plus `⌘X`+`⌘V`), `⌘⌫` Move to Trash with **native macOS Finder Trash sound effects**, `Tab` / `Shift+Tab` continuous inline rename with rename-mode safety lock, silent in-place drags & auto-duplicating Option-drags, external drag-and-drop to WeChat / Slack / Mail (`NSURL` + `NSFilenamesPboardType`), **iCloud download status badges**, and `⇧⌘H / D / A` + `⌥⌘L` Go-To shortcuts.
+- **Configurable External Terminal (`⌃⌘T`)**: Pick **Terminal**, **iTerm2**, **Warp**, or **Ghostty** under **xfinder → Default Terminal**.
 - **Full Undo / Redo (`⌘Z` / `⇧⌘Z`)**: Covers rename, batch rename, move, create, duplicate, symlink, and Trash — plus **Put Back** and **Empty Trash** inside `~/.Trash`.
 - **Live Git Status Pill**: Automatically detects Git repositories and displays branch, ahead/behind counts, and staged/unstaged/untracked changes in the status bar.
 - **Spotlight Scoped Search (`mdfind -onlyin`)**: Filename and content search with local traversal fallback, plus instant type-ahead file jumping.
@@ -85,7 +91,7 @@
 | **Files** | `Space` · `Return` / `F2` | Quick Look · Rename (Batch Rename on multi-select) |
 | | `⌘C` / `⌘V` / `⌥⌘V` · `⌘D` | Copy / Paste / Move Item Here · Duplicate |
 | | `⌘Z` / `⇧⌘Z` · `⌘⌫` | Undo / Redo · Move to Trash |
-| **Panes & Tabs** | `⌘T` / `⌘W` · `⌃Tab` | New / Close Tab (closes window on last tab) · Next Tab |
+| **Panes & Tabs** | `⌘T` / `⌘W` / `⇧⌘T` · `⌃Tab` | New / Close / Reopen Closed Tab · Next Tab |
 | | `⌥⌘=` / `⌥⌘−` · `⌃⌘←` / `⌃⌘→` | Add / Close Pane · Focus Left / Right Pane |
 | | `⇧⌘→` / `⌥⇧⌘→` · `⇧⌘S` | Copy / Move to Other Pane · Toggle Sync Browsing |
 | **Views & Tools** | `⌘1` `⌘2` `⌘3` `⌘4` · `⌘I` · `⌘J` | Icon / List / Column / Gallery · Inspector · View Options |

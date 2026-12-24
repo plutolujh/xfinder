@@ -999,10 +999,99 @@ enum FileService {
         return url
     }
 
+    enum FileTemplate: String, CaseIterable, Identifiable, Sendable {
+        case markdown
+        case plainText
+        case json
+        case shellScript
+        case swiftFile
+        case pythonFile
+
+        var id: String { rawValue }
+
+        var title: String {
+            switch self {
+            case .markdown: return "Markdown (.md)"
+            case .plainText: return L("纯文本 (.txt)", "Plain Text (.txt)")
+            case .json: return "JSON (.json)"
+            case .shellScript: return L("Shell 脚本 (.sh)", "Shell Script (.sh)")
+            case .swiftFile: return "Swift (.swift)"
+            case .pythonFile: return "Python (.py)"
+            }
+        }
+
+        var defaultFilename: String {
+            switch self {
+            case .markdown: return "Notes.md"
+            case .plainText: return "Untitled.txt"
+            case .json: return "data.json"
+            case .shellScript: return "script.sh"
+            case .swiftFile: return "File.swift"
+            case .pythonFile: return "script.py"
+            }
+        }
+
+        var starterContent: String {
+            switch self {
+            case .markdown: return "# Title\n\n"
+            case .plainText: return ""
+            case .json: return "{\n  \n}\n"
+            case .shellScript: return "#!/bin/zsh\nset -euo pipefail\n\n"
+            case .swiftFile: return "import Foundation\n\n"
+            case .pythonFile: return "#!/usr/bin/env python3\n\n"
+            }
+        }
+
+        var isExecutable: Bool {
+            self == .shellScript || self == .pythonFile
+        }
+    }
+
     static func createFile(in parent: URL) throws -> URL {
         let name = uniqueName(in: parent, name: "未命名.txt")
         let url = parent.appendingPathComponent(name)
         try Data().write(to: url, options: [.withoutOverwriting])
+        return url
+    }
+
+    static func createFile(in parent: URL, template: FileTemplate) throws -> URL {
+        let name = uniqueName(in: parent, name: template.defaultFilename)
+        let url = parent.appendingPathComponent(name).standardizedFileURL
+        try Data(template.starterContent.utf8).write(to: url, options: [.withoutOverwriting])
+        if template.isExecutable {
+            try? setPosixPermissions(0o755, of: url)
+        }
+        return url
+    }
+
+    static func createFileFromClipboardPNG(_ pngData: Data, in parent: URL, date: Date = Date()) throws -> URL {
+        let formatter = DateFormatter()
+        formatter.dateFormat = "yyyy-MM-dd HH.mm.ss"
+        let baseName = "Clipboard \(formatter.string(from: date)).png"
+        let name = uniqueName(in: parent, name: baseName)
+        let url = parent.appendingPathComponent(name).standardizedFileURL
+        try pngData.write(to: url, options: [.withoutOverwriting])
+        return url
+    }
+
+    static func createFileFromClipboardText(_ text: String, in parent: URL, date: Date = Date()) throws -> URL {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        let ext: String
+        if (trimmed.hasPrefix("{") && trimmed.hasSuffix("}")) || (trimmed.hasPrefix("[") && trimmed.hasSuffix("]")),
+           let data = trimmed.data(using: .utf8),
+           (try? JSONSerialization.jsonObject(with: data)) != nil {
+            ext = "json"
+        } else if trimmed.hasPrefix("# ") || trimmed.contains("\n```") || trimmed.hasPrefix("```") {
+            ext = "md"
+        } else {
+            ext = "txt"
+        }
+        let formatter = DateFormatter()
+        formatter.dateFormat = "yyyy-MM-dd HH.mm.ss"
+        let baseName = "Clipboard \(formatter.string(from: date)).\(ext)"
+        let name = uniqueName(in: parent, name: baseName)
+        let url = parent.appendingPathComponent(name).standardizedFileURL
+        try Data(text.utf8).write(to: url, options: [.withoutOverwriting])
         return url
     }
 
@@ -1122,6 +1211,54 @@ enum FileService {
             executable: "/usr/bin/ditto",
             arguments: ["-c", "-k", "--sequesterRsrc", staging.path, archiveURL.path]
         )
+        return archiveURL
+    }
+
+    static func compressWithPassword(_ urls: [URL], in directory: URL, password: String) async throws -> URL {
+        guard !urls.isEmpty else { throw FileError.failed("先选择要压缩的项目") }
+        guard !password.isEmpty else { throw FileError.failed("密码不能为空") }
+        let baseName: String
+        if urls.count == 1 {
+            let item = urls[0]
+            let isPackage = (try? item.resourceValues(forKeys: [.isPackageKey]).isPackage) == true
+                || item.pathExtension.lowercased() == "app"
+            if isRegularDirectory(item) && !isPackage {
+                baseName = item.lastPathComponent + ".zip"
+            } else {
+                let name = (item.lastPathComponent as NSString).deletingPathExtension
+                baseName = (name.isEmpty ? item.lastPathComponent : name) + ".zip"
+            }
+        } else {
+            baseName = "归档.zip"
+        }
+        let archiveName = uniqueName(in: directory, name: baseName)
+        let archiveURL = directory.appendingPathComponent(archiveName).standardizedFileURL
+
+        let staging = fm.temporaryDirectory.appendingPathComponent("xfinder-ezip-\(UUID().uuidString)", isDirectory: true)
+        try fm.createDirectory(at: staging, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: staging) }
+        var itemNames: [String] = []
+        for url in urls {
+            let targetName = uniqueName(in: staging, name: url.lastPathComponent)
+            try fm.copyItem(at: url, to: staging.appendingPathComponent(targetName))
+            itemNames.append(targetName)
+        }
+
+        try await Task.detached(priority: .userInitiated) {
+            let process = Process()
+            process.executableURL = URL(fileURLWithPath: "/usr/bin/zip")
+            process.currentDirectoryURL = staging
+            process.arguments = ["-q", "-r", "-P", password, archiveURL.path] + itemNames
+            let stderrPipe = Pipe()
+            process.standardError = stderrPipe
+            try process.run()
+            process.waitUntilExit()
+            guard process.terminationStatus == 0 else {
+                let msg = String(data: stderrPipe.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8)?
+                    .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+                throw FileError.failed(msg.isEmpty ? "加密压缩失败" : msg)
+            }
+        }.value
         return archiveURL
     }
 

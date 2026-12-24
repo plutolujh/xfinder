@@ -900,13 +900,19 @@ struct OutlineFileListView: NSViewRepresentable {
             guard row >= 0, let node = outline.item(atRow: row) as? OutlineNode else {
                 menu.addItem(makeItem(L("新建文件夹"), action: #selector(ctxNewFolder)))
                 menu.addItem(makeItem(L("新建文件"), action: #selector(ctxNewFile)))
+                let templateMenuItem = NSMenuItem(title: L("从模板新建", "New From Template"), action: nil, keyEquivalent: "")
+                let templateSub = NSMenu()
+                for template in FileService.FileTemplate.allCases {
+                    templateSub.addItem(makeItem(template.title, action: #selector(ctxNewFromTemplate(_:)), object: template))
+                }
+                templateMenuItem.submenu = templateSub
+                menu.addItem(templateMenuItem)
                 menu.addItem(.separator())
-                let hasFiles = model.hasClipboardFiles
                 let pasteItem = makeItem(L("粘贴项目", "Paste Item"), action: #selector(ctxPaste))
-                pasteItem.isEnabled = hasFiles
+                pasteItem.isEnabled = model.hasClipboardPasteableContent
                 menu.addItem(pasteItem)
                 let moveItem = makeItem(L("将项目移动到此处", "Move Item Here"), action: #selector(ctxPasteMove))
-                moveItem.isEnabled = hasFiles
+                moveItem.isEnabled = model.hasClipboardFiles
                 menu.addItem(moveItem)
                 menu.addItem(.separator())
                 menu.addItem(makeItem(L("显示视图选项"), action: #selector(ctxViewOptions)))
@@ -947,6 +953,7 @@ struct OutlineFileListView: NSViewRepresentable {
             menu.addItem(makeItem(L("复制副本"), action: #selector(ctxDuplicate)))
             menu.addItem(makeItem(L("制作替身"), action: #selector(ctxMakeSymlink)))
             menu.addItem(makeItem(L("压缩为 ZIP"), action: #selector(ctxCompress)))
+            menu.addItem(makeItem(L("加密压缩为 ZIP…", "Compress with Password…"), action: #selector(ctxCompressEncrypted)))
             if FileService.isExtractableArchive(entry.url) {
                 menu.addItem(makeItem(L("浏览归档内容…"), action: #selector(ctxBrowseArchive(_:)), object: entry.url))
                 menu.addItem(makeItem(L("解压到此位置"), action: #selector(ctxExtract(_:)), object: entry.url))
@@ -1045,6 +1052,13 @@ struct OutlineFileListView: NSViewRepresentable {
         @objc private func ctxDuplicate() { model.duplicateSelection() }
         @objc private func ctxMakeSymlink() { model.makeSymlinkSelection() }
         @objc private func ctxCompress() { model.compressSelection() }
+        @objc private func ctxCompressEncrypted() { model.requestEncryptedCompressSelection() }
+        @objc private func ctxNewFromTemplate(_ sender: NSMenuItem) {
+            if let template = sender.representedObject as? FileService.FileTemplate {
+                model.focus(pane)
+                model.createFromTemplate(template)
+            }
+        }
         @objc private func ctxBrowseArchive(_ sender: NSMenuItem) {
             if let url = sender.representedObject as? URL { model.browseArchive(url) }
         }

@@ -39,6 +39,46 @@ enum PreferredTerminalApp: String, CaseIterable, Identifiable, Sendable {
     }
 }
 
+@MainActor
+enum FinderSound {
+    enum Effect: String {
+        case moveToTrash = "/System/Library/Components/CoreAudio.component/Contents/SharedSupport/SystemSounds/finder/move to trash.aif"
+        case emptyTrash = "/System/Library/Components/CoreAudio.component/Contents/SharedSupport/SystemSounds/finder/empty trash.aif"
+    }
+
+    private static var cache: [Effect: NSSound] = [:]
+
+    private static var isUIAudioEnabled: Bool {
+        guard let value = UserDefaults(suiteName: "com.apple.systemsound")?.object(forKey: "com.apple.sound.uiaudio.enabled") as? NSNumber
+            ?? UserDefaults.standard.object(forKey: "com.apple.sound.uiaudio.enabled") as? NSNumber else {
+            return true
+        }
+        return value.boolValue
+    }
+
+    static func play(_ effect: Effect) {
+        guard isUIAudioEnabled else { return }
+        let sound: NSSound?
+        if let cached = cache[effect] {
+            sound = cached
+        } else if let loaded = NSSound(contentsOfFile: effect.rawValue, byReference: true) {
+            cache[effect] = loaded
+            sound = loaded
+        } else {
+            sound = nil
+        }
+        guard let sound else { return }
+        sound.stop()
+        sound.play()
+    }
+}
+
+struct EncryptedZipRequest: Identifiable {
+    let id = UUID()
+    let urls: [URL]
+    let directory: URL
+}
+
 extension WorkspaceModel {
     static let directoryProxy = UTType(exportedAs: "app.xfinder.directory-proxy")
     static let fileDrag = UTType(exportedAs: "app.xfinder.file-drag")
@@ -180,6 +220,42 @@ extension WorkspaceModel {
                 notifyDirectories([directory, targetPane.url])
                 targetPane.selection = [archive]
                 show("已压缩为 \(archive.lastPathComponent)")
+            } catch {
+                ActivityLogStore.shared.update(id: logID, status: .failed, detail: error.localizedDescription)
+                show(error.localizedDescription)
+            }
+        }
+    }
+
+    func requestEncryptedCompressSelection() {
+        let urls = current.selectedEntries.map(\.url)
+        guard !urls.isEmpty else { show("先选择文件"); return }
+        let firstParent = urls[0].deletingLastPathComponent().standardizedFileURL
+        let allShareParent = urls.allSatisfy {
+            FileService.sameDirectory($0.deletingLastPathComponent(), firstParent)
+        }
+        let targetDirectory = allShareParent ? firstParent : current.url
+        encryptedZipRequest = EncryptedZipRequest(urls: urls, directory: targetDirectory)
+    }
+
+    func compressWithPassword(_ urls: [URL], in directory: URL, password: String) {
+        guard !urls.isEmpty else { show("先选择文件"); return }
+        let targetPane = current
+        transferLabel = "正在加密压缩 \(urls.count) 项…"
+        let logID = ActivityLogStore.shared.log(
+            category: .archive,
+            title: "加密压缩 \(urls.count) 项",
+            detail: "目录：\(directory.path)",
+            status: .running
+        )
+        Task {
+            defer { transferLabel = nil }
+            do {
+                let archive = try await FileService.compressWithPassword(urls, in: directory, password: password)
+                ActivityLogStore.shared.update(id: logID, status: .success, detail: archive.path)
+                notifyDirectories([directory, targetPane.url])
+                targetPane.selection = [archive]
+                show(L("已加密压缩为 \(archive.lastPathComponent)", "Encrypted archive: \(archive.lastPathComponent)"))
             } catch {
                 ActivityLogStore.shared.update(id: logID, status: .failed, detail: error.localizedDescription)
                 show(error.localizedDescription)
