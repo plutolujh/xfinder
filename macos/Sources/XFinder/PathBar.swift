@@ -173,6 +173,37 @@ private struct SiblingPopoverRow: View {
 }
 
 @MainActor
+private struct PathSuggestionRow: View {
+    let url: URL
+    let action: () -> Void
+    @State private var hovered = false
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 7) {
+                Image(nsImage: FileIconCache.pathIcon(for: url.path))
+                    .resizable()
+                    .aspectRatio(contentMode: .fit)
+                    .frame(width: 14, height: 14)
+                Text(url.path)
+                    .font(.system(size: 11.5, design: .monospaced))
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .padding(.horizontal, 7)
+            .padding(.vertical, 4)
+            .background(hovered ? Color.accentColor : Color.clear, in: RoundedRectangle(cornerRadius: 5))
+            .foregroundStyle(hovered ? Color.white : Color.primary)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .help(url.path)
+        .onHover { hovered = $0 }
+    }
+}
+
+@MainActor
 struct PathBar: View {
     @ObservedObject var pane: PaneModel
     let index: Int
@@ -193,13 +224,13 @@ struct PathBar: View {
                     Image(systemName: "plus.square.on.square").imageScale(.small)
                 }
                 .buttonStyle(.borderless)
-                .help("在此栏新建标签页 (⌘T)")
+                .help(L("在此栏新建标签页 (⌘T)", "New Tab in This Pane (⌘T)"))
                 if model.paneCount > 1 {
                     Button { model.focus(pane); model.closePane() } label: {
                         Image(systemName: "xmark").imageScale(.small)
                     }
                     .buttonStyle(.borderless)
-                    .help("关闭此目录栏")
+                    .help(L("关闭此目录栏", "Close This Pane"))
                 }
             }
             HStack(spacing: 6) {
@@ -222,37 +253,33 @@ struct PathBar: View {
                             .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
-                    .help("编辑路径，⌘L · " + pane.url.path)
+                    .help(L("编辑路径，⌘L · ", "Edit path, ⌘L · ") + pane.url.path)
                 }
-                Button("复制路径") { model.copyPaths([pane.url]) }
+                Button(L("复制路径")) { model.copyPaths([pane.url]) }
                     .buttonStyle(.borderless)
                     .fixedSize()
-                    .help("复制当前目录的完整 POSIX 路径")
+                    .help(L("复制当前目录的完整 POSIX 路径", "Copy full POSIX path of current folder"))
             }
             // 固定这一行的高度：编辑态的输入框比只读文本高，切换时不应推动下方内容
             .frame(height: 23)
             .overlay(alignment: .topLeading) {
                 // 补全建议浮在内容之上，不占用布局高度，避免输入时下方列表上下跳动
                 if pane.editingPath && !suggestions.isEmpty {
-                    VStack(alignment: .leading, spacing: 3) {
-                        ForEach(suggestions.prefix(5), id: \.self) { url in
-                            Button {
+                    VStack(alignment: .leading, spacing: 2) {
+                        ForEach(suggestions.prefix(6), id: \.self) { url in
+                            PathSuggestionRow(url: url) {
                                 pane.editText = url.path
                                 model.go(raw: url.path, pane: pane)
-                            } label: {
-                                Text(url.path).lineLimit(1).truncationMode(.middle)
                             }
-                            .buttonStyle(.plain)
-                            .help(url.path)
                         }
                     }
-                    .font(.system(size: 11, design: .monospaced))
-                    .padding(6)
-                    .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 5))
-                    .overlay(RoundedRectangle(cornerRadius: 5).stroke(Color(nsColor: .separatorColor), lineWidth: 1))
-                    .fixedSize()
+                    .padding(5)
+                    .frame(minWidth: 260, maxWidth: 420)
+                    .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 8))
+                    .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color(nsColor: .separatorColor), lineWidth: 0.75))
+                    .shadow(color: .black.opacity(0.14), radius: 8, x: 0, y: 4)
                     .offset(y: 28)
-                    .zIndex(1)
+                    .zIndex(10)
                 }
             }
             // 选中信息区：始终占位且高度固定，选中/取消选中时下方列表不会上下跳动
@@ -260,28 +287,28 @@ struct PathBar: View {
                 if let entry = picks.first {
                     Image(systemName: picks.count > 1 ? "doc.on.doc" : (entry.isDirectory ? "folder" : "doc"))
                         .foregroundStyle(.secondary)
-                    Text(picks.count == 1 ? entry.name : "\(picks.count) 项已选")
+                    Text(picks.count == 1 ? entry.name : L("\(picks.count) 项已选", "\(picks.count) selected"))
                         .lineLimit(1).truncationMode(.middle).fontWeight(.medium)
                     if picks.count == 1 {
                         if let target = entry.targetPath {
                             Text("→ " + target)
                                 .lineLimit(1).truncationMode(.middle)
                                 .foregroundStyle(Color.accentColor)
-                                .help("链接目标 · " + target)
+                                .help(L("链接目标 · ", "Target · ") + target)
                         } else {
                             FullPath(text: entry.url.path)
                         }
                     }
                     if picks.count > 1 {
-                        Button("查看路径") { model.focus(pane); model.showPaths = true }.buttonStyle(.borderless)
+                        Button(L("查看路径", "Show Paths")) { model.focus(pane); model.showPaths = true }.buttonStyle(.borderless)
                     }
-                    Button(picks.count == 1 ? "复制" : "复制全部路径") { model.copyPaths(picks.map(\.url)) }
+                    Button(picks.count == 1 ? L("复制", "Copy") : L("复制全部路径", "Copy All Paths")) { model.copyPaths(picks.map(\.url)) }
                         .buttonStyle(.borderless)
                 } else {
                     Image(systemName: "folder").foregroundStyle(.secondary)
                     Text(pane.leafName).lineLimit(1).truncationMode(.middle).fontWeight(.medium)
                     Spacer(minLength: 2)
-                    Text("\(pane.visible.count) 项").foregroundStyle(.secondary)
+                    Text(L("\(pane.visible.count) 项", "\(pane.visible.count) items")).foregroundStyle(.secondary)
                 }
             }
             .font(.caption)

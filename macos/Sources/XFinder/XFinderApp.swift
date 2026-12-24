@@ -85,7 +85,7 @@ private struct WorkspaceWindow: View {
 
 @MainActor
 struct XFinderCommands: Commands {
-    private static let fallbackVersion = "0.8.0"
+    private static let fallbackVersion = "0.8.1"
     @FocusedObject private var model: WorkspaceModel?
     @ObservedObject private var localization = AppLocalization.shared
     @AppStorage(PreferredTerminalApp.defaultsKey) private var preferredTerminal = PreferredTerminalApp.terminal.rawValue
@@ -189,17 +189,20 @@ struct XFinderCommands: Commands {
                 .keyboardShortcut(.rightArrow, modifiers: [.command, .shift, .option])
                 .disabled((model?.paneCount ?? 0) < 2)
         }
-        CommandMenu(L("显示")) {
+        CommandGroup(before: .toolbar) {
             if let model {
-                Button(L("作为图标")) { model.current.view = "icon" }.keyboardShortcut("1")
-                Button(L("作为列表")) { model.current.view = "list" }.keyboardShortcut("2")
-                Button(L("作为分栏")) { model.current.view = "column" }.keyboardShortcut("3")
-                Button(L("作为画廊")) { model.current.view = "gallery" }.keyboardShortcut("4")
+                Picker(L("视图", "View Mode"), selection: Binding(
+                    get: { model.current.view },
+                    set: { model.current.view = $0 }
+                )) {
+                    Text(L("作为图标")).tag("icon").keyboardShortcut("1")
+                    Text(L("作为列表")).tag("list").keyboardShortcut("2")
+                    Text(L("作为分栏")).tag("column").keyboardShortcut("3")
+                    Text(L("作为画廊")).tag("gallery").keyboardShortcut("4")
+                }
+                .pickerStyle(.inline)
                 Button(L("显示视图选项")) { model.showViewOptions = true }.keyboardShortcut("j")
                 Divider()
-                Button(L("自定工具栏…")) {
-                    NSApp.keyWindow?.runToolbarCustomizationPalette(nil)
-                }
                 Button(model.showToolbar ? L("隐藏工具栏") : L("显示工具栏")) { model.showToolbar.toggle(); model.save() }
                     .keyboardShortcut("t", modifiers: [.command, .option])
                 Button(model.showSidebar ? L("隐藏边栏") : L("显示边栏")) { model.showSidebar.toggle(); model.save() }
@@ -232,6 +235,7 @@ struct XFinderCommands: Commands {
                 Button(L("查找重复文件…", "Find Duplicate Files…")) { model.findDuplicates() }
                     .keyboardShortcut("f", modifiers: [.command, .option])
                 Button(L("刷新目录")) { model.reloadAll() }.keyboardShortcut("r")
+                Divider()
             }
         }
         CommandMenu(L("前往")) {

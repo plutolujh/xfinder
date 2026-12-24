@@ -140,6 +140,7 @@ struct DuplicateFinderSheet: View {
 
     @State private var report: DuplicateScanReport?
     @State private var selectedForTrash: Set<URL> = []
+    @State private var minSizeThreshold: Int64 = 1
     @State private var scanning = false
     @State private var error: String?
     @State private var scanTask: Task<Void, Never>?
@@ -181,6 +182,14 @@ struct DuplicateFinderSheet: View {
                     }
                     .disabled(selectedForTrash.isEmpty)
                     Spacer()
+                    Picker(L("体积", "Min Size"), selection: $minSizeThreshold) {
+                        Text(L("全部", "All")).tag(Int64(1))
+                        Text("> 1 MB").tag(Int64(1_000_000))
+                        Text("> 10 MB").tag(Int64(10_000_000))
+                    }
+                    .pickerStyle(.segmented)
+                    .labelsHidden()
+                    .frame(width: 190)
                 }
                 .controlSize(.small)
             }
@@ -209,11 +218,28 @@ struct DuplicateFinderSheet: View {
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else if let report {
+                let visibleGroups = report.groups.filter { $0.fileSize >= minSizeThreshold }
+                if visibleGroups.isEmpty {
+                    VStack(spacing: 6) {
+                        Text(L("当前体积筛选下没有重复文件", "No duplicate groups match this size filter"))
+                            .font(.subheadline.weight(.medium))
+                        Button(L("显示全部", "Show All")) { minSizeThreshold = 1 }
+                            .controlSize(.small)
+                    }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                } else {
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 10) {
-                        ForEach(report.groups) { group in
+                        ForEach(visibleGroups) { group in
+                            let allSelectedInGroup = !group.items.isEmpty && group.items.allSatisfy { selectedForTrash.contains($0.url) }
                             VStack(alignment: .leading, spacing: 4) {
                                 HStack(spacing: 8) {
+                                    if let firstURL = group.items.first?.url {
+                                        Image(nsImage: FileIconCache.pathIcon(for: firstURL.path))
+                                            .resizable()
+                                            .aspectRatio(contentMode: .fit)
+                                            .frame(width: 16, height: 16)
+                                    }
                                     Text(group.items.first?.url.lastPathComponent ?? "")
                                         .font(.system(size: 13, weight: .semibold))
                                         .lineLimit(1)
@@ -222,9 +248,15 @@ struct DuplicateFinderSheet: View {
                                         .font(.caption)
                                         .foregroundStyle(.secondary)
                                     Spacer()
-                                    Text(L("可省 \(FileService.formatBytes(group.reclaimableBytes))", "Save \(FileService.formatBytes(group.reclaimableBytes))"))
-                                        .font(.caption.weight(.medium))
-                                        .foregroundStyle(Color.orange)
+                                    if allSelectedInGroup {
+                                        Label(L("将删除全部副本！", "All copies selected!"), systemImage: "exclamationmark.triangle.fill")
+                                            .font(.caption.weight(.semibold))
+                                            .foregroundStyle(.red)
+                                    } else {
+                                        Text(L("可省 \(FileService.formatBytes(group.reclaimableBytes))", "Save \(FileService.formatBytes(group.reclaimableBytes))"))
+                                            .font(.caption.weight(.medium))
+                                            .foregroundStyle(Color.orange)
+                                    }
                                 }
 
                                 ForEach(group.items) { item in
@@ -263,8 +295,13 @@ struct DuplicateFinderSheet: View {
                             }
                             .padding(10)
                             .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 8))
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 8)
+                                    .stroke(allSelectedInGroup ? Color.red.opacity(0.65) : Color.clear, lineWidth: 1)
+                            )
                         }
                     }
+                }
                 }
             }
 

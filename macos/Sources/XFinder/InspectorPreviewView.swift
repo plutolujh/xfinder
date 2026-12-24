@@ -106,6 +106,7 @@ struct InspectorPreviewView: View {
     @State private var savedBanner = false
     @State private var saveError: String?
     @State private var binaryNotice = false
+    @State private var wrapText = true
 
     var body: some View {
         Group {
@@ -145,6 +146,11 @@ struct InspectorPreviewView: View {
                                 .buttonStyle(.borderless)
                                 .font(.caption2)
                             }
+                            Button(wrapText ? L("不换行", "No Wrap") : L("换行", "Wrap")) {
+                                wrapText.toggle()
+                            }
+                            .buttonStyle(.borderless)
+                            .font(.caption2)
                             Button(copied ? L("已复制", "Copied") : L("复制内容", "Copy")) {
                                 NSPasteboard.general.clearContents()
                                 NSPasteboard.general.setString(content, forType: .string)
@@ -172,10 +178,25 @@ struct InspectorPreviewView: View {
                                 RoundedRectangle(cornerRadius: 6)
                                     .stroke(Color.accentColor.opacity(0.6), lineWidth: 1)
                             )
+                    } else if wrapText {
+                        ScrollView(.vertical) {
+                            Text(content)
+                                .font(.system(size: 11, design: .monospaced))
+                                .textSelection(.enabled)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .padding(8)
+                        }
+                        .frame(height: 220)
+                        .background(Color(nsColor: .textBackgroundColor), in: RoundedRectangle(cornerRadius: 6))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 6)
+                                .stroke(Color(nsColor: .separatorColor), lineWidth: 0.5)
+                        )
                     } else {
                         ScrollView([.vertical, .horizontal]) {
                             Text(content)
                                 .font(.system(size: 11, design: .monospaced))
+                                .fixedSize(horizontal: true, vertical: false)
                                 .textSelection(.enabled)
                                 .frame(maxWidth: .infinity, alignment: .leading)
                                 .padding(8)
@@ -266,14 +287,25 @@ struct InspectorPreviewView: View {
             loaded = result
             if case .image = result {
                 let url = currentEntry.url
-                let data = await Task.detached(priority: .userInitiated) {
-                    try? Data(contentsOf: url)
+                let cgThumb = await Task.detached(priority: .userInitiated) {
+                    Self.downsampledCGImage(at: url, maxPixelSize: 640)
                 }.value
-                if !Task.isCancelled, let data {
-                    loadedImage = NSImage(data: data)
+                if !Task.isCancelled, let cgThumb {
+                    loadedImage = NSImage(cgImage: cgThumb, size: NSSize(width: cgThumb.width, height: cgThumb.height))
                 }
             }
         }
+    }
+
+    private nonisolated static func downsampledCGImage(at url: URL, maxPixelSize: Int) -> CGImage? {
+        guard let source = CGImageSourceCreateWithURL(url as CFURL, nil) else { return nil }
+        let options: [CFString: Any] = [
+            kCGImageSourceCreateThumbnailFromImageAlways: true,
+            kCGImageSourceCreateThumbnailWithTransform: true,
+            kCGImageSourceShouldCacheImmediately: true,
+            kCGImageSourceThumbnailMaxPixelSize: maxPixelSize,
+        ]
+        return CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary)
     }
 
     private func loadForcedText() {

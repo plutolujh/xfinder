@@ -41,6 +41,14 @@ cp Info.plist "$APP/Contents/Info.plist"
 cp Resources/AppIcon.icns "$APP/Contents/Resources/AppIcon.icns"
 chmod +x "$APP/Contents/MacOS/xfinder"
 
+if command -v vtool >/dev/null 2>&1 && command -v xcrun >/dev/null 2>&1; then
+  SDK_VER="$(xcrun --show-sdk-version 2>/dev/null || true)"
+  if [[ -n "$SDK_VER" ]]; then
+    vtool -set-build-version macos 13.0 "$SDK_VER" -replace \
+      -output "$APP/Contents/MacOS/xfinder" "$APP/Contents/MacOS/xfinder"
+  fi
+fi
+
 if command -v codesign >/dev/null 2>&1; then
   codesign --force --deep --sign - "$APP"
 fi

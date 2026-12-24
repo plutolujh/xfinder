@@ -53,6 +53,17 @@ struct PaneView: View {
                         }
                     }
                     .foregroundStyle(pane.activeFilters.isEmpty ? Color.secondary : Color.accentColor)
+                    .overlay(alignment: .topTrailing) {
+                        if !pane.activeFilters.isEmpty {
+                            Text("\(pane.activeFilters.count)")
+                                .font(.system(size: 8.5, weight: .bold))
+                                .foregroundStyle(.white)
+                                .padding(.horizontal, 3.5)
+                                .padding(.vertical, 0.5)
+                                .background(Color.accentColor, in: Capsule())
+                                .offset(x: 6, y: -5)
+                        }
+                    }
                 }
                 .buttonStyle(.borderless)
                 .help(L("按类型、大小或修改时间快捷筛选", "Quick filter by kind, size, or recency"))
@@ -110,11 +121,18 @@ struct PaneView: View {
                         .contentShape(Rectangle())
                 } else if pane.visible.isEmpty {
                     let hasFilter = !pane.filter.isEmpty || !pane.activeFilters.isEmpty
-                    VStack(spacing: 6) {
+                    VStack(spacing: 8) {
                         Text(hasFilter ? L("没有符合筛选的项目") : L("此文件夹是空的"))
                             .font(.headline)
                         Text(hasFilter ? L("地址栏路径没有改变。") : L("可以从另一栏复制文件过来。"))
                             .foregroundStyle(.secondary)
+                        if hasFilter {
+                            Button(L("清除筛选", "Clear Filters")) {
+                                pane.filter = ""
+                                pane.activeFilters.removeAll()
+                            }
+                            .controlSize(.small)
+                        }
                     }
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .contentShape(Rectangle())
