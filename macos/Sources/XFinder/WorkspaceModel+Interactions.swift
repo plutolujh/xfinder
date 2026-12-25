@@ -378,6 +378,63 @@ extension WorkspaceModel {
         return provider
     }
 
+    private static let filePromiseQueue: OperationQueue = {
+        let q = OperationQueue()
+        q.name = "app.xfinder.filePromiseQueue"
+        q.qualityOfService = .userInitiated
+        return q
+    }()
+
+    static let acceptedDropTypes: [UTType] = {
+        var types: [UTType] = [.fileURL, fileDrag, directoryProxy]
+        for raw in NSFilePromiseReceiver.readableDraggedTypes {
+            if let ut = UTType(raw), !types.contains(ut) {
+                types.append(ut)
+            }
+        }
+        return types
+    }()
+
+    func receiveFilePromises(_ receivers: [NSFilePromiseReceiver], into dest: URL) {
+        guard !receivers.isEmpty else { return }
+        let expectedTotal = receivers.reduce(0) { $0 + max(1, $1.fileNames.count) }
+        var remaining = expectedTotal
+        var receivedURLs: [URL] = []
+        var firstError: Error?
+
+        transferLabel = expectedTotal > 1
+            ? L("正在接收 \(expectedTotal) 个文件…", "Receiving \(expectedTotal) files…")
+            : L("正在接收文件…", "Receiving file…")
+
+        for receiver in receivers {
+            receiver.receivePromisedFiles(atDestination: dest, options: [:], operationQueue: Self.filePromiseQueue) { [weak self] fileURL, error in
+                Task { @MainActor in
+                    guard let self else { return }
+                    if let error {
+                        if firstError == nil { firstError = error }
+                    } else {
+                        receivedURLs.append(fileURL)
+                    }
+                    remaining = max(0, remaining - 1)
+                    let done = expectedTotal - remaining
+                    if expectedTotal > 1 && remaining > 0 {
+                        self.transferLabel = L("正在接收文件 \(done)/\(expectedTotal)…", "Receiving files \(done)/\(expectedTotal)…")
+                    }
+                    self.reloadAffected([dest])
+                    if remaining == 0 {
+                        self.transferLabel = nil
+                        if !receivedURLs.isEmpty, FileService.sameDirectory(self.current.url, dest) {
+                            self.current.selection = Set(receivedURLs.map(\.standardizedFileURL))
+                        }
+                        if let firstError, receivedURLs.isEmpty {
+                            self.show(L("接收文件失败：\(firstError.localizedDescription)", "Failed to receive files: \(firstError.localizedDescription)"))
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     func acceptDrop(_ providers: [NSItemProvider], pane: PaneModel, into destination: URL? = nil) {
         guard let provider = providers.first else { return }
         let isProxy = provider.hasItemConformingToTypeIdentifier(Self.directoryProxy.identifier)
@@ -411,18 +468,56 @@ extension WorkspaceModel {
             return
         }
 
+        let fileURLProviders = providers.filter { $0.hasItemConformingToTypeIdentifier(UTType.fileURL.identifier) }
+        if !fileURLProviders.isEmpty {
+            let group = DispatchGroup()
+            let results = DroppedURLs()
+            for provider in fileURLProviders {
+                group.enter()
+                provider.loadDataRepresentation(forTypeIdentifier: UTType.fileURL.identifier) { data, _ in
+                    defer { group.leave() }
+                    guard let data, let url = URL(dataRepresentation: data, relativeTo: nil), url.isFileURL else { return }
+                    results.append(url)
+                }
+            }
+            group.notify(queue: .main) { [weak self] in
+                self?.transfer(op: .copy, sources: results.urls, dest: dest)
+            }
+            return
+        }
+
+        // Fallback for remote / promised files (e.g. Universal Control, Screen Sharing, Mail, Photos).
+        let promiseMetadataIDs = Set(NSFilePromiseReceiver.readableDraggedTypes)
         let group = DispatchGroup()
-        let results = DroppedURLs()
-        for provider in providers where provider.hasItemConformingToTypeIdentifier(UTType.fileURL.identifier) {
+        let received = DroppedURLs()
+        var startedAny = false
+        for provider in providers {
+            let loadType = provider.registeredTypeIdentifiers.first { !promiseMetadataIDs.contains($0) }
+                ?? UTType.item.identifier
+            startedAny = true
             group.enter()
-            provider.loadDataRepresentation(forTypeIdentifier: UTType.fileURL.identifier) { data, _ in
+            provider.loadFileRepresentation(forTypeIdentifier: loadType) { tempURL, _ in
                 defer { group.leave() }
-                guard let data, let url = URL(dataRepresentation: data, relativeTo: nil), url.isFileURL else { return }
-                results.append(url)
+                guard let tempURL else { return }
+                let uniqueName = FileService.uniqueName(in: dest, name: tempURL.lastPathComponent)
+                let target = dest.appendingPathComponent(uniqueName)
+                if (try? FileManager.default.copyItem(at: tempURL, to: target)) != nil {
+                    received.append(target)
+                }
             }
         }
+        guard startedAny else { return }
+        transferLabel = L("正在接收文件…", "Receiving files…")
         group.notify(queue: .main) { [weak self] in
-            self?.transfer(op: .copy, sources: results.urls, dest: dest)
+            guard let self else { return }
+            self.transferLabel = nil
+            let urls = received.urls
+            if !urls.isEmpty {
+                self.reloadAffected([dest])
+                if FileService.sameDirectory(self.current.url, dest) {
+                    self.current.selection = Set(urls.map(\.standardizedFileURL))
+                }
+            }
         }
     }
 }

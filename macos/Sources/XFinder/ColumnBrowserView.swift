@@ -26,7 +26,7 @@ struct ColumnBrowserView: View {
     @State private var hoveredDropColumn: URL?
 
     private let columnWidth: CGFloat = 228
-    private let dropTypes: [UTType] = [.fileURL, WorkspaceModel.fileDrag, WorkspaceModel.directoryProxy]
+    private var dropTypes: [UTType] { WorkspaceModel.acceptedDropTypes }
 
     var body: some View {
         ScrollViewReader { horizontalProxy in

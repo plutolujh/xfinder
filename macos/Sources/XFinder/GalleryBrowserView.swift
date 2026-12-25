@@ -10,7 +10,7 @@ struct GalleryBrowserView: View {
     @EnvironmentObject private var model: WorkspaceModel
     @State private var hoveredDropFolder: URL?
 
-    private let dropTypes: [UTType] = [.fileURL, WorkspaceModel.fileDrag, WorkspaceModel.directoryProxy]
+    private var dropTypes: [UTType] { WorkspaceModel.acceptedDropTypes }
 
     var body: some View {
         let activeEntry = pane.selectedEntries.first ?? pane.visible.first

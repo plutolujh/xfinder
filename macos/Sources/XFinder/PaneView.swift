@@ -15,7 +15,7 @@ struct PaneView: View {
     @State private var showQuickFilters = false
     @FocusState private var filterFocused: Bool
 
-    private let folderDropTypes: [UTType] = [.fileURL, WorkspaceModel.fileDrag, WorkspaceModel.directoryProxy]
+    private var folderDropTypes: [UTType] { WorkspaceModel.acceptedDropTypes }
 
     var body: some View {
         VStack(spacing: 0) {

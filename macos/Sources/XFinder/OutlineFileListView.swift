@@ -40,11 +40,12 @@ struct OutlineFileListView: NSViewRepresentable {
         outline.intercellSpacing = NSSize(width: 6, height: 2)
         outline.setDraggingSourceOperationMask([.copy, .move], forLocal: true)
         outline.setDraggingSourceOperationMask([.copy, .link, .generic], forLocal: false)
+        let promiseTypes = NSFilePromiseReceiver.readableDraggedTypes.map { NSPasteboard.PasteboardType($0) }
         outline.registerForDraggedTypes([
             .fileURL,
             NSPasteboard.PasteboardType(WorkspaceModel.fileDrag.identifier),
             NSPasteboard.PasteboardType(WorkspaceModel.directoryProxy.identifier),
-        ])
+        ] + promiseTypes)
 
         let coordinator = context.coordinator
         coordinator.outlineView = outline
@@ -628,7 +629,8 @@ struct OutlineFileListView: NSViewRepresentable {
             let hasInternal = pb.types?.contains(fileDragType) == true
             let hasProxy = pb.types?.contains(proxyType) == true
             let hasFileURL = pb.canReadObject(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true])
-            guard hasInternal || hasProxy || hasFileURL else { return [] }
+            let hasFilePromise = pb.canReadObject(forClasses: [NSFilePromiseReceiver.self], options: nil)
+            guard hasInternal || hasProxy || hasFileURL || hasFilePromise else { return [] }
 
             let (hoveredNode, dropNode, targetFolder) = resolveDropTarget(from: info, proposedItem: item, in: outlineView)
 
@@ -713,6 +715,11 @@ struct OutlineFileListView: NSViewRepresentable {
             if let urls = pb.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL],
                !urls.isEmpty {
                 model.transfer(op: .copy, sources: urls, dest: targetFolder)
+                return true
+            }
+            if let receivers = pb.readObjects(forClasses: [NSFilePromiseReceiver.self], options: nil) as? [NSFilePromiseReceiver],
+               !receivers.isEmpty {
+                model.receiveFilePromises(receivers, into: targetFolder)
                 return true
             }
             return false
