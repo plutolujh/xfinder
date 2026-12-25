@@ -2,17 +2,18 @@
 
 # xfinder
 
-**The lightweight, native macOS file workspace built to surpass Finder, ForkLift, and Path Finder.**
+**A 3.1 MB native macOS file workspace built to rival Finder, ForkLift 4, and Path Finder — open source & free.**
 
 [![macOS 13+](https://img.shields.io/badge/macOS-13%2B-000000?logo=apple&logoColor=white)](https://github.com/plutolujh/xfinder/releases)
 [![Swift 5.9](https://img.shields.io/badge/Swift-5.9-F05138?logo=swift&logoColor=white)](https://swift.org)
-[![Compact Native Binary](https://img.shields.io/badge/Download-~3.1%20MB-2EA043)](https://github.com/plutolujh/xfinder/releases/latest)
+[![Download ~3.1 MB](https://img.shields.io/badge/Download-~3.1%20MB-2EA043)](https://github.com/plutolujh/xfinder/releases/latest)
+[![Tests 89/89](https://img.shields.io/badge/Tests-89%20passing-2EA043)](macos/Tests)
 [![Latest Release](https://img.shields.io/github/v/release/plutolujh/xfinder?color=0969DA)](https://github.com/plutolujh/xfinder/releases/latest)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 
 **English** · [简体中文](README.zh-CN.md)
 
-[Download Latest](https://github.com/plutolujh/xfinder/releases/latest) · [Why xfinder?](#why-xfinder) · [Features](#features) · [Shortcuts](#keyboard-shortcuts) · [Architecture](#architecture) · [Build](#installation--build)
+[Download Latest](https://github.com/plutolujh/xfinder/releases/latest) · [Highlights](#highlights) · [Comparison](#why-xfinder) · [All Features](#features) · [Shortcuts](#keyboard-shortcuts) · [Install](#installation--build)
 
 </div>
 
@@ -22,65 +23,78 @@
   <img src="https://raw.githubusercontent.com/plutolujh/xfinder/main/assets/xfinder_panel.png" alt="xfinder multi-pane macOS workspace" width="100%" />
 </p>
 
-> **xfinder** pairs the native speed and muscle memory of macOS **Finder** with the multi-pane power workflows of **ForkLift 4** and the bottom terminal drawer of **Path Finder / VS Code** — written in **SwiftUI + AppKit** (~3.1 MB zipped, ~7.2 MB app bundle) with `SwiftTerm` as its sole lightweight MIT dependency.
+> **xfinder** brings together the native speed and muscle memory of **macOS Finder**, the multi-pane themes and file-power workflows of **ForkLift 4**, and the integrated bottom terminal drawer of **Path Finder & VS Code** — crafted in native **SwiftUI + AppKit** (~3.1 MB zipped, ~7.3 MB app bundle).
+
+---
+
+## Highlights
+
+### 1. Unlimited Multi-Pane Workspace + Native macOS Ergonomics
+- Open as many **side-by-side** or **stacked** panes as you need, each with independent tabs (`⌘T` / `⌘W` / `⇧⌘T` Reopen Closed Tab) and **Named Workspace Presets**.
+- Built on native **`NavigationSplitView`** (full-height Liquid Glass sidebar) + **customizable single-row toolbar** + virtualized AppKit **`NSOutlineView`** for 60fps scrolling.
+- True Finder muscle memory: `⌘↓`/`⌘O` enter folder, `⌘↑` parent, `→`/`←` inline expand, `⌘C` + `⌥⌘V` Move Item Here, List View subfolder `⌘V` paste, native Trash sound effects, and drag-and-drop straight into WeChat / Slack / Mail.
+
+### 2. VS Code & Path Finder Style Bottom Drawer (`⌃\``)
+- Toggle a resizable bottom drawer directly from the toolbar or with **`⌃\``** — switchable between **Built-in PTY Terminal**, **Full-Area Drop Stack**, and **Activity Log**.
+- **Real Full PTY Terminal (`SwiftTerm`)**: Runs your login shell (`/bin/zsh`) with full VT100/xterm-256 support (`vim`, `htop`, `less`, true color), **multi-tab & side-by-side split terminals**, auto-focus, auto-close on `exit`, and persistent maximize/restore height.
+- **Zero-Config Smart Completion**: Case-insensitive `Tab` menu completion, `↑`/`↓` prefix history search, and instant C-speed inline gray history ghost autosuggestions (`→` / `Ctrl+E` to accept) — without touching your `~/.zshrc`.
+- **Tight File-Workspace Sync**: One-click `cd` to the active pane, optional **Auto-Follow Active Folder**, **`⌘V` file path paste**, and **drag-and-drop files onto the terminal** to insert safely escaped POSIX paths.
+
+### 3. 8 ForkLift-Inspired Themes + Live Color Depth Slider (`⌘,`)
+- Modern macOS **Settings (`⌘,`)** with live search across 6 sections (*General, Appearance, View, Tools, Shortcuts, System*).
+- Switch live between **System Native (Liquid Glass)**, **Bluerange**, **Dracula**, **Commander**, **Sand**, **Warm Paper**, **Polar Night**, and **Tokyo Night**, and fine-tune warmth/depth with a real-time **Theme Color Depth** slider covering the toolbar, sidebar, path bar, list rows, inspector, drop stack, status bar, and embedded terminal.
+
+### 4. APFS-Accurate Disk Usage Analyzer (`⇧⌘U`) & 3-Stage Duplicate Finder (`⌥⌘F`)
+
+<p align="center">
+  <img src="https://raw.githubusercontent.com/plutolujh/xfinder/main/assets/diskusageanalyzer.png" alt="xfinder Disk Usage Analyzer with interactive ring chart" width="88%" />
+</p>
+
+- **Disk Usage Analyzer (`⇧⌘U`)**: Interactive SwiftUI donut/ring chart + proportional breakdown with drill-down, reveal, and direct Move to Trash. Accurately handles macOS APFS by skipping virtual loopback mounts (`/.nofollow`, `/System/Volumes`, `/Volumes`), deduplicating hard links, and using `min(allocated, logical)` so un-downloaded iCloud files and sparse Docker/VM images never inflate totals.
+- **3-Stage Duplicate Finder (`⌥⌘F`)**: Finds exact duplicates in seconds (size buckets → 4 KB partial hash → full SHA-256) with one-click **Keep Newest / Keep Oldest** and undoable Move to Trash.
+
+### 5. Magic Clipboard Paste, Live Inspector & Developer Integrations
+- **Magic Clipboard Paste (`⌘V`)**: Paste a copied screenshot directly as a timestamped `.png`, or paste clipboard text auto-detected as `.json`, `.md`, or `.txt` (undoable with `⌘Z`).
+- **Live Inspector Preview & Quick-Edit (`⌘I`)**: Instant code/text preview with inline **`⌘S` editing**, image pixel dimensions, `PDFKit`, `AVKit`, and an `MD5` / `SHA-1` / `SHA-256` / `SHA-512` checksum verifier.
+- **Code Editor & Terminal Integration**: Right-click **Open in VS Code / Cursor / Antigravity / Zed / Sublime / Xcode**, external terminal (`⌃⌘T`: Terminal / iTerm2 / Warp / Ghostty), live **Git Status Pill**, and **Wildcard Spotlight Search** (`*.mp3`, `a?c`).
+
+### 6. One-Click In-App Auto-Update & JSON Config Backup
+- Check for updates manually or silently on launch; click **Update & Restart** to stream the GitHub Release `.zip`, verify Bundle ID & strict `codesign`, atomically swap `xfinder.app` with rollback protection, and relaunch.
+- Export/import all preferences as JSON and inspect live **Full Disk Access** status right inside **Settings → System**.
 
 ---
 
 ## Why xfinder?
 
-| Capability | xfinder | macOS Finder | ForkLift 4 |
-|---|:---:|:---:|:---:|
-| Native SwiftUI `NavigationSplitView` + virtualized AppKit `NSOutlineView` | **Yes** | Yes | Yes |
-| Unlimited Multi-Pane (Horizontal / Vertical Split) & Per-Pane Tabs | **Yes** | Tabs only | Dual pane |
-| **VS Code / Path Finder Style Bottom Drawer (`⌃\``)** (Multi-tab & split PTY Terminal, Drop Stack, Activity Log) | **Yes** | No | No |
-| **8 ForkLift-Style Themes + Live Color Depth Slider** (`Bluerange`, `Dracula`, `Commander`, `Sand`, `Warm Paper`, `Polar Night`, `Tokyo Night`, `System Native`) | **Yes** | No | Yes |
-| **Settings Window (`⌘,`) with Live Search, JSON Backup & One-Click Auto-Update** | **Yes** | Basic | Yes |
-| **Finder Tags Full Sync & Inline All Tags Manager** (Master–Detail + Spotlight) | **Yes** | Yes | Partial |
-| **Live Inspector Preview & Quick-Edit** (Code/Edit `⌘S`, Image px, `PDFKit`, `AVKit`) | **Yes** | Basic thumbnail | Yes |
-| **Magic Clipboard Paste (`⌘V`)** (Save copied screenshots/JSON/text as files; paste file paths into Terminal) | **Yes** | No | No |
-| **3-Stage Duplicate File Finder** (Size → 4 KB Hash → Full SHA-256) | **Yes** | No | No |
-| **Multi-Dimensional Quick Filter Chips** & **Wildcard Search (`*`, `?`)** | **Yes** | Partial | Text only |
-| **Directory Space Analyzer** (`⇧⌘U`) with Interactive Ring Chart & Trash | **Yes** | No | No |
-| **Archive Browser & Password-Protected ZIP** (`.zip` / `.tar.*`, optional `.DS_Store` exclusion) | **Yes** | Unencrypted only | Yes |
-| **Preferred Code Editor & External Terminal Integration** (VS Code / Cursor / Antigravity / Zed / Ghostty / Warp / iTerm2) | **Yes** | No | Partial |
-| **Directory Comparison & Sync** (Size / Mtime / SHA-256) & **Batch Rename** | **Yes** | Basic | Yes |
-| **Finder-Parity Ergonomics** (`⌥⌘V`, List View subfolder `⌘V`, `→`/`←`, `⌘W`, `⌘⌫`, Drag to WeChat) | **Yes** | Yes | Partial |
-| Bilingual UI (English / 简体中文) & Open Source (MIT) | **Yes** | Built-in | Paid |
+| Capability | xfinder | macOS Finder | ForkLift 4 | Path Finder |
+|---|:---:|:---:|:---:|:---:|
+| Native SwiftUI + virtualized AppKit `NSOutlineView` | **Yes** | Yes | Yes | Yes |
+| Unlimited Multi-Pane (Horizontal / Vertical) & Per-Pane Tabs | **Yes** | Tabs only | Dual pane | Dual pane |
+| **VS Code Style Bottom Drawer (`⌃\``)** (Multi-Tab/Split PTY Terminal + Full Drop Stack) | **Yes** | No | No | Single |
+| **8 ForkLift-Style Themes + Live Color Depth Slider** | **Yes** | No | Yes | Partial |
+| **APFS-Accurate Disk Usage Ring Chart (`⇧⌘U`) & Duplicate Finder (`⌥⌘F`)** | **Yes** | No | No | No |
+| **Magic Clipboard Paste (`⌘V`)** (Screenshot → `.png`, Text → `.json`/`.md`/`.txt`) | **Yes** | No | No | No |
+| **Live Inspector Preview, Quick-Edit (`⌘S`) & Multi-Hash Verifier** | **Yes** | Basic | Yes | Yes |
+| **Finder Tags Full Sync & Inline All Tags Manager** | **Yes** | Yes | Partial | Yes |
+| **Archive Browser & Password-Protected ZIP** (`.zip` / `.tar.*`) | **Yes** | Unencrypted | Yes | Yes |
+| **Code Editor & External Terminal Integration** + **Live Git Pill** | **Yes** | No | Partial | Partial |
+| **One-Click In-App Auto-Update** & **JSON Settings Backup** | **Yes** | macOS | Yes | Yes |
+| Bilingual UI (English / 简体中文) & Open Source (MIT) | **Free / MIT** | Built-in | Paid | Subscription |
 
 ---
 
 ## Features
 
-### 1. Multi-Pane Workspace, Native Toolbar & Four Views
-- **Flexible Panes & Tabs**: Unlimited side-by-side (`HSplitView`) or stacked (`VSplitView`) panes, per-pane tabs (`⌘T` / `⌘W` / `⌃Tab`) with **Reopen Closed Tab (`⇧⌘T`)**, right-click **Open in New Tab** everywhere, and **Named Workspace Presets** for one-click layout recall.
-- **Native macOS `NavigationSplitView` & Customizable Toolbar**: Full-height Liquid Glass sidebar, unified single-row customizable toolbar (*Customize Toolbar…*, *Icon & Text*, *Icon Only*), shared `< >` navigation controls, and native titlebar double-click to zoom/minimize.
-- **Four Native View Modes**:
-  - **Icon (`⌘1`)** — `QLThumbnailGenerator` previews, `24–256 pt` continuous zoom, and spring-loaded folder drag-and-drop.
-  - **List (`⌘2`)** — Virtualized AppKit `NSOutlineView` with `14–48 pt` real-time icon scaling, inline `→`/`←` folder expansion, subfolder-aware `⌘V` / `⌥⌘V` paste, customizable columns, async `.app` bundle sizes, and **Calculate All Folder Sizes** (`⌘J`).
-  - **Column (`⌘3`)** — Miller-column browser with an integrated preview column.
-  - **Gallery (`⌘4`)** — High-resolution preview stage synced with a horizontal filmstrip.
-- **Dynamic Breadcrumb Path Bar (`>`)**: Dynamically collapses leading segments only when space runs out, offers searchable sibling-folder popovers on every `>`, and supports keyboard-navigable (`↑` / `↓` / `Tab` / `Return`) path autocomplete.
+### Multi-Pane Browsing & Four Native Views
+- **Four Views**: **Icon (`⌘1`)** (`24–256 pt` zoom, `QLThumbnailGenerator`, spring-loaded drop), **List (`⌘2`)** (`NSOutlineView`, `14–48 pt` zoom, customizable columns, optional **Calculate All Folder Sizes** `⌘J`), **Column (`⌘3`)** (Miller columns + preview), and **Gallery (`⌘4`)** (high-res stage + filmstrip).
+- **Dynamic Breadcrumb Path Bar**: Collapses leading segments only when narrow; click any `>` for a searchable sibling-folder popover; edit paths with `↑`/`↓`/`Tab`/`Return` keyboard autocomplete.
+- **Sync Browsing (`⇧⌘S`) & Directory Comparison**: Mirror navigation across panes, or compare & sync folders by size, timestamp, or SHA-256 content hash.
 
-### 2. VS Code & Path Finder Style Bottom Drawer (`⌃\``)
-- **Built-in Full PTY Terminal (`SwiftTerm`)**: Runs your real login shell (`/bin/zsh`) with full VT100/xterm-256 support (`vim`, `htop`, `less`, true color).
-- **Multi-Tab & Split Sessions**: Open multiple terminal tabs (`+`), split two terminals side-by-side inside the drawer, auto-focus on open/new tab, and auto-close tabs (or the drawer on the last session) when you type `exit`.
-- **Smart Completion & Autosuggestions**: Case-insensitive `Tab` completion with arrow-key menu selection, `↑`/`↓` prefix history search, and inline gray history ghost suggestions (`→` / `Ctrl+E` to accept) — without modifying your `~/.zshrc`.
-- **Pane Sync & File Path Paste**: One-click `cd` sync to the active pane, optional **Auto-Follow Active Folder**, `⌘V` to paste shell-escaped paths of copied files/folders, drag-and-drop files onto the terminal, and **Open in External Terminal**.
-- **Switchable Modules**: Switch the bottom drawer between **Terminal**, **Drop Stack**, and **Activity Log**, and configure the default module in **Settings → Tools**.
-
-### 3. Settings (`⌘,`), Themes & One-Click Auto-Update
-- **Modern Settings Window (`⌘,`)**: Left category rail with live search across 6 sections — **General**, **Appearance**, **View**, **Tools**, **Shortcuts**, and **System**.
-- **8 ForkLift-Inspired Themes + Color Depth Slider**: **System Native (Liquid Glass)**, **Bluerange**, **Dracula**, **Commander**, **Sand**, **Warm Paper**, **Polar Night**, and **Tokyo Night** — with a live **Theme Color Depth** slider that tints the toolbar, sidebar, path bar, list rows (including themed alternating stripes), column/gallery views, inspector, drop stack, status bar, and embedded terminal.
-- **One-Click In-App Auto-Updater**: Checks GitHub Releases (silently at launch or manually), streams download progress, extracts with `ditto`, verifies Bundle ID & strict `codesign`, atomically replaces `xfinder.app` with `.bak` rollback safety, and relaunches automatically.
-- **Backup & Diagnostics**: Export/import all preferences as JSON, inspect live **Full Disk Access** status with one-click System Settings jump, and reset to defaults.
-
-### 4. Built-in Pro Tools & Finder Parity
-- **Finder Tags Full Sync & Inline All Tags Manager**: Syncs with macOS Finder's tag library (via Full Disk Access + Spotlight), renders crisp 2x Retina color dots in rows and context menus, and provides an inline **All Tags** Master–Detail view with sortable/resizable columns.
-- **Magic Clipboard Paste (`⌘V`)**: Paste screenshots/images directly as timestamped `.png` files, or copied text as auto-detected `.json`, `.md`, or `.txt` files (all undoable with `⌘Z`).
-- **Live Inspector Preview, Quick-Edit & Checksum Verifier (`⌘I`)**: Inline preview & editing (`⌘S`) for text/code/JSON/Markdown (with configurable default word wrap), image dimensions, `PDFKit`, `AVKit`, and `MD5`/`SHA-1`/`SHA-256`/`SHA-512` hash verification.
-- **3-Stage Duplicate File Finder (`⌥⌘F`)** & **Directory Space Analyzer (`⇧⌘U`)**: Fast exact duplicate detection (Size → 4 KB Hash → SHA-256) and interactive ring-chart disk usage drill-down.
-- **Archive Browser & Encrypted ZIP**: Inspect `.zip` / `.tar.*` with Zip-Slip-safe single-file extraction, create password-protected ZIPs, and optionally exclude `.DS_Store` / `__MACOSX`.
-- **Developer Integrations**: Right-click **Open in `<Editor>`** (VS Code, Cursor, Antigravity, Zed, Sublime Text, Xcode, TextEdit), external terminal (`⌃⌘T`: Terminal, iTerm2, Warp, Ghostty), live **Git Status Pill**, **Wildcard Spotlight Search** (`*.mp3`, `a?c`), **Sync Browsing (`⇧⌘S`)**, **Directory Comparison**, **Batch Rename**, and **Full Undo / Redo (`⌘Z` / `⇧⌘Z`)**.
+### Pro File Tools
+- **Full-Area Drop Stack**: Drag files from multiple folders into the bottom drawer's dashed Drop Stack canvas, then Copy, Move, or Compress together.
+- **Multi-Dimensional Quick Filter Chips & Wildcard Search**: Combine type chips (*Folders, Images, Docs/PDF, Archives, Code/Text, Media*) with `> 100 MB` and *Last 7 Days*, or search with `*` / `?` wildcards (`*.mp3`, `img_0?.png`).
+- **New File From Templates & Batch Rename**: Create `.md`, `.json`, `.txt`, executable `.sh` (`0755`), `.swift`, `.py` from templates; two-phase safe regex/prefix/suffix/numbered batch rename.
+- **Full Undo / Redo (`⌘Z` / `⇧⌘Z`)**: Covers rename, batch rename, move, create, duplicate, symlink, and Trash (plus **Put Back** & **Empty Trash** inside `~/.Trash`).
 
 ---
 
@@ -108,9 +122,9 @@
 ## Architecture
 
 - **Native SwiftUI + AppKit Hybrid**: SwiftUI drives declarative workspace chrome, `NavigationSplitView`, Settings, sheets, and inspector previews; AppKit `NSOutlineView` powers virtualized 60fps list browsing and native drag-and-drop.
-- **Minimal Dependency Footprint**: Built on Apple system frameworks (`SwiftUI`, `AppKit`, `QuickLookThumbnailing`, `QuickLookUI`, `PDFKit`, `AVKit`, `ImageIO`, `CryptoKit`, `UniformTypeIdentifiers`, `SQLite3`) plus MIT-licensed [`SwiftTerm`](https://github.com/migueldeicaza/SwiftTerm) for full VT100/xterm-256 terminal emulation, dead-stripped & symbol-stripped down to a ~7.2 MB app bundle (~3.1 MB zipped).
+- **Minimal Dependency Footprint**: Built on Apple system frameworks (`SwiftUI`, `AppKit`, `QuickLookThumbnailing`, `QuickLookUI`, `PDFKit`, `AVKit`, `ImageIO`, `CryptoKit`, `UniformTypeIdentifiers`, `SQLite3`) plus MIT-licensed [`SwiftTerm`](https://github.com/migueldeicaza/SwiftTerm) for full VT100/xterm-256 terminal emulation, dead-stripped & symbol-stripped down to a ~7.3 MB app bundle (~3.1 MB zipped).
 - **Responsive Concurrency**: Directory enumeration, folder size calculation, Spotlight queries, Git status, and 3-stage duplicate hashing run off the main actor with structured task cancellation.
-- **Verified Engineering**: **88 XCTest unit tests across 12 test suites** covering file transfers, undo/redo, batch rename, path-bar layout, Finder parity, Finder tags sync, preferences JSON backup, auto-updater decoding, terminal quoting, archive safety, duplicate scanning, and localization.
+- **Verified Engineering**: **89 XCTest unit tests across 12 test suites** covering file transfers, undo/redo, batch rename, path-bar layout, Finder parity, Finder tags sync, APFS disk usage accuracy, preferences JSON backup, auto-updater decoding, terminal quoting, archive safety, duplicate scanning, and localization.
 
 ---
 
