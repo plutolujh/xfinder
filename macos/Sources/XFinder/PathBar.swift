@@ -229,7 +229,6 @@ struct PathBar: View {
                     .onDrag { model.proxyProvider(for: pane.url) }
                     .help(pane.url.path)
                 crumbTrail
-                Spacer(minLength: 4)
                 Button { model.focus(pane); pane.addTab() } label: {
                     Image(systemName: "plus.square.on.square").imageScale(.small)
                 }
@@ -364,18 +363,22 @@ struct PathBar: View {
         .padding(.vertical, 6)
         .background(
             isFocusedPane
-                ? Color.accentColor.opacity(0.13)
-                : (model.active == index ? Color.primary.opacity(0.04) : Color(nsColor: .windowBackgroundColor))
+                ? Color.accentColor.opacity(model.paneCount > 1 ? 0.13 : 0.06)
+                : (model.active == index ? Color.primary.opacity(0.03) : Color(nsColor: .windowBackgroundColor))
         )
         .overlay(alignment: .top) {
-            Rectangle()
-                .fill(isFocusedPane ? Color.accentColor : (model.active == index ? Color.secondary.opacity(0.22) : .clear))
-                .frame(height: 2.5)
+            if model.paneCount > 1 {
+                Rectangle()
+                    .fill(isFocusedPane ? Color.accentColor : (model.active == index ? Color.secondary.opacity(0.22) : .clear))
+                    .frame(height: 2.5)
+            }
         }
         .overlay(alignment: .leading) {
-            Rectangle()
-                .fill(isFocusedPane ? Color.accentColor : .clear)
-                .frame(width: 3)
+            if model.paneCount > 1 {
+                Rectangle()
+                    .fill(isFocusedPane ? Color.accentColor : .clear)
+                    .frame(width: 3)
+            }
         }
         .overlay(alignment: .bottom) { Divider() }
         .task(id: pane.editingPath ? pane.editText : nil) {
@@ -394,23 +397,56 @@ struct PathBar: View {
         }
     }
 
+    static func visibleCrumbSplit(for crumbs: [Place], availableWidth: CGFloat) -> (hidden: [Place], shown: [Place]) {
+        guard crumbs.count > 1, availableWidth > 0 else { return ([], crumbs) }
+        let regularFont = NSFont.systemFont(ofSize: 13, weight: .regular)
+        let semiboldFont = NSFont.systemFont(ofSize: 13, weight: .semibold)
+        let widths: [CGFloat] = crumbs.enumerated().map { idx, place in
+            let font = (idx == crumbs.count - 1) ? semiboldFont : regularFont
+            let textW = ceil((place.name as NSString).size(withAttributes: [.font: font]).width)
+            let chevronW: CGFloat = place.url.path != "/" ? 18 : 0
+            return textW + chevronW + 4
+        }
+        let total = widths.reduce(0, +)
+        if total <= availableWidth {
+            return ([], crumbs)
+        }
+        let ellipsisBudget: CGFloat = 28
+        let budget = max(0, availableWidth - ellipsisBudget)
+        var used: CGFloat = 0
+        var keepCount = 0
+        for w in widths.reversed() {
+            if keepCount == 0 || used + w <= budget {
+                used += w
+                keepCount += 1
+            } else {
+                break
+            }
+        }
+        let hiddenCount = max(0, crumbs.count - keepCount)
+        return (Array(crumbs.prefix(hiddenCount)), Array(crumbs.suffix(keepCount)))
+    }
+
     private var crumbTrail: some View {
         let crumbs = pane.breadcrumb.isEmpty ? [Place(name: pane.leafName, url: pane.url)] : pane.breadcrumb
-        let maxVisible = 3
-        let hiddenCrumbs = crumbs.count > maxVisible ? Array(crumbs.dropLast(maxVisible)) : []
-        let shownCrumbs = crumbs.count > maxVisible ? Array(crumbs.suffix(maxVisible)) : crumbs
-        return HStack(spacing: 3) {
-            if !hiddenCrumbs.isEmpty {
-                Menu("…") {
-                    ForEach(hiddenCrumbs, id: \.url) { place in
-                        Button(place.name) { open(place.url) }.help(place.url.path)
+        return GeometryReader { geo in
+            let split = Self.visibleCrumbSplit(for: crumbs, availableWidth: geo.size.width)
+            HStack(spacing: 3) {
+                if !split.hidden.isEmpty {
+                    Menu("…") {
+                        ForEach(split.hidden, id: \.url) { place in
+                            Button(place.name) { open(place.url) }.help(place.url.path)
+                        }
                     }
+                    .menuStyle(.borderlessButton)
+                    .fixedSize()
                 }
-                .menuStyle(.borderlessButton)
-                .fixedSize()
+                crumbLine(split.shown)
+                Spacer(minLength: 0)
             }
-            crumbLine(shownCrumbs)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
         }
+        .frame(maxWidth: .infinity, minHeight: 18, maxHeight: 18)
     }
 
     private func crumbLine(_ crumbs: [Place]) -> some View {

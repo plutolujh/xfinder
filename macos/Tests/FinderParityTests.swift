@@ -372,4 +372,27 @@ final class FinderParityTests: XCTestCase {
         XCTAssertEqual(merged.all.first(where: { $0.name == "Work" })?.color, .blue)
         XCTAssertEqual(merged.all.first(where: { $0.name == "Invoice" })?.color, .yellow)
     }
+
+    @MainActor
+    func testPathBarCrumbsOnlyCollapseWhenExceedingAvailableWidth() {
+        let crumbs = [
+            Place(name: "/", url: URL(fileURLWithPath: "/")),
+            Place(name: "Users", url: URL(fileURLWithPath: "/Users")),
+            Place(name: "java", url: URL(fileURLWithPath: "/Users/java")),
+            Place(name: "xfinder", url: URL(fileURLWithPath: "/Users/java/xfinder")),
+            Place(name: "macos", url: URL(fileURLWithPath: "/Users/java/xfinder/macos")),
+            Place(name: "Sources", url: URL(fileURLWithPath: "/Users/java/xfinder/macos/Sources")),
+        ]
+
+        // Wide bar fits all 6 crumbs with no leading ellipsis
+        let wide = PathBar.visibleCrumbSplit(for: crumbs, availableWidth: 700)
+        XCTAssertTrue(wide.hidden.isEmpty)
+        XCTAssertEqual(wide.shown.count, 6)
+
+        // Narrow bar collapses only the leftmost segments that don't fit
+        let narrow = PathBar.visibleCrumbSplit(for: crumbs, availableWidth: 180)
+        XCTAssertFalse(narrow.hidden.isEmpty)
+        XCTAssertEqual(narrow.hidden.count + narrow.shown.count, 6)
+        XCTAssertEqual(narrow.shown.last?.name, "Sources")
+    }
 }

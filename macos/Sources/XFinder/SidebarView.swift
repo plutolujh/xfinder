@@ -48,10 +48,9 @@ struct SidebarView: View {
                     }
             }
             .padding(.horizontal, 8)
-            .padding(.top, 10)
+            .padding(.top, 6)
             .padding(.bottom, 12)
         }
-        .background(SidebarMaterialBackground())
         .sheet(item: $editingFavorite) { favorite in
             SidebarFavoriteEditor(favorite: favorite, groups: model.sidebarFavoriteGroups) {
                 model.updateSidebarFavorite($0)

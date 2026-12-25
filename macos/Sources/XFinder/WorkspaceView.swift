@@ -5,49 +5,219 @@ import SwiftUI
 struct WorkspaceView: View {
     @EnvironmentObject private var model: WorkspaceModel
     @State private var about = false
-    @State private var didSetInitialSidebarDivider = false
+    @State private var columnVisibility: NavigationSplitViewVisibility = .all
 
     var body: some View {
-        VStack(spacing: 0) {
-            HSplitView {
-                if model.showSidebar {
-                    SidebarView()
-                        .frame(minWidth: 140, idealWidth: 256, maxWidth: 400, maxHeight: .infinity)
-                        .background {
-                            InitialSidebarDivider(didSetInitialPosition: $didSetInitialSidebarDivider)
-                                .frame(width: 0, height: 0)
-                        }
-                }
-                directoryPanes
-                if model.showInspector {
-                    InspectorView(pane: model.current)
-                        .frame(minWidth: 180, idealWidth: 235, maxWidth: 360, maxHeight: .infinity)
-                }
-            }
-            if let transfer = model.transferLabel {
-                HStack(spacing: 8) {
-                    if let progress = model.transferProgress, progress.total > 1 {
-                        ProgressView(value: Double(progress.completed), total: Double(progress.total))
-                            .frame(width: 110)
-                            .controlSize(.small)
-                    } else {
-                        ProgressView().controlSize(.small)
+        NavigationSplitView(columnVisibility: $columnVisibility) {
+            SidebarView()
+                .navigationSplitViewColumnWidth(min: 160, ideal: 240, max: 380)
+        } detail: {
+            VStack(spacing: 0) {
+                HSplitView {
+                    directoryPanes
+                    if model.showInspector {
+                        InspectorView(pane: model.current)
+                            .frame(minWidth: 180, idealWidth: 235, maxWidth: 360, maxHeight: .infinity)
                     }
-                    Text(transfer).lineLimit(1).truncationMode(.middle)
-                    Spacer(minLength: 0)
-                    Button(L("取消")) { model.cancelTransfer() }
-                        .buttonStyle(.borderless)
                 }
-                .font(.caption)
-                .padding(8)
-                .background(.bar)
+                if let transfer = model.transferLabel {
+                    HStack(spacing: 8) {
+                        if let progress = model.transferProgress, progress.total > 1 {
+                            ProgressView(value: Double(progress.completed), total: Double(progress.total))
+                                .frame(width: 110)
+                                .controlSize(.small)
+                        } else {
+                            ProgressView().controlSize(.small)
+                        }
+                        Text(transfer).lineLimit(1).truncationMode(.middle)
+                        Spacer(minLength: 0)
+                        Button(L("取消")) { model.cancelTransfer() }
+                            .buttonStyle(.borderless)
+                    }
+                    .font(.caption)
+                    .padding(8)
+                    .background(.bar)
+                }
+                if model.showDropStack {
+                    DropStackBar(store: model.dropStack)
+                }
+                if model.showStatus { StatusBar(pane: model.current) }
             }
-            if model.showDropStack {
-                DropStackBar(store: model.dropStack)
-            }
-            if model.showStatus { StatusBar(pane: model.current) }
+            .background(Color(nsColor: .windowBackgroundColor))
         }
-        .background(Color(nsColor: .windowBackgroundColor))
+        .onAppear {
+            columnVisibility = model.showSidebar ? .all : .detailOnly
+        }
+        .onChange(of: model.showSidebar) { show in
+            let desired: NavigationSplitViewVisibility = show ? .all : .detailOnly
+            if columnVisibility != desired {
+                columnVisibility = desired
+            }
+        }
+        .onChange(of: columnVisibility) { vis in
+            let isShown = vis != .detailOnly
+            if model.showSidebar != isShown {
+                model.showSidebar = isShown
+            }
+        }
+        .toolbar(id: "xfinder.main.toolbar") {
+            ToolbarItem(id: "navigation", placement: .navigation) {
+                ControlGroup {
+                    Button {
+                        model.current.back()
+                    } label: {
+                        Label(L("后退"), systemImage: "chevron.left")
+                    }
+                    .disabled(!model.current.canBack)
+                    .help(L("后退") + " (⌘[)")
+
+                    Button {
+                        model.current.forward()
+                    } label: {
+                        Label(L("前进"), systemImage: "chevron.right")
+                    }
+                    .disabled(!model.current.canForward)
+                    .help(L("前进") + " (⌘])")
+                } label: {
+                    Label(L("导航", "Navigation"), systemImage: "chevron.left")
+                }
+                .controlSize(.small)
+                .font(.system(size: 12.5, weight: .regular))
+            }
+
+            ToolbarItem(id: "spacer", placement: .automatic) {
+                Spacer()
+            }
+
+            ToolbarItem(id: "viewModes", placement: .primaryAction) {
+                Picker(L("视图"), selection: Binding(
+                    get: { model.current.view },
+                    set: { model.current.view = $0 }
+                )) {
+                    Label(L("作为图标"), systemImage: "square.grid.2x2")
+                        .help(L("作为图标") + " (⌘1)")
+                        .tag("icon")
+                    Label(L("作为列表"), systemImage: "list.bullet")
+                        .help(L("作为列表") + " (⌘2)")
+                        .tag("list")
+                    Label(L("作为分栏"), systemImage: "rectangle.split.3x1")
+                        .help(L("作为分栏") + " (⌘3)")
+                        .tag("column")
+                    Label(L("作为画廊"), systemImage: "squares.below.rectangle")
+                        .help(L("作为画廊") + " (⌘4)")
+                        .tag("gallery")
+                }
+                .pickerStyle(.segmented)
+            }
+
+            ToolbarItem(id: "history", placement: .primaryAction) {
+                ControlGroup {
+                    Button {
+                        model.undoLastAction()
+                    } label: {
+                        Label(L("撤销"), systemImage: "arrow.uturn.backward")
+                    }
+                    .disabled(!model.undoStack.canUndo)
+                    .help("\(model.undoStack.undoTitle) (⌘Z)")
+
+                    Button {
+                        model.redoLastAction()
+                    } label: {
+                        Label(L("重做"), systemImage: "arrow.uturn.forward")
+                    }
+                    .disabled(!model.undoStack.canRedo)
+                    .help("\(model.undoStack.redoTitle) (⇧⌘Z)")
+                } label: {
+                    Label(L("撤销 / 重做", "Undo / Redo"), systemImage: "arrow.uturn.backward")
+                }
+                .controlSize(.small)
+                .font(.system(size: 12.5, weight: .regular))
+            }
+
+            ToolbarItem(id: "showHidden", placement: .primaryAction) {
+                Button {
+                    model.current.showHidden.toggle()
+                } label: {
+                    Label(
+                        L("隐藏文件", "Hidden"),
+                        systemImage: model.current.showHidden ? "eye" : "eye.slash"
+                    )
+                }
+                .help((model.current.showHidden ? L("隐藏隐藏文件") : L("显示隐藏文件")) + " (⇧⌘.)")
+            }
+
+            ToolbarItem(id: "tags", placement: .primaryAction) {
+                Button {
+                    model.editTags()
+                } label: {
+                    Label(L("标签"), systemImage: "tag")
+                }
+                .help(L("标签"))
+            }
+
+            ToolbarItem(id: "share", placement: .primaryAction) {
+                Button {
+                    WindowToolbar.shareSelection(for: model)
+                } label: {
+                    Label(L("共享"), systemImage: "square.and.arrow.up")
+                }
+                .help(L("共享"))
+            }
+
+            ToolbarItem(id: "actions", placement: .primaryAction) {
+                Menu {
+                    Button(L("复制到另一栏")) { model.sendToOther(.copy) }
+                        .disabled(model.paneCount <= 1)
+                    Button(L("移动到另一栏")) { model.sendToOther(.move) }
+                        .disabled(model.paneCount <= 1)
+                    Button(L("比较目录")) { model.compareOther() }
+                        .disabled(model.paneCount <= 1)
+                    Toggle(L("同步浏览"), isOn: Binding(
+                        get: { model.syncBrowsing },
+                        set: { _ in model.toggleSyncBrowsing() }
+                    ))
+                    .disabled(model.paneCount <= 1)
+                    Button(model.splitOrientation == .vertical ? L("切换为上下分栏") : L("切换为左右分栏")) {
+                        model.toggleSplitOrientation()
+                    }
+                    .disabled(model.paneCount <= 1)
+                    Button(L("克隆当前栏")) { model.cloneCurrentPane() }
+                    Divider()
+                    Button(L("分析目录占用空间…")) { model.analyzeDiskUsage() }
+                    Button(L("查找重复文件…", "Find Duplicate Files…")) { model.findDuplicates() }
+                    Button(L("工作区预设…")) { model.showWorkspacePresets = true }
+                    Button(model.showDropStack ? L("隐藏暂存篮") : L("显示暂存篮")) {
+                        model.showDropStack.toggle()
+                        model.save()
+                    }
+                    Button(L("活动日志…")) { model.showActivityLog = true }
+                    Divider()
+                    Button(L("刷新目录")) { model.reloadAll() }
+                } label: {
+                    Label(L("操作"), systemImage: "ellipsis.circle")
+                }
+                .help(L("操作"))
+            }
+
+            ToolbarItem(id: "addPane", placement: .primaryAction) {
+                Button {
+                    model.addPane()
+                } label: {
+                    Label(L("新增栏", "New Pane"), systemImage: "rectangle.split.2x1")
+                }
+                .help(L("新增目录栏"))
+            }
+
+            ToolbarItem(id: "inspector", placement: .primaryAction) {
+                Button {
+                    model.showInspector.toggle()
+                    model.save()
+                } label: {
+                    Label(L("检查器", "Inspector"), systemImage: "sidebar.right")
+                }
+                .help((model.showInspector ? L("隐藏检查器") : L("显示检查器")) + " (⌘I)")
+            }
+        }
         .background {
             QuickLookPreviewHost(item: $model.previewItem, items: model.previewURLs)
                 .frame(width: 0, height: 0)
