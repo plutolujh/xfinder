@@ -20,7 +20,7 @@
 ---
 
 <p align="center">
-  <img src="https://raw.githubusercontent.com/plutolujh/xfinder/main/assets/xfinder_panel.png" alt="xfinder 多目录栏 macOS 工作台" width="100%" />
+  <img src="https://raw.githubusercontent.com/plutolujh/xfinder/main/assets/main_layout.png" alt="xfinder 多目录栏 macOS 工作台（暖纸护眼主题、分栏视图、检查器与底部内置终端）" width="100%" />
 </p>
 
 > **xfinder** 基于原生 **SwiftUI + AppKit** 打造（压缩包仅 **3.1 MB**，解压后约 7.3 MB）。它既深度保留了 macOS **Finder** 的原生速度与肌肉记忆，又把 **ForkLift 4** 的多栏分屏与主题配色、**Path Finder & VS Code** 的底部多会话终端、空间分析、查重与一键自动更新全部融为一体，基于 MIT 协议免费开源。

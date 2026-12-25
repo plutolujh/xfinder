@@ -20,7 +20,7 @@
 ---
 
 <p align="center">
-  <img src="https://raw.githubusercontent.com/plutolujh/xfinder/main/assets/xfinder_panel.png" alt="xfinder multi-pane macOS workspace" width="100%" />
+  <img src="https://raw.githubusercontent.com/plutolujh/xfinder/main/assets/main_layout.png" alt="xfinder multi-pane macOS workspace with Warm Paper theme, Column View, Inspector, and Bottom Terminal Drawer" width="100%" />
 </p>
 
 > **xfinder** brings together the native speed and muscle memory of **macOS Finder**, the multi-pane themes and file-power workflows of **ForkLift 4**, and the integrated bottom terminal drawer of **Path Finder & VS Code** — crafted in native **SwiftUI + AppKit** (~3.1 MB zipped, ~7.3 MB app bundle).
