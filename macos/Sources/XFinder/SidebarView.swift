@@ -56,10 +56,13 @@ struct SidebarView: View {
                 model.updateSidebarFavorite($0)
             }
         }
-        .alert(groupToRename == nil ? "新建收藏夹组" : "重命名收藏夹组", isPresented: $showingGroupPrompt) {
-            TextField("组名称", text: $groupName)
-            Button("取消", role: .cancel) { groupToRename = nil }
-            Button("保存") {
+        .alert(
+            groupToRename == nil ? L("新建收藏夹组", "New Favorite Group") : L("重命名收藏夹组", "Rename Favorite Group"),
+            isPresented: $showingGroupPrompt
+        ) {
+            TextField(L("组名称", "Group Name"), text: $groupName)
+            Button(L("取消"), role: .cancel) { groupToRename = nil }
+            Button(L("保存")) {
                 if let groupToRename {
                     model.renameSidebarFavoriteGroup(groupToRename, to: groupName)
                 } else {
@@ -68,7 +71,7 @@ struct SidebarView: View {
                 groupToRename = nil
             }
         } message: {
-            Text("收藏夹组会保存在此 Mac 上。")
+            Text(L("收藏夹组会保存在此 Mac 上。", "Favorite groups are saved on this Mac."))
         }
     }
 
@@ -752,7 +755,7 @@ private struct VolumeSidebarRow: View {
                     Image(systemName: "lock.fill")
                         .font(.system(size: 9))
                         .foregroundStyle(.secondary)
-                        .help("只读卷")
+                        .help(L("只读卷", "Read-only volume"))
                 }
                 if volume.ejectable {
                     Button {
@@ -761,17 +764,20 @@ private struct VolumeSidebarRow: View {
                         Image(systemName: "eject").imageScale(.small)
                     }
                     .buttonStyle(.borderless)
-                    .help("推出 " + volume.name)
+                    .help(L("推出 \(volume.name)", "Eject \(volume.name)"))
                 }
             }
             HStack(spacing: 6) {
-                Text("\(FileService.formatBytes(volume.free)) 可用")
+                Text(L("\(FileService.formatBytes(volume.free)) 可用", "\(FileService.formatBytes(volume.free)) available"))
                     .font(.system(size: 9))
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
                 ProgressView(value: min(used, capacity), total: capacity)
                     .controlSize(.mini)
-                    .help("已用 \(FileService.formatBytes(volume.total - volume.free))，共 \(FileService.formatBytes(volume.total))")
+                    .help(L(
+                        "已用 \(FileService.formatBytes(volume.total - volume.free))，共 \(FileService.formatBytes(volume.total))",
+                        "Used \(FileService.formatBytes(volume.total - volume.free)) of \(FileService.formatBytes(volume.total))"
+                    ))
             }
             .padding(.leading, 23)
         }
@@ -833,23 +839,23 @@ private struct SidebarFavoriteEditor: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text("编辑侧栏收藏").font(.headline)
-            TextField("显示名称", text: $name)
-            TextField("本地路径", text: $path)
+            Text(L("编辑侧栏收藏", "Edit Sidebar Favorite")).font(.headline)
+            TextField(L("显示名称", "Display Name"), text: $name)
+            TextField(L("本地路径", "Local Path"), text: $path)
                 .font(.system(.body, design: .monospaced))
-            TextField("收藏夹组", text: $groupName)
-            TextField("SF Symbol / Finder 图标标识", text: $symbol)
+            TextField(L("收藏夹组", "Favorite Group"), text: $groupName)
+            TextField(L("SF Symbol / Finder 图标标识", "SF Symbol / Finder Icon Name"), text: $symbol)
             if !groups.isEmpty {
-                Text("已有分组：" + groups.joined(separator: "、"))
+                Text(L("已有分组：" + groups.joined(separator: "、"), "Existing groups: " + groups.joined(separator: ", ")))
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
             if let error { Text(error).font(.caption).foregroundStyle(.red) }
             HStack {
                 Spacer()
-                Button("取消") { dismiss() }
+                Button(L("取消")) { dismiss() }
                     .keyboardShortcut(.cancelAction)
-                Button("保存") { save() }
+                Button(L("保存")) { save() }
                     .keyboardShortcut(.defaultAction)
             }
         }

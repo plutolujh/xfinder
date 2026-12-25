@@ -47,8 +47,10 @@ struct WindowToolbar: NSViewRepresentable {
 
         func update() {
             guard let model, let window else { return }
-            if let toolbar = window.toolbar, toolbar.isVisible != model.showToolbar {
-                toolbar.isVisible = model.showToolbar
+            if let toolbar = window.toolbar {
+                if !toolbar.allowsUserCustomization { toolbar.allowsUserCustomization = true }
+                if !toolbar.autosavesConfiguration { toolbar.autosavesConfiguration = true }
+                if toolbar.isVisible != model.showToolbar { toolbar.isVisible = model.showToolbar }
             }
         }
     }

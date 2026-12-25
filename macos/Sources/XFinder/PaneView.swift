@@ -255,7 +255,7 @@ struct PaneView: View {
                                     .foregroundStyle(.secondary)
                             }
                             .buttonStyle(.plain)
-                            .help("关闭标签页")
+                            .help(L("关闭标签页"))
                         }
                         .padding(.horizontal, 8)
                         .padding(.vertical, 4)
@@ -283,7 +283,7 @@ struct PaneView: View {
                     .frame(width: 22, height: 22)
             }
             .buttonStyle(.borderless)
-            .help("新建标签页 (⌘T)")
+            .help(L("新建标签页") + " (⌘T)")
             .padding(.trailing, 4)
         }
         .background(Color(nsColor: .windowBackgroundColor))
@@ -724,7 +724,7 @@ private struct ResizableColumnHeader: View {
             ResizableColumnDivider(width: $width, minWidth: minWidth, maxWidth: maxWidth)
         }
         .frame(height: 26)
-        .help("点击排序，拖动分隔符调整列宽")
+        .help(L("点击排序，拖动分隔符调整列宽", "Click to sort, drag divider to resize column"))
     }
 }
 
@@ -842,7 +842,7 @@ struct FileRow: View {
                 Image(systemName: "doc.on.doc").imageScale(.small)
             }
             .buttonStyle(.borderless)
-            .help("复制此项路径")
+            .help(L("复制此项路径", "Copy item path"))
             .opacity(hovered ? 1 : 0)
             .allowsHitTesting(hovered)
             .accessibilityHidden(!hovered)
@@ -875,13 +875,13 @@ struct FileRow: View {
         .onTapGesture(perform: onTap)
         .onHover { hovered = $0 }
         .contextMenu {
-            Button("打开", action: onOpen)
+            Button(L("打开"), action: onOpen)
             if let onOpenInNewTab {
-                Button("在新标签页中打开", action: onOpenInNewTab)
+                Button(L("在新标签页中打开"), action: onOpenInNewTab)
             }
             let apps = loadApplications()
             if !apps.isEmpty {
-                Menu("打开方式") {
+                Menu(L("打开方式")) {
                     ForEach(apps, id: \.self) { appURL in
                         Button(appURL.deletingPathExtension().lastPathComponent) {
                             onOpenWith(appURL)
@@ -889,12 +889,12 @@ struct FileRow: View {
                     }
                 }
             }
-            Button("复制副本", action: onDuplicate)
-            Button("制作替身", action: onMakeSymlink)
-            Button("压缩为 ZIP", action: onCompress)
+            Button(L("复制副本"), action: onDuplicate)
+            Button(L("制作替身"), action: onMakeSymlink)
+            Button(L("压缩为 ZIP"), action: onCompress)
             if let onExtract {
-                Button("解压到此位置", action: onExtract)
-                if let onBrowseArchive { Button("浏览归档内容…", action: onBrowseArchive) }
+                Button(L("解压到此位置"), action: onExtract)
+                if let onBrowseArchive { Button(L("浏览归档内容…"), action: onBrowseArchive) }
             }
             Divider()
             Menu(L("标签")) {
@@ -912,18 +912,18 @@ struct FileRow: View {
                 Divider()
                 Button(L("编辑标签…"), action: onEditTags)
             }
-            Button("复制路径", action: onCopyPath)
-            Button("复制为 URL", action: onCopyURL)
+            Button(L("复制路径"), action: onCopyPath)
+            Button(L("复制为 URL"), action: onCopyURL)
             if paneCount > 1 {
-                Button("复制到另一栏") { onSendToOther(.copy) }
-                Button("移动到另一栏") { onSendToOther(.move) }
+                Button(L("复制到另一栏")) { onSendToOther(.copy) }
+                Button(L("移动到另一栏")) { onSendToOther(.move) }
             }
             Divider()
-            Button("快速查看", action: onPreview)
-            Button("重新命名", action: onStartRename)
-            Button("新建文件", action: onNewFile)
-            Button("在终端中打开", action: onOpenTerminal)
-            Button("移到废纸篓", action: onTrash)
+            Button(L("快速查看"), action: onPreview)
+            Button(L("重新命名"), action: onStartRename)
+            Button(L("新建文件"), action: onNewFile)
+            Button(L("在终端中打开"), action: onOpenTerminal)
+            Button(L("移到废纸篓"), action: onTrash)
         }
     }
 }

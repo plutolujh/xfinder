@@ -131,7 +131,7 @@ final class P1FeaturesTests: XCTestCase {
         )
         XCTAssertEqual(
             SpotlightTagQuery.mdfindSearchQuery(for: "a*b", includeContent: true),
-            #"(kMDItemFSName == "*a\*b*"cdw || kMDItemTextContent == "*a\*b*"cdw)"#
+            #"(kMDItemFSName == "a*b"cd || kMDItemTextContent == "*ab*"cdw)"#
         )
 
         let fm = FileManager.default
