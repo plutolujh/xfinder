@@ -693,6 +693,21 @@ struct SettingsView: View {
                 Divider().padding(.vertical, 2)
 
                 settingsRow(
+                    title: L("底部抽屉默认模块", "Default Bottom Drawer Module"),
+                    subtitle: L("点击工具栏底部抽屉图标或按 ⌃` 时默认打开的面板", "Default panel opened by the Bottom Drawer button or ⌃`")
+                ) {
+                    Picker("", selection: $prefs.defaultBottomDrawerModule) {
+                        ForEach(BottomDrawerModule.allCases) { module in
+                            Text(module.title).tag(module)
+                        }
+                    }
+                    .labelsHidden()
+                    .frame(width: 190)
+                }
+
+                Divider().padding(.vertical, 2)
+
+                settingsRow(
                     title: L("默认代码编辑器", "Preferred Code Editor"),
                     subtitle: L("右键文件或文件夹时显示「用此编辑器打开」", "Adds 'Open in <Editor>' to file & folder context menus")
                 ) {

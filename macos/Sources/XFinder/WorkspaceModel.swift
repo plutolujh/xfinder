@@ -46,6 +46,8 @@ struct SavedWorkspace: Codable, Equatable {
     var showToolbar: Bool?
     var showInspector: Bool?
     var showDropStack: Bool?
+    var showBottomDrawer: Bool?
+    var bottomDrawerModule: BottomDrawerModule?
     var splitOrientation: PaneSplitOrientation?
 }
 
@@ -808,6 +810,9 @@ final class WorkspaceModel: ObservableObject {
     @Published var previewItem: URL?
     @Published private(set) var previewURLs: [URL] = []
     @Published var showInspector = false
+    @Published var showBottomDrawer = false
+    @Published var bottomDrawerModule: BottomDrawerModule = AppPreferences.shared.defaultBottomDrawerModule
+    let terminalStore = TerminalDrawerStore()
     @Published var showToolbar = true
     @Published var syncBrowsing = false
     @Published var showDropStack = false
@@ -1372,6 +1377,8 @@ final class WorkspaceModel: ObservableObject {
         showToolbar = saved.showToolbar ?? true
         showInspector = saved.showInspector ?? false
         showDropStack = (saved.showDropStack == true) || !dropStack.items.isEmpty
+        showBottomDrawer = saved.showBottomDrawer ?? false
+        bottomDrawerModule = saved.bottomDrawerModule ?? AppPreferences.shared.defaultBottomDrawerModule
         splitOrientation = saved.splitOrientation ?? .vertical
     }
 
@@ -2295,6 +2302,8 @@ final class WorkspaceModel: ObservableObject {
             showToolbar: showToolbar,
             showInspector: showInspector,
             showDropStack: showDropStack,
+            showBottomDrawer: showBottomDrawer,
+            bottomDrawerModule: bottomDrawerModule,
             splitOrientation: splitOrientation
         )
     }

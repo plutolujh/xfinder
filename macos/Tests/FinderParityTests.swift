@@ -515,4 +515,20 @@ final class FinderParityTests: XCTestCase {
             root.standardizedFileURL.path
         )
     }
+
+    func testTerminalShellQuotingEscapesSpacesAndSingleQuotes() {
+        XCTAssertEqual(
+            TerminalSession.shellSingleQuoted("/Users/java/My Projects/it's here"),
+            "'/Users/java/My Projects/it'\\''s here'"
+        )
+        XCTAssertEqual(
+            TerminalSession.shellEscapedForPaste("/Users/java/xfinder/macos"),
+            "/Users/java/xfinder/macos"
+        )
+        XCTAssertEqual(
+            TerminalSession.shellEscapedForPaste("/Users/java/My Folder/a (1).txt"),
+            "'/Users/java/My Folder/a (1).txt'"
+        )
+        XCTAssertEqual(BottomDrawerModule.allCases.map(\.rawValue), ["terminal", "dropStack", "activityLog"])
+    }
 }

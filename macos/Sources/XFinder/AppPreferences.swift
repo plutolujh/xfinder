@@ -325,6 +325,7 @@ struct XFinderSettingsBackup: Codable, Sendable {
     var defaultCalculateFolderSizes: Bool
     var preferredTerminal: String
     var preferredEditor: PreferredEditorApp
+    var defaultBottomDrawerModule: BottomDrawerModule?
     var inspectorWordWrap: Bool
     var zipIgnoreMacMetadata: Bool
     var language: String
@@ -390,6 +391,9 @@ final class AppPreferences: ObservableObject {
     @Published var preferredEditor: PreferredEditorApp {
         didSet { defaults.set(preferredEditor.rawValue, forKey: Keys.preferredEditor) }
     }
+    @Published var defaultBottomDrawerModule: BottomDrawerModule {
+        didSet { defaults.set(defaultBottomDrawerModule.rawValue, forKey: Keys.defaultBottomDrawerModule) }
+    }
     @Published var inspectorWordWrap: Bool {
         didSet { defaults.set(inspectorWordWrap, forKey: Keys.inspectorWordWrap) }
     }
@@ -428,6 +432,7 @@ final class AppPreferences: ObservableObject {
         static let autoCheckUpdates = "xfinder.autoCheckUpdates"
         static let defaultShowHidden = "xfinder.defaultShowHidden"
         static let preferredEditor = "xfinder.preferredEditor"
+        static let defaultBottomDrawerModule = "xfinder.defaultBottomDrawerModule"
         static let inspectorWordWrap = "xfinder.inspectorWordWrap"
         static let zipIgnoreMacMetadata = "xfinder.zipIgnoreMacMetadata"
     }
@@ -449,6 +454,7 @@ final class AppPreferences: ObservableObject {
         self.preferredEditor = defaults.string(forKey: Keys.preferredEditor).flatMap(PreferredEditorApp.init(rawValue:))
             ?? PreferredEditorApp.allCases.first(where: \.isInstalled)
             ?? .textEdit
+        self.defaultBottomDrawerModule = defaults.string(forKey: Keys.defaultBottomDrawerModule).flatMap(BottomDrawerModule.init(rawValue:)) ?? .terminal
         self.inspectorWordWrap = defaults.object(forKey: Keys.inspectorWordWrap) as? Bool ?? true
         self.zipIgnoreMacMetadata = defaults.object(forKey: Keys.zipIgnoreMacMetadata) as? Bool ?? true
     }
@@ -513,6 +519,7 @@ final class AppPreferences: ObservableObject {
             defaultCalculateFolderSizes: defaultCalculateFolderSizes,
             preferredTerminal: PreferredTerminalApp.current.rawValue,
             preferredEditor: preferredEditor,
+            defaultBottomDrawerModule: defaultBottomDrawerModule,
             inspectorWordWrap: inspectorWordWrap,
             zipIgnoreMacMetadata: zipIgnoreMacMetadata,
             language: AppLocalization.shared.language.rawValue,
@@ -544,6 +551,7 @@ final class AppPreferences: ObservableObject {
             PreferredTerminalApp.current = term
         }
         preferredEditor = backup.preferredEditor
+        defaultBottomDrawerModule = backup.defaultBottomDrawerModule ?? .terminal
         inspectorWordWrap = backup.inspectorWordWrap
         zipIgnoreMacMetadata = backup.zipIgnoreMacMetadata
         if let lang = AppLanguage(rawValue: backup.language) {
@@ -570,6 +578,7 @@ final class AppPreferences: ObservableObject {
         defaultShowHidden = false
         defaultCalculateFolderSizes = false
         preferredEditor = PreferredEditorApp.allCases.first(where: \.isInstalled) ?? .textEdit
+        defaultBottomDrawerModule = .terminal
         inspectorWordWrap = true
         zipIgnoreMacMetadata = true
         PreferredTerminalApp.current = .terminal

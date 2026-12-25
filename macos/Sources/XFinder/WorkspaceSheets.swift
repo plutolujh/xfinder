@@ -571,6 +571,7 @@ struct ShortcutsSheet: View {
                     ShortcutItem(keys: ["⌥⌘A"], action: L("活动日志", "Activity Log")),
                     ShortcutItem(keys: ["⇧⌘U"], action: L("分析目录占用空间", "Disk Usage Analyzer"), note: L("交互式环形图 + 占比条下钻", "Interactive ring chart + drill-down")),
                     ShortcutItem(keys: ["⌥⌘F"], action: L("查找重复文件", "Duplicate File Finder")),
+                    ShortcutItem(keys: ["⌃`"], action: L("显示 / 隐藏底部抽屉（内置终端）", "Toggle Bottom Drawer (Terminal)"), note: L("支持多终端标签、并排分屏与目录同步", "Multi-tab, side-by-side split & folder sync")),
                     ShortcutItem(keys: ["⌃⌘T"], action: L("在终端中打开", "Open in Terminal"), note: L("支持 Terminal / iTerm2 / Warp / Ghostty", "Terminal / iTerm2 / Warp / Ghostty")),
                 ]
             ),

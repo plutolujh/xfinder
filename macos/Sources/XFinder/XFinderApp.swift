@@ -96,7 +96,7 @@ private struct WorkspaceWindow: View {
 
 @MainActor
 struct XFinderCommands: Commands {
-    private static let fallbackVersion = "0.8.7"
+    private static let fallbackVersion = "0.8.8"
     @FocusedObject private var model: WorkspaceModel?
     @ObservedObject private var localization = AppLocalization.shared
     @AppStorage(PreferredTerminalApp.defaultsKey) private var preferredTerminal = PreferredTerminalApp.terminal.rawValue
@@ -223,6 +223,14 @@ struct XFinderCommands: Commands {
                 Button(model.showStatus ? L("隐藏状态栏") : L("显示状态栏")) { model.showStatus.toggle(); model.save() }
                 Button(model.showInspector ? L("隐藏检查器") : L("显示检查器")) { model.showInspector.toggle(); model.save() }
                     .keyboardShortcut("i")
+                Button(model.showBottomDrawer ? L("隐藏底部抽屉", "Hide Bottom Drawer") : L("显示底部抽屉", "Show Bottom Drawer")) {
+                    if !model.showBottomDrawer {
+                        model.bottomDrawerModule = AppPreferences.shared.defaultBottomDrawerModule
+                    }
+                    model.showBottomDrawer.toggle()
+                    model.save()
+                }
+                .keyboardShortcut("`", modifiers: [.control])
                 Button(model.showDropStack ? L("隐藏暂存篮") : L("显示暂存篮")) { model.showDropStack.toggle(); model.save() }
                     .keyboardShortcut("d", modifiers: [.command, .option])
                 Button(L("显示活动日志…")) { model.showActivityLog = true }

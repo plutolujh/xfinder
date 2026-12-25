@@ -1,4 +1,5 @@
 import AppKit
+import SwiftTerm
 import SwiftUI
 
 @MainActor
@@ -14,11 +15,19 @@ struct WorkspaceView: View {
                 .navigationSplitViewColumnWidth(min: 160, ideal: 240, max: 380)
         } detail: {
             VStack(spacing: 0) {
-                HSplitView {
-                    directoryPanes
-                    if model.showInspector {
-                        InspectorView(pane: model.current)
-                            .frame(minWidth: 180, idealWidth: 235, maxWidth: 360, maxHeight: .infinity)
+                VSplitView {
+                    HSplitView {
+                        directoryPanes
+                        if model.showInspector {
+                            InspectorView(pane: model.current)
+                                .frame(minWidth: 180, idealWidth: 235, maxWidth: 360, maxHeight: .infinity)
+                        }
+                    }
+                    .frame(minHeight: 180, maxHeight: .infinity)
+
+                    if model.showBottomDrawer {
+                        BottomDrawerView(terminalStore: model.terminalStore)
+                            .frame(minHeight: 130, idealHeight: 220, maxHeight: .infinity)
                     }
                 }
                 if let transfer = model.transferLabel {
@@ -210,6 +219,20 @@ struct WorkspaceView: View {
                 .help(L("新增目录栏"))
             }
 
+            ToolbarItem(id: "bottomDrawer", placement: .primaryAction) {
+                Button {
+                    if !model.showBottomDrawer {
+                        model.bottomDrawerModule = AppPreferences.shared.defaultBottomDrawerModule
+                    }
+                    model.showBottomDrawer.toggle()
+                    model.save()
+                } label: {
+                    Label(L("底部终端", "Bottom Drawer"), systemImage: "rectangle.bottomhalf.inset.filled")
+                        .foregroundStyle(model.showBottomDrawer ? Color.accentColor : Color.primary)
+                }
+                .help((model.showBottomDrawer ? L("隐藏底部抽屉", "Hide Bottom Drawer") : L("显示底部抽屉（终端）", "Show Bottom Drawer (Terminal)")) + " (⌃`)")
+            }
+
             ToolbarItem(id: "inspector", placement: .primaryAction) {
                 Button {
                     model.showInspector.toggle()
@@ -331,6 +354,39 @@ struct WorkspaceView: View {
         guard model.conflict == nil, model.transferTarget == nil, model.comparison == nil, model.tagEdit == nil, model.batchRename == nil, !model.showPaths, !model.showViewOptions, !model.showQuickOpen, !model.showActivityLog,
               !model.showWorkspacePresets, !about, model.diskUsageRequest == nil, model.duplicateRequest == nil, model.archiveBrowseRequest == nil else { return event }
         let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+        if flags == .control, event.charactersIgnoringModifiers == "`" {
+            if !model.showBottomDrawer {
+                model.bottomDrawerModule = AppPreferences.shared.defaultBottomDrawerModule
+            }
+            model.showBottomDrawer.toggle()
+            model.save()
+            return nil
+        }
+        if let terminal = NSApp.keyWindow?.firstResponder as? LocalProcessTerminalView {
+            if event.keyCode == 48 {
+                if flags.isEmpty {
+                    terminal.send(txt: "\t")
+                    return nil
+                }
+                if flags == .shift {
+                    terminal.send(txt: "\u{1B}[Z")
+                    return nil
+                }
+            }
+            if flags == .command, event.charactersIgnoringModifiers?.lowercased() == "v" {
+                let pb = NSPasteboard.general
+                let fileURLs = pb.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true])?
+                    .compactMap { ($0 as? NSURL).map { $0 as URL } } ?? []
+                if !fileURLs.isEmpty {
+                    terminal.send(txt: TerminalSession.formattedPathsForPaste(fileURLs))
+                    return nil
+                }
+            }
+            return event
+        }
+        if NSApp.keyWindow?.firstResponder is TerminalView {
+            return event
+        }
         let editing = NSApp.keyWindow?.firstResponder is NSTextView
         if event.keyCode == 53 {
             model.cancelCut()
