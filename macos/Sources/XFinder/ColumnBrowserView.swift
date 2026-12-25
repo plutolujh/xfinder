@@ -1,5 +1,6 @@
 import AppKit
 import SwiftUI
+import UniformTypeIdentifiers
 
 @MainActor
 struct ColumnBrowserView: View {
@@ -21,8 +22,11 @@ struct ColumnBrowserView: View {
     @State private var loadTask: Task<Void, Never>?
     @State private var lastClickURL: URL?
     @State private var lastClickTime: TimeInterval = 0
+    @State private var hoveredDropFolder: URL?
+    @State private var hoveredDropColumn: URL?
 
     private let columnWidth: CGFloat = 228
+    private let dropTypes: [UTType] = [.fileURL, WorkspaceModel.fileDrag, WorkspaceModel.directoryProxy]
 
     var body: some View {
         ScrollViewReader { horizontalProxy in
@@ -37,6 +41,28 @@ struct ColumnBrowserView: View {
                         downstreamColumn(level: level, levelIndex: levelIndex)
                             .frame(width: columnWidth)
                             .frame(maxHeight: .infinity)
+                            .contentShape(Rectangle())
+                            .overlay {
+                                if hoveredDropColumn == level.id && hoveredDropFolder == nil {
+                                    RoundedRectangle(cornerRadius: 6)
+                                        .stroke(Color.accentColor, lineWidth: 2)
+                                        .padding(2)
+                                        .allowsHitTesting(false)
+                                }
+                            }
+                            .onDrop(
+                                of: dropTypes,
+                                isTargeted: Binding(
+                                    get: { hoveredDropColumn == level.id },
+                                    set: { targeted in
+                                        hoveredDropColumn = targeted ? level.id : (hoveredDropColumn == level.id ? nil : hoveredDropColumn)
+                                    }
+                                )
+                            ) { providers in
+                                hoveredDropColumn = nil
+                                model.acceptDrop(providers, pane: pane, into: level.id)
+                                return true
+                            }
                             .id("col-\(level.id.path)")
                     }
 
@@ -68,10 +94,29 @@ struct ColumnBrowserView: View {
         }
         .onChange(of: pane.selection) { _ in syncFromRootSelection() }
         .onReceive(NotificationCenter.default.publisher(for: .xfinderFilesChanged)) { note in
-            guard let folders = note.userInfo?["folders"] as? [URL], !downstreamColumns.isEmpty else { return }
-            let changed = Set(folders.map { $0.standardizedFileURL.path })
-            for (idx, level) in downstreamColumns.enumerated() where changed.contains(level.id.standardizedFileURL.path) {
+            guard let folders = note.userInfo?["folders"] as? [URL] else { return }
+            let changed = Set(folders.map { $0.resolvingSymlinksInPath().standardizedFileURL.path })
+
+            // Prune any downstream column whose directory was renamed or deleted in another window
+            if let missingIdx = downstreamColumns.firstIndex(where: { !FileManager.default.fileExists(atPath: $0.id.path) }) {
+                downstreamColumns.removeSubrange(missingIdx...)
+            }
+
+            // Reload any remaining downstream column whose contents changed
+            for (idx, level) in downstreamColumns.enumerated()
+                where changed.contains(level.id.resolvingSymlinksInPath().standardizedFileURL.path) {
                 reloadColumn(at: idx)
+            }
+
+            // Keep preview column in sync if the previewed file was renamed, deleted, or modified
+            if let preview = previewEntry {
+                let previewParent = preview.url.deletingLastPathComponent().resolvingSymlinksInPath().standardizedFileURL.path
+                if !FileManager.default.fileExists(atPath: preview.url.path) {
+                    previewEntry = nil
+                } else if changed.contains(previewParent) {
+                    let parentEntries = (try? FileService.list(preview.url.deletingLastPathComponent())) ?? []
+                    previewEntry = parentEntries.first(where: { $0.url.standardizedFileURL == preview.url.standardizedFileURL })
+                }
             }
         }
         .onDisappear { loadTask?.cancel() }
@@ -137,6 +182,7 @@ struct ColumnBrowserView: View {
         }
     }
 
+    @ViewBuilder
     private func columnRow(
         entry: FileEntry,
         levelIndex: Int?,
@@ -144,7 +190,8 @@ struct ColumnBrowserView: View {
         isCut: Bool,
         onTap: @escaping () -> Void
     ) -> some View {
-        HStack(spacing: 6) {
+        let isDropTarget = entry.isDirectory && hoveredDropFolder == entry.url
+        let baseRow = HStack(spacing: 6) {
             Image(nsImage: fileIcon(for: entry))
                 .resizable()
                 .aspectRatio(contentMode: .fit)
@@ -169,14 +216,46 @@ struct ColumnBrowserView: View {
         }
         .padding(.horizontal, 7)
         .padding(.vertical, 4)
-        .background(isSelected ? Color.accentColor : Color.clear, in: RoundedRectangle(cornerRadius: 5))
-        .foregroundStyle(isSelected ? Color.white : Color.primary)
+        .background(
+            isDropTarget
+                ? Color.accentColor.opacity(0.22)
+                : (isSelected ? Color.accentColor : Color.clear),
+            in: RoundedRectangle(cornerRadius: 5)
+        )
+        .overlay {
+            if isDropTarget {
+                RoundedRectangle(cornerRadius: 5)
+                    .stroke(Color.accentColor, lineWidth: 1.5)
+                    .allowsHitTesting(false)
+            }
+        }
+        .foregroundStyle(isSelected && !isDropTarget ? Color.white : Color.primary)
         .opacity(isCut ? 0.4 : 1)
         .contentShape(Rectangle())
         .help(entry.url.path)
         .onTapGesture(perform: onTap)
         .onDrag { model.fileProvider(for: entry, in: pane) }
         .contextMenu { rowContextMenu(for: entry, levelIndex: levelIndex) }
+
+        if entry.isDirectory {
+            let targetURL = entry.targetPath.map { URL(fileURLWithPath: $0) } ?? entry.url
+            baseRow.onDrop(
+                of: dropTypes,
+                isTargeted: Binding(
+                    get: { hoveredDropFolder == entry.url },
+                    set: { targeted in
+                        hoveredDropFolder = targeted ? entry.url : (hoveredDropFolder == entry.url ? nil : hoveredDropFolder)
+                    }
+                )
+            ) { providers in
+                hoveredDropFolder = nil
+                hoveredDropColumn = nil
+                model.acceptDrop(providers, pane: pane, into: targetURL)
+                return true
+            }
+        } else {
+            baseRow
+        }
     }
 
     @ViewBuilder

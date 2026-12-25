@@ -1,5 +1,6 @@
 import AppKit
 import SwiftUI
+import UniformTypeIdentifiers
 
 @MainActor
 struct GalleryBrowserView: View {
@@ -7,6 +8,9 @@ struct GalleryBrowserView: View {
     @ObservedObject private var prefs = AppPreferences.shared
     let index: Int
     @EnvironmentObject private var model: WorkspaceModel
+    @State private var hoveredDropFolder: URL?
+
+    private let dropTypes: [UTType] = [.fileURL, WorkspaceModel.fileDrag, WorkspaceModel.directoryProxy]
 
     var body: some View {
         let activeEntry = pane.selectedEntries.first ?? pane.visible.first
@@ -107,8 +111,10 @@ struct GalleryBrowserView: View {
         }
     }
 
+    @ViewBuilder
     private func filmstripCard(entry: FileEntry, isSelected: Bool, isCut: Bool) -> some View {
-        VStack(spacing: 5) {
+        let isDropTarget = entry.isDirectory && hoveredDropFolder == entry.url
+        let baseCard = VStack(spacing: 5) {
             FileThumbnailView(entry: entry, size: 56)
             Text(entry.displayName)
                 .font(.caption2)
@@ -117,10 +123,17 @@ struct GalleryBrowserView: View {
                 .frame(width: 78)
         }
         .padding(6)
-        .background(isSelected ? Color.accentColor.opacity(0.18) : Color.clear, in: RoundedRectangle(cornerRadius: 8))
+        .background(
+            isDropTarget
+                ? Color.accentColor.opacity(0.26)
+                : (isSelected ? Color.accentColor.opacity(0.18) : Color.clear),
+            in: RoundedRectangle(cornerRadius: 8)
+        )
         .overlay {
-            if isSelected {
-                RoundedRectangle(cornerRadius: 8).stroke(Color.accentColor, lineWidth: 1.5)
+            if isDropTarget || isSelected {
+                RoundedRectangle(cornerRadius: 8)
+                    .stroke(Color.accentColor, lineWidth: isDropTarget ? 2 : 1.5)
+                    .allowsHitTesting(false)
             }
         }
         .opacity(isCut ? 0.4 : 1)
@@ -161,6 +174,25 @@ struct GalleryBrowserView: View {
             Button(L("快速查看")) { model.preview([entry.url]) }
             Divider()
             Button(L("移到废纸篓")) { ensureSelected(entry); model.trashSelection() }
+        }
+
+        if entry.isDirectory {
+            let targetURL = entry.targetPath.map { URL(fileURLWithPath: $0) } ?? entry.url
+            baseCard.onDrop(
+                of: dropTypes,
+                isTargeted: Binding(
+                    get: { hoveredDropFolder == entry.url },
+                    set: { targeted in
+                        hoveredDropFolder = targeted ? entry.url : (hoveredDropFolder == entry.url ? nil : hoveredDropFolder)
+                    }
+                )
+            ) { providers in
+                hoveredDropFolder = nil
+                model.acceptDrop(providers, pane: pane, into: targetURL)
+                return true
+            }
+        } else {
+            baseCard
         }
     }
 

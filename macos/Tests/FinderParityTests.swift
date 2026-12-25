@@ -531,4 +531,35 @@ final class FinderParityTests: XCTestCase {
         )
         XCTAssertEqual(BottomDrawerModule.allCases.map(\.rawValue), ["terminal", "dropStack", "activityLog"])
     }
+
+    @MainActor
+    func testReloadAffectedMatchesSymlinkedAndNormalizedPathsAcrossWindows() async throws {
+        let fm = FileManager.default
+        let dir = fm.temporaryDirectory.appendingPathComponent("xfinder-sync-win-\(UUID().uuidString)", isDirectory: true)
+        try fm.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: dir) }
+
+        let fileA = dir.appendingPathComponent("alpha.txt")
+        try Data("hello".utf8).write(to: fileA)
+
+        // Two independent WorkspaceModels (simulating two windows viewing the same folder)
+        let win1 = WorkspaceModel()
+        let win2 = WorkspaceModel()
+        win1.current.navigate(dir)
+        win2.current.navigate(dir)
+        try await Task.sleep(nanoseconds: 150_000_000)
+        XCTAssertEqual(win2.current.visible.map(\.name), ["alpha.txt"])
+
+        // Rename in window 1 via FileService + reloadAffected on window 2
+        let renamed = try FileService.rename(fileA, to: "beta.txt")
+        win2.reloadAffected([renamed.deletingLastPathComponent()])
+        try await Task.sleep(nanoseconds: 150_000_000)
+        XCTAssertEqual(win2.current.visible.map(\.name), ["beta.txt"])
+
+        // Add file + reloadAffected
+        _ = try FileService.createFile(in: dir)
+        win2.reloadAffected([dir])
+        try await Task.sleep(nanoseconds: 150_000_000)
+        XCTAssertEqual(win2.current.visible.count, 2)
+    }
 }

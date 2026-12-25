@@ -1714,12 +1714,12 @@ final class WorkspaceModel: ObservableObject {
     }
 
     func reloadAffected(_ folders: [URL]) {
-        let paths = Set(folders.map(\.path))
+        let paths = Set(folders.map { $0.resolvingSymlinksInPath().standardizedFileURL.path })
         for pane in panes {
             if let tag = pane.activeTag {
                 openTag(tag, in: pane)
-            } else if paths.contains(pane.url.path) {
-                pane.reload()
+            } else if paths.contains(pane.url.resolvingSymlinksInPath().standardizedFileURL.path) {
+                pane.reload(showSpinner: false)
                 if pane.searchHits != nil && !pane.filter.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                     pane.search()
                 }

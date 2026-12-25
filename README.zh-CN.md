@@ -7,7 +7,7 @@
 [![macOS 13+](https://img.shields.io/badge/macOS-13%2B-000000?logo=apple&logoColor=white)](https://github.com/plutolujh/xfinder/releases)
 [![Swift 5.9](https://img.shields.io/badge/Swift-5.9-F05138?logo=swift&logoColor=white)](https://swift.org)
 [![安装包 ~3.1 MB](https://img.shields.io/badge/安装包-~3.1%20MB-2EA043)](https://github.com/plutolujh/xfinder/releases/latest)
-[![单元测试 89/89](https://img.shields.io/badge/Tests-89%20通过-2EA043)](macos/Tests)
+[![单元测试 96/96](https://img.shields.io/badge/Tests-96%20通过-2EA043)](macos/Tests)
 [![最新版本](https://img.shields.io/github/v/release/plutolujh/xfinder?color=0969DA)](https://github.com/plutolujh/xfinder/releases/latest)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 
@@ -124,7 +124,7 @@
 - **SwiftUI + AppKit 混合架构**：SwiftUI 负责 `NavigationSplitView`、多栏布局、设置中心、浮层与检查器；AppKit `NSOutlineView` 负责虚拟化列表、60fps 滚动缩放与跨应用拖拽。
 - **极简依赖与极致瘦身**：核心基于苹果系统原生框架（`SwiftUI`、`AppKit`、`QuickLookThumbnailing`、`QuickLookUI`、`PDFKit`、`AVKit`、`ImageIO`、`CryptoKit`、`UniformTypeIdentifiers`、`SQLite3`），仅引入 MIT 协议的 [`SwiftTerm`](https://github.com/migueldeicaza/SwiftTerm) 驱动完整终端；Release 启用 `-dead_strip` + `strip -x`，整包仅 ~7.3 MB（压缩包 ~3.1 MB）。
 - **结构化并发**：目录读取、文件夹大小统计、Spotlight 搜索、Git 状态与三阶段查重全部在后台异步执行，切换目录自动取消任务，零阻塞主线程。
-- **完整单元测试覆盖**：**12 个测试套件共 89 个 XCTest 单元测试**，覆盖文件传输、撤销重做、批量重命名、路径栏布局、Finder 对齐、标签同步、APFS 空间分析、配置备份、自动更新解析、终端路径转义、归档防穿越、查重引擎与双语本地化。
+- **完整单元测试覆盖**：**13 个测试套件共 96 个 XCTest 单元测试**，覆盖文件传输、撤销重做、批量重命名、路径栏布局、Finder 对齐、标签同步、APFS 空间分析、配置备份、自动更新解析、终端路径转义、归档防穿越、查重引擎与双语本地化。
 
 ---
 

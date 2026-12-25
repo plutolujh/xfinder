@@ -7,7 +7,7 @@
 [![macOS 13+](https://img.shields.io/badge/macOS-13%2B-000000?logo=apple&logoColor=white)](https://github.com/plutolujh/xfinder/releases)
 [![Swift 5.9](https://img.shields.io/badge/Swift-5.9-F05138?logo=swift&logoColor=white)](https://swift.org)
 [![Download ~3.1 MB](https://img.shields.io/badge/Download-~3.1%20MB-2EA043)](https://github.com/plutolujh/xfinder/releases/latest)
-[![Tests 89/89](https://img.shields.io/badge/Tests-89%20passing-2EA043)](macos/Tests)
+[![Tests 96/96](https://img.shields.io/badge/Tests-96%20passing-2EA043)](macos/Tests)
 [![Latest Release](https://img.shields.io/github/v/release/plutolujh/xfinder?color=0969DA)](https://github.com/plutolujh/xfinder/releases/latest)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 
@@ -124,7 +124,7 @@
 - **Native SwiftUI + AppKit Hybrid**: SwiftUI drives declarative workspace chrome, `NavigationSplitView`, Settings, sheets, and inspector previews; AppKit `NSOutlineView` powers virtualized 60fps list browsing and native drag-and-drop.
 - **Minimal Dependency Footprint**: Built on Apple system frameworks (`SwiftUI`, `AppKit`, `QuickLookThumbnailing`, `QuickLookUI`, `PDFKit`, `AVKit`, `ImageIO`, `CryptoKit`, `UniformTypeIdentifiers`, `SQLite3`) plus MIT-licensed [`SwiftTerm`](https://github.com/migueldeicaza/SwiftTerm) for full VT100/xterm-256 terminal emulation, dead-stripped & symbol-stripped down to a ~7.3 MB app bundle (~3.1 MB zipped).
 - **Responsive Concurrency**: Directory enumeration, folder size calculation, Spotlight queries, Git status, and 3-stage duplicate hashing run off the main actor with structured task cancellation.
-- **Verified Engineering**: **89 XCTest unit tests across 12 test suites** covering file transfers, undo/redo, batch rename, path-bar layout, Finder parity, Finder tags sync, APFS disk usage accuracy, preferences JSON backup, auto-updater decoding, terminal quoting, archive safety, duplicate scanning, and localization.
+- **Verified Engineering**: **96 XCTest unit tests across 13 test suites** covering file transfers, undo/redo, batch rename, path-bar layout, Finder parity, Finder tags sync, APFS disk usage accuracy, preferences JSON backup, auto-updater decoding, terminal quoting, archive safety, duplicate scanning, and localization.
 
 ---
 
