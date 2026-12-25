@@ -67,6 +67,7 @@ struct WindowToolbar: NSViewRepresentable {
 
     final class Host: NSView {
         private weak var model: WorkspaceModel?
+        private var titleVisibilityObservation: NSKeyValueObservation?
 
         init(model: WorkspaceModel) {
             self.model = model
@@ -75,26 +76,60 @@ struct WindowToolbar: NSViewRepresentable {
 
         required init?(coder: NSCoder) { nil }
 
+        deinit {
+            titleVisibilityObservation?.invalidate()
+        }
+
         override func viewDidMoveToWindow() {
             super.viewDidMoveToWindow()
+            titleVisibilityObservation?.invalidate()
+            titleVisibilityObservation = nil
             guard let window else { return }
             XFinderAppDelegate.registerWorkspaceWindow(window)
             WindowToolbar.installTitlebarDoubleClickMonitorIfNeeded()
             window.titleVisibility = .hidden
             window.toolbarStyle = .unified
-            window.toolbar?.allowsUserCustomization = true
-            window.toolbar?.autosavesConfiguration = true
             AppPreferences.shared.applyWindowTheme(to: window)
-            update()
+
+            // On macOS 15 (Sequoia), NavigationSplitView resets titleVisibility to .visible
+            // during its async toolbar setup pass. Keep it hidden and ensure Back/Forward
+            // stays pinned to the leading navigational slot of the detail toolbar.
+            titleVisibilityObservation = window.observe(\.titleVisibility, options: [.new]) { [weak self] win, _ in
+                Task { @MainActor [weak self, weak win] in
+                    guard let self, let win else { return }
+                    self.enforceToolbarLayout(on: win)
+                }
+            }
+
+            enforceToolbarLayout(on: window)
+            DispatchQueue.main.async { [weak self, weak window] in
+                guard let self, let window else { return }
+                self.enforceToolbarLayout(on: window)
+            }
         }
 
         func update() {
-            guard let model, let window else { return }
-            if window.titleVisibility != .hidden { window.titleVisibility = .hidden }
-            if let toolbar = window.toolbar {
-                if !toolbar.allowsUserCustomization { toolbar.allowsUserCustomization = true }
-                if !toolbar.autosavesConfiguration { toolbar.autosavesConfiguration = true }
-                if toolbar.isVisible != model.showToolbar { toolbar.isVisible = model.showToolbar }
+            guard let window else { return }
+            enforceToolbarLayout(on: window)
+        }
+
+        private func enforceToolbarLayout(on window: NSWindow) {
+            if window.titleVisibility != .hidden {
+                window.titleVisibility = .hidden
+            }
+            guard let toolbar = window.toolbar else { return }
+            if !toolbar.allowsUserCustomization { toolbar.allowsUserCustomization = true }
+            if !toolbar.autosavesConfiguration { toolbar.autosavesConfiguration = true }
+            if let model, toolbar.isVisible != model.showToolbar {
+                toolbar.isVisible = model.showToolbar
+            }
+            for item in toolbar.items {
+                let raw = item.itemIdentifier.rawValue
+                if raw == "navigation" || raw.hasSuffix(".navigation") || raw.hasSuffix(":navigation") {
+                    if !item.isNavigational {
+                        item.isNavigational = true
+                    }
+                }
             }
         }
     }

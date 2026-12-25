@@ -318,6 +318,7 @@ struct WorkspaceView: View {
                 .help((model.showInspector ? L("隐藏检查器") : L("显示检查器")) + " (⌘I)")
             }
         }
+        .modifier(HideToolbarTitleModifier())
         .background {
             QuickLookPreviewHost(item: $model.previewItem, items: model.previewURLs)
                 .frame(width: 0, height: 0)
@@ -559,6 +560,16 @@ struct WorkspaceView: View {
             return event
         }
         return nil
+    }
+}
+
+private struct HideToolbarTitleModifier: ViewModifier {
+    func body(content: Content) -> some View {
+        if #available(macOS 15.0, *) {
+            content.toolbar(removing: .title)
+        } else {
+            content
+        }
     }
 }
 
