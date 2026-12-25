@@ -125,10 +125,24 @@
 ## 安装与构建
 
 ### 直接下载预编译版本
-1. 前往 **[GitHub Releases](https://github.com/plutolujh/xfinder/releases/latest)** 下载最新的 `xfinder-*-macos-arm64.zip`。
-2. 解压并将 `xfinder.app` 拖入「应用程序」目录即可使用。
-3. 首次打开时（本地自签名），如系统提示确认，请按住 Control 点击应用并选择「打开」。
-4. 后续新版本可直接在 **设置 (`⌘,`) → 通用 → 一键更新并重启** 中自动完成升级。
+1. 前往 **[GitHub Releases](https://github.com/plutolujh/xfinder/releases/latest)** 下载最新的 `xfinder-*-macos-arm64.zip`（适用于 Apple Silicon M1–M5 芯片，macOS 13+）。
+2. 双击解压，并将 `xfinder.app` 拖入 **「应用程序」（`/Applications`）** 文件夹。
+3. 后续新版本可直接在 **设置 (`⌘,`) → 通用 → 一键更新并重启** 中自动完成升级。
+
+#### 首次打开与安装常见问题
+
+- **提示「“xfinder”已损坏，无法打开」或「无法验证开发者」**
+  由于开源预编译包目前采用**本地自签名**（未经付费 Apple Developer ID 公证），从浏览器或微信等工具下载后，macOS Gatekeeper 会自动附加 `com.apple.quarantine` 隔离属性。任选以下一种方式解除一次即可：
+  - **终端命令（最稳推荐，兼容所有 macOS 版本）**：
+    ```bash
+    xattr -cr /Applications/xfinder.app
+    ```
+    执行完成后正常双击打开即可。
+  - **系统设置图形界面**：先双击一次 `xfinder.app`（关闭拦截提示），然后打开 **系统设置 → 隐私与安全性**，滑到页面最底部，找到 `xfinder` 点击 **「仍要打开」**。
+- **无法显示 Finder 全部标签（All Tags）或无法访问受保护目录**
+  打开 **设置 (`⌘,`) → 系统与备份 → 完全磁盘访问权限 → 前往系统设置…**，勾选启用 `xfinder`。*（提示：自签名版本每次在线升级后签名哈希会变化，升级后将「完全磁盘访问权限」里的 `xfinder` 开关**关闭再重新打开一次**即可恢复。）*
+- **Intel 芯片 Mac（`x86_64`）用户**
+  目前 Release 预编译包为 Apple Silicon（`arm64`）版本，Intel Mac 可按下方「从源码构建」步骤本地编译使用。
 
 ### 从源码构建
 

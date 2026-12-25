@@ -125,10 +125,24 @@ Read online (中文): **[book/README.md](book/README.md)**
 ## Installation & Build
 
 ### Download Prebuilt App
-1. Download the latest `xfinder-*-macos-arm64.zip` from **[GitHub Releases](https://github.com/plutolujh/xfinder/releases/latest)**.
-2. Unzip and move `xfinder.app` to `/Applications` (or keep it anywhere).
-3. On first launch (ad-hoc signed), Control-click `xfinder.app` → **Open** if macOS prompts.
-4. Future updates can be installed in one click via **Settings (`⌘,`) → General → Update & Restart**.
+1. Download the latest `xfinder-*-macos-arm64.zip` from **[GitHub Releases](https://github.com/plutolujh/xfinder/releases/latest)** (Apple Silicon M1–M5, macOS 13+).
+2. Unzip and drag `xfinder.app` into `/Applications`.
+3. Future updates can be installed in one click via **Settings (`⌘,`) → General → Update & Restart**.
+
+#### First-Launch & Installation Troubleshooting
+
+- **"xfinder is damaged and can't be opened" or "Apple could not verify xfinder"**
+  Because prebuilt releases are currently **ad-hoc signed** (not notarized with a paid Apple Developer ID), macOS Gatekeeper attaches a `com.apple.quarantine` flag to downloads from browsers or messengers. Fix it once with either option:
+  - **Terminal (recommended, works on all macOS versions including macOS 15+ / 26+)**:
+    ```bash
+    xattr -cr /Applications/xfinder.app
+    ```
+    Then open `xfinder.app` normally.
+  - **System Settings**: Double-click `xfinder.app` once (dismiss the warning), then open **System Settings → Privacy & Security**, scroll to the bottom, and click **Open Anyway** next to `xfinder`.
+- **Full Finder Tags ("All Tags") not showing / Protected folders inaccessible**
+  Open **Settings (`⌘,`) → System → Full Disk Access → Open Settings…** and enable `xfinder`. *(Note: after upgrading to a new ad-hoc signed build, toggle `xfinder` OFF and back ON in Full Disk Access to refresh macOS TCC permissions.)*
+- **Using an Intel Mac (`x86_64`)?**
+  Prebuilt zips target Apple Silicon (`arm64`). On Intel Macs, build natively from source using the steps below.
 
 ### Build from Source
 
