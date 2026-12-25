@@ -89,7 +89,7 @@
 | Category | Shortcuts | Action |
 |---|---|---|
 | **Navigation** | `⌘K` / `⇧⌘O` · `⌘L` / `⇧⌘G` | Quick Open · Edit Path / Go to Folder |
-| | `⌘↑` · `⌘[` / `⌘]` · `→` / `←` | Enclosing Folder · Back / Forward · Expand / Collapse Folder |
+| | `⌘↓` / `⌘O` · `⌘↑` · `⌘[` / `⌘]` · `→` / `←` | Enter Folder / Open · Enclosing Folder · Back / Forward · Expand / Collapse |
 | | `⇧⌘H` · `⇧⌘D` · `⇧⌘A` · `⌥⌘L` | Go to Home · Desktop · Applications · Downloads |
 | **Files** | `Space` · `Return` / `F2` | Quick Look · Rename (Batch Rename on multi-select) |
 | | `⌘C` / `⌘V` / `⌥⌘V` · `⌘D` | Copy / Paste / Move Item Here · Duplicate |

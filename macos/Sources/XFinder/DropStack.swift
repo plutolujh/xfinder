@@ -242,3 +242,186 @@ private final class DropStackCollector: @unchecked Sendable {
         return values
     }
 }
+
+/// Full-area Drop Stack view for the Bottom Drawer so users can drop files anywhere in the drawer.
+@MainActor
+struct DropStackDrawerView: View {
+    @ObservedObject var store: DropStackStore
+    @ObservedObject private var prefs = AppPreferences.shared
+    @EnvironmentObject private var model: WorkspaceModel
+    @State private var isDropTargeted = false
+
+    private let acceptedTypes: [UTType] = [
+        .fileURL,
+        WorkspaceModel.fileDrag,
+        WorkspaceModel.directoryProxy,
+    ]
+
+    var body: some View {
+        VStack(spacing: 0) {
+            HStack(spacing: 8) {
+                Label(
+                    L("已暂存 \(store.items.count) 项", "\(store.items.count) staged item(s)"),
+                    systemImage: "tray.and.arrow.down.fill"
+                )
+                .font(.caption.weight(.medium))
+                .foregroundStyle(.secondary)
+
+                Spacer(minLength: 0)
+
+                HStack(spacing: 6) {
+                    Button(L("复制到当前栏", "Copy Here")) {
+                        model.transfer(op: .copy, sources: store.items, dest: model.current.url)
+                    }
+                    .disabled(store.items.isEmpty)
+
+                    Button(L("移动到当前栏", "Move Here")) {
+                        model.transfer(op: .move, sources: store.items, dest: model.current.url)
+                    }
+                    .disabled(store.items.isEmpty)
+
+                    Button(L("压缩", "Compress")) {
+                        model.compressURLs(store.items, in: model.current.url)
+                    }
+                    .disabled(store.items.isEmpty)
+
+                    Button(L("清空", "Clear")) {
+                        store.clear()
+                    }
+                    .disabled(store.items.isEmpty)
+                }
+                .controlSize(.small)
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 6)
+
+            ZStack {
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .fill(isDropTargeted ? Color.accentColor.opacity(0.10) : Color.primary.opacity(0.025))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 8, style: .continuous)
+                            .strokeBorder(
+                                isDropTargeted ? Color.accentColor : Color(nsColor: .separatorColor).opacity(0.65),
+                                style: StrokeStyle(lineWidth: isDropTargeted ? 2 : 1, dash: [6, 4])
+                            )
+                    )
+
+                if store.items.isEmpty {
+                    VStack(spacing: 6) {
+                        Image(systemName: "tray.and.arrow.down")
+                            .font(.system(size: 26, weight: .light))
+                            .foregroundStyle(isDropTargeted ? Color.accentColor : Color.secondary)
+                        Text(L("将文件或文件夹拖放到此处任意区域暂存", "Drop files or folders anywhere here to stage"))
+                            .font(.system(size: 12.5, weight: .medium))
+                            .foregroundStyle(isDropTargeted ? Color.accentColor : Color.secondary)
+                        Text(L("支持跨目录收集后一键复制、移动或打包压缩", "Collect items across folders, then copy, move, or archive together"))
+                            .font(.caption)
+                            .foregroundStyle(.tertiary)
+                    }
+                    .padding(12)
+                } else {
+                    ScrollView {
+                        LazyVGrid(
+                            columns: [GridItem(.adaptive(minimum: 180, maximum: 260), spacing: 8)],
+                            alignment: .leading,
+                            spacing: 8
+                        ) {
+                            ForEach(store.items, id: \.self) { url in
+                                HStack(spacing: 7) {
+                                    Image(nsImage: FileIconCache.pathIcon(for: url.path))
+                                        .resizable()
+                                        .frame(width: 20, height: 20)
+                                    VStack(alignment: .leading, spacing: 1) {
+                                        Text(url.lastPathComponent)
+                                            .font(.system(size: 12, weight: .medium))
+                                            .lineLimit(1)
+                                            .truncationMode(.middle)
+                                        Text(url.deletingLastPathComponent().lastPathComponent)
+                                            .font(.system(size: 10))
+                                            .foregroundStyle(.secondary)
+                                            .lineLimit(1)
+                                            .truncationMode(.middle)
+                                    }
+                                    Spacer(minLength: 0)
+                                    Button {
+                                        store.remove(url)
+                                    } label: {
+                                        Image(systemName: "xmark.circle.fill")
+                                            .font(.system(size: 12))
+                                            .foregroundStyle(.secondary)
+                                    }
+                                    .buttonStyle(.plain)
+                                    .help(L("从暂存篮移除", "Remove from Drop Stack"))
+                                }
+                                .padding(.horizontal, 8)
+                                .padding(.vertical, 6)
+                                .background(
+                                    (prefs.resolvedBarColor ?? Color(nsColor: .controlBackgroundColor)),
+                                    in: RoundedRectangle(cornerRadius: 7, style: .continuous)
+                                )
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: 7, style: .continuous)
+                                        .strokeBorder(Color(nsColor: .separatorColor).opacity(0.55), lineWidth: 0.75)
+                                )
+                                .help(url.path)
+                                .onDrag { model.dragProvider(for: [url]) }
+                            }
+                        }
+                        .padding(10)
+                    }
+                }
+            }
+            .padding(.horizontal, 10)
+            .padding(.bottom, 10)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .contentShape(Rectangle())
+        .onDrop(of: acceptedTypes, isTargeted: $isDropTargeted) { providers in
+            acceptDrop(providers)
+        }
+    }
+
+    private func acceptDrop(_ providers: [NSItemProvider]) -> Bool {
+        let valid = providers.filter { provider in
+            acceptedTypes.contains { provider.hasItemConformingToTypeIdentifier($0.identifier) }
+        }
+        guard !valid.isEmpty else { return false }
+
+        let group = DispatchGroup()
+        let collected = DropStackCollector()
+
+        for provider in valid {
+            if provider.hasItemConformingToTypeIdentifier(WorkspaceModel.fileDrag.identifier) {
+                group.enter()
+                provider.loadDataRepresentation(forTypeIdentifier: WorkspaceModel.fileDrag.identifier) { data, _ in
+                    defer { group.leave() }
+                    guard let data, let urls = try? JSONDecoder().decode([URL].self, from: data) else { return }
+                    collected.append(urls)
+                }
+            } else if provider.hasItemConformingToTypeIdentifier(WorkspaceModel.directoryProxy.identifier) {
+                group.enter()
+                provider.loadDataRepresentation(forTypeIdentifier: WorkspaceModel.directoryProxy.identifier) { data, _ in
+                    defer { group.leave() }
+                    guard let data, let urls = try? JSONDecoder().decode([URL].self, from: data) else { return }
+                    collected.append(urls)
+                }
+            } else if provider.hasItemConformingToTypeIdentifier(UTType.fileURL.identifier) {
+                group.enter()
+                provider.loadDataRepresentation(forTypeIdentifier: UTType.fileURL.identifier) { data, _ in
+                    defer { group.leave() }
+                    guard let data, let url = URL(dataRepresentation: data, relativeTo: nil), url.isFileURL else { return }
+                    collected.append([url])
+                }
+            }
+        }
+
+        group.notify(queue: .main) {
+            let urls = collected.urls
+            if !urls.isEmpty {
+                store.add(urls)
+            }
+        }
+        return true
+    }
+}

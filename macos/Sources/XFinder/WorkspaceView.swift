@@ -8,6 +8,12 @@ struct WorkspaceView: View {
     @ObservedObject private var prefs = AppPreferences.shared
     @State private var about = false
     @State private var columnVisibility: NavigationSplitViewVisibility = .all
+    @State private var drawerMaximized = false
+    @AppStorage("xfinder.bottomDrawerHeight") private var drawerHeight: Double = 220
+    @State private var savedDrawerHeight: Double = 220
+    @State private var dragStartDrawerHeight: Double? = nil
+    @State private var workspaceAreaHeight: Double = 640
+    @State private var isHoveringResizeHandle = false
 
     var body: some View {
         NavigationSplitView(columnVisibility: $columnVisibility) {
@@ -15,19 +21,85 @@ struct WorkspaceView: View {
                 .navigationSplitViewColumnWidth(min: 160, ideal: 240, max: 380)
         } detail: {
             VStack(spacing: 0) {
-                VSplitView {
-                    HSplitView {
-                        directoryPanes
-                        if model.showInspector {
-                            InspectorView(pane: model.current)
-                                .frame(minWidth: 180, idealWidth: 235, maxWidth: 360, maxHeight: .infinity)
+                let maxAllowed = max(160.0, workspaceAreaHeight - 160.0)
+                let clampedHeight = min(max(130.0, drawerHeight), maxAllowed)
+                let isFullDrawer = model.showBottomDrawer && drawerMaximized
+
+                VStack(spacing: 0) {
+                    if !isFullDrawer {
+                        HSplitView {
+                            directoryPanes
+                            if model.showInspector {
+                                InspectorView(pane: model.current)
+                                    .frame(minWidth: 180, idealWidth: 235, maxWidth: 360, maxHeight: .infinity)
+                            }
                         }
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
                     }
-                    .frame(minHeight: 180, maxHeight: .infinity)
 
                     if model.showBottomDrawer {
-                        BottomDrawerView(terminalStore: model.terminalStore)
-                            .frame(minHeight: 130, idealHeight: 220, maxHeight: .infinity)
+                        if !drawerMaximized {
+                            Rectangle()
+                                .fill(Color.clear)
+                                .frame(height: 5)
+                                .contentShape(Rectangle())
+                                .onHover { hovering in
+                                    if hovering, !isHoveringResizeHandle {
+                                        isHoveringResizeHandle = true
+                                        NSCursor.resizeUpDown.push()
+                                    } else if !hovering, isHoveringResizeHandle {
+                                        isHoveringResizeHandle = false
+                                        NSCursor.pop()
+                                    }
+                                }
+                                .onDisappear {
+                                    if isHoveringResizeHandle {
+                                        isHoveringResizeHandle = false
+                                        NSCursor.pop()
+                                    }
+                                }
+                                .gesture(
+                                    DragGesture(minimumDistance: 1, coordinateSpace: .global)
+                                        .onChanged { value in
+                                            if dragStartDrawerHeight == nil {
+                                                dragStartDrawerHeight = clampedHeight
+                                            }
+                                            let base = dragStartDrawerHeight ?? clampedHeight
+                                            let next = base - Double(value.translation.height)
+                                            drawerHeight = min(max(130.0, next), maxAllowed)
+                                        }
+                                        .onEnded { _ in
+                                            dragStartDrawerHeight = nil
+                                        }
+                                )
+                        }
+
+                        BottomDrawerView(
+                            activePane: model.current,
+                            terminalStore: model.terminalStore,
+                            isMaximized: $drawerMaximized
+                        )
+                        .frame(height: drawerMaximized ? nil : CGFloat(clampedHeight))
+                        .frame(maxWidth: .infinity, maxHeight: drawerMaximized ? .infinity : nil)
+                    }
+                }
+                .background(
+                    GeometryReader { geo in
+                        Color.clear
+                            .onAppear { workspaceAreaHeight = Double(geo.size.height) }
+                            .onChange(of: geo.size.height) { workspaceAreaHeight = Double($0) }
+                    }
+                )
+                .onChange(of: drawerMaximized) { maximized in
+                    if maximized {
+                        savedDrawerHeight = drawerHeight
+                    } else {
+                        drawerHeight = savedDrawerHeight
+                    }
+                }
+                .onChange(of: model.showBottomDrawer) { shown in
+                    if !shown, drawerMaximized {
+                        drawerMaximized = false
                     }
                 }
                 if let transfer = model.transferLabel {
@@ -58,6 +130,9 @@ struct WorkspaceView: View {
         }
         .onAppear {
             columnVisibility = model.showSidebar ? .all : .detailOnly
+        }
+        .onDisappear {
+            model.terminalStore.terminateAll()
         }
         .onChange(of: model.showSidebar) { show in
             let desired: NavigationSplitViewVisibility = show ? .all : .detailOnly

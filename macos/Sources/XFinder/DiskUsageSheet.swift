@@ -23,19 +23,68 @@ struct DiskUsageRequest: Identifiable {
 }
 
 enum DiskUsageScanner {
+    /// Virtual or duplicate-mount root paths to skip when scanning `/` so macOS APFS
+    /// firmlinks (`/System/Volumes/Data`), mounted external drives (`/Volumes`), and `/dev`
+    /// are never double-counted or mixed into the internal disk total.
+    private static let skippedRootSubpaths: Set<String> = [
+        "/.nofollow",
+        "/.vol",
+        "/.file",
+        "/System/Volumes",
+        "/Volumes",
+        "/dev",
+        "/net",
+        "/home",
+    ]
+
+    static func shouldSkipPath(_ path: String, scanRootPath: String) -> Bool {
+        if path == "/dev" || path.hasPrefix("/dev/") { return true }
+        if scanRootPath == "/" && skippedRootSubpaths.contains(path) {
+            return true
+        }
+        // Always skip /System/Volumes/Data when scanning /System so firmlinked user/app data isn't counted under /System
+        if path == "/System/Volumes" && (scanRootPath == "/" || scanRootPath == "/System") {
+            return true
+        }
+        return false
+    }
+
+    static func effectiveDiskBytes(allocated: Int64?, logical: Int64) -> Int64 {
+        let safeLogical = max(0, logical)
+        guard let allocated else { return safeLogical }
+        // Using min(allocated, logical):
+        // - Dataless iCloud / FileProvider files (allocated == 0) count as 0 bytes on disk
+        // - Sparse files (Docker.raw, VM images) & APFS-compressed files count only real allocated blocks
+        // - Small local files keep exact byte counts without 4 KB block padding inflation
+        return min(max(0, allocated), safeLogical)
+    }
+
     static func scan(root: URL) throws -> DiskUsageReport {
         let fm = FileManager.default
         let resolvedRoot = root.resolvingSymlinksInPath().standardizedFileURL
-        let keys: [URLResourceKey] = [.isDirectoryKey, .isPackageKey, .isSymbolicLinkKey, .totalFileSizeKey, .fileSizeKey]
+        let rootPath = resolvedRoot.path
+        let keys: [URLResourceKey] = [
+            .isDirectoryKey, .isPackageKey, .isSymbolicLinkKey, .isVolumeKey,
+            .totalFileAllocatedSizeKey, .fileAllocatedSizeKey,
+            .totalFileSizeKey, .fileSizeKey,
+            .linkCountKey, .fileResourceIdentifierKey,
+        ]
+        let keySet = Set(keys)
         let children = try fm.contentsOfDirectory(at: resolvedRoot, includingPropertiesForKeys: keys, options: [])
 
+        var seenHardLinks = Set<AnyHashable>()
         var items: [DiskUsageItem] = []
         var totalBytes: Int64 = 0
         var totalItems = 0
 
         for child in children {
             try Task.checkCancellation()
-            let values = try? child.resourceValues(forKeys: Set(keys))
+            let childStd = child.standardizedFileURL
+            if shouldSkipPath(childStd.path, scanRootPath: rootPath) {
+                continue
+            }
+
+            let values = try? child.resourceValues(forKeys: keySet)
             let isSymlink = values?.isSymbolicLink == true
             let isDirectory = (values?.isDirectory == true) && !isSymlink
             let isPackage = values?.isPackage == true
@@ -46,17 +95,22 @@ enum DiskUsageScanner {
                 bytes = 0
                 count = 1
             } else if isDirectory {
-                let metrics = try subtreeMetrics(at: child, fm: fm)
+                let metrics = try subtreeMetrics(
+                    at: child,
+                    scanRootPath: rootPath,
+                    fm: fm,
+                    seenHardLinks: &seenHardLinks
+                )
                 bytes = metrics.bytes
                 count = max(1, metrics.count)
             } else {
-                bytes = Int64(values?.totalFileSize ?? values?.fileSize ?? 0)
+                bytes = fileBytes(from: values, seenHardLinks: &seenHardLinks)
                 count = 1
             }
             totalBytes += bytes
             totalItems += count
             items.append(DiskUsageItem(
-                url: child.standardizedFileURL,
+                url: childStd,
                 name: child.lastPathComponent,
                 isDirectory: isDirectory && !isPackage,
                 bytes: bytes,
@@ -71,8 +125,32 @@ enum DiskUsageScanner {
         return DiskUsageReport(root: resolvedRoot, totalBytes: totalBytes, totalItems: totalItems, items: items)
     }
 
-    private static func subtreeMetrics(at directory: URL, fm: FileManager) throws -> (bytes: Int64, count: Int) {
-        let keys: [URLResourceKey] = [.isRegularFileKey, .isSymbolicLinkKey, .totalFileSizeKey, .fileSizeKey]
+    private static func fileBytes(from values: URLResourceValues?, seenHardLinks: inout Set<AnyHashable>) -> Int64 {
+        guard let values else { return 0 }
+        if (values.linkCount ?? 1) > 1, let fileID = values.fileResourceIdentifier as? NSObject {
+            let key = AnyHashable(fileID)
+            if !seenHardLinks.insert(key).inserted {
+                return 0
+            }
+        }
+        let allocated = (values.totalFileAllocatedSize ?? values.fileAllocatedSize).map(Int64.init)
+        let logical = Int64(values.totalFileSize ?? values.fileSize ?? 0)
+        return effectiveDiskBytes(allocated: allocated, logical: logical)
+    }
+
+    private static func subtreeMetrics(
+        at directory: URL,
+        scanRootPath: String,
+        fm: FileManager,
+        seenHardLinks: inout Set<AnyHashable>
+    ) throws -> (bytes: Int64, count: Int) {
+        let keys: [URLResourceKey] = [
+            .isRegularFileKey, .isSymbolicLinkKey, .isVolumeKey,
+            .totalFileAllocatedSizeKey, .fileAllocatedSizeKey,
+            .totalFileSizeKey, .fileSizeKey,
+            .linkCountKey, .fileResourceIdentifierKey,
+        ]
+        let keySet = Set(keys)
         guard let enumerator = fm.enumerator(at: directory, includingPropertiesForKeys: keys, options: []) else {
             return (0, 0)
         }
@@ -80,14 +158,19 @@ enum DiskUsageScanner {
         var count = 0
         while let next = enumerator.nextObject() as? URL {
             if count.isMultiple(of: 256) { try Task.checkCancellation() }
-            count += 1
-            let values = try? next.resourceValues(forKeys: Set(keys))
-            if values?.isSymbolicLink == true {
+            let path = next.path
+            if shouldSkipPath(path, scanRootPath: scanRootPath) {
                 enumerator.skipDescendants()
                 continue
             }
+            let values = try? next.resourceValues(forKeys: keySet)
+            if values?.isSymbolicLink == true || values?.isVolume == true {
+                enumerator.skipDescendants()
+                continue
+            }
+            count += 1
             if values?.isRegularFile == true {
-                bytes += Int64(values?.totalFileSize ?? values?.fileSize ?? 0)
+                bytes += fileBytes(from: values, seenHardLinks: &seenHardLinks)
             }
         }
         return (bytes, count)

@@ -41,6 +41,32 @@ final class Wave2SurpassTests: XCTestCase {
         XCTAssertEqual(report.items[2].bytes, 0)
     }
 
+    func testDiskUsageScannerDeduplicatesHardLinksAndSkipsDuplicateAPFSMounts() throws {
+        let root = try makeTempDir()
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let original = root.appendingPathComponent("original.bin")
+        let hardLink = root.appendingPathComponent("hardlink.bin")
+        try Data(repeating: 0x55, count: 8192).write(to: original)
+        try FileManager.default.linkItem(at: original, to: hardLink)
+
+        let report = try DiskUsageScanner.scan(root: root)
+        XCTAssertEqual(report.totalBytes, 8192, "Hard-linked file should only be counted once")
+
+        // Dataless iCloud file (allocated == 0) & sparse VM image (allocated < logical)
+        XCTAssertEqual(DiskUsageScanner.effectiveDiskBytes(allocated: 0, logical: 2_000_000_000), 0)
+        XCTAssertEqual(DiskUsageScanner.effectiveDiskBytes(allocated: 3_000_000, logical: 64_000_000), 3_000_000)
+        XCTAssertEqual(DiskUsageScanner.effectiveDiskBytes(allocated: 4096, logical: 512), 512)
+
+        // Root scan skips macOS virtual/loopback mounts (/.nofollow, /.vol), APFS duplicate Data mount & external Volumes
+        XCTAssertTrue(DiskUsageScanner.shouldSkipPath("/.nofollow", scanRootPath: "/"))
+        XCTAssertTrue(DiskUsageScanner.shouldSkipPath("/.vol", scanRootPath: "/"))
+        XCTAssertTrue(DiskUsageScanner.shouldSkipPath("/System/Volumes", scanRootPath: "/"))
+        XCTAssertTrue(DiskUsageScanner.shouldSkipPath("/Volumes", scanRootPath: "/"))
+        XCTAssertTrue(DiskUsageScanner.shouldSkipPath("/dev", scanRootPath: "/"))
+        XCTAssertFalse(DiskUsageScanner.shouldSkipPath("/Volumes/ExternalSSD", scanRootPath: "/Volumes/ExternalSSD"))
+    }
+
     func testArchiveBrowserServicePathSafetyAndTarParsing() {
         XCTAssertTrue(ArchiveBrowserService.isSafeArchiveEntryPath("docs/readme.md"))
         XCTAssertTrue(ArchiveBrowserService.isSafeArchiveEntryPath("nested/file with spaces.txt"))

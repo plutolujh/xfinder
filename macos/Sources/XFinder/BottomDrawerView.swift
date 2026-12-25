@@ -117,12 +117,19 @@ final class TerminalSession: Identifiable, ObservableObject, LocalProcessTermina
         currentDirectory = target
         title = target.lastPathComponent.isEmpty ? "/" : target.lastPathComponent
         let escaped = Self.shellSingleQuoted(target.path)
-        terminalView.send(txt: "cd \(escaped)\n")
+        terminalView.send(txt: "cd \(escaped)\r")
     }
 
     func forceChangeDirectory(to url: URL) {
         lastSyncedPath = nil
         changeDirectory(to: url)
+        focus()
+    }
+
+    func clearScreen() {
+        guard isRunning else { return }
+        terminalView.send(txt: "\u{0C}")
+        focus()
     }
 
     func focus() {
@@ -209,14 +216,11 @@ final class TerminalSession: Identifiable, ObservableObject, LocalProcessTermina
                   POSTDISPLAY=""
                   region_highlight=()
                   [[ -z "$BUFFER" || "$CURSOR" -ne "${#BUFFER}" ]] && return
-                  local match
-                  for match in "${(@Oa)history}"; do
-                    if [[ "$match" == "$BUFFER"* && "$match" != "$BUFFER" ]]; then
-                      POSTDISPLAY="${match#$BUFFER}"
-                      region_highlight=("${#BUFFER} $((${#BUFFER} + ${#POSTDISPLAY})) fg=8")
-                      return
-                    fi
-                  done
+                  local match="${history[(r)${(b)BUFFER}*]%%$'\n'*}"
+                  if [[ -n "$match" && "$match" != "$BUFFER" ]]; then
+                    POSTDISPLAY="${match#$BUFFER}"
+                    region_highlight=("${#BUFFER} $((${#BUFFER} + ${#POSTDISPLAY})) fg=8")
+                  fi
                 }
                 _xf_self_insert() { zle .self-insert; _xf_update_suggestion; }
                 _xf_backward_delete() { zle .backward-delete-char; _xf_update_suggestion; }
@@ -430,7 +434,9 @@ struct SwiftTermHostView: NSViewRepresentable {
 @MainActor
 struct BottomDrawerView: View {
     @EnvironmentObject private var model: WorkspaceModel
+    @ObservedObject var activePane: PaneModel
     @ObservedObject var terminalStore: TerminalDrawerStore
+    @Binding var isMaximized: Bool
     @ObservedObject private var prefs = AppPreferences.shared
     @ObservedObject private var activityLog = ActivityLogStore.shared
 
@@ -454,23 +460,28 @@ struct BottomDrawerView: View {
                 workspace.save()
             }
             if model.bottomDrawerModule == .terminal {
-                terminalStore.ensureInitialSession(at: model.current.url)
+                terminalStore.ensureInitialSession(at: activePane.url)
                 terminalStore.activeSession?.focus()
             }
             terminalStore.applyTheme(prefs)
         }
         .onChange(of: model.bottomDrawerModule) { module in
             if module == .terminal {
-                terminalStore.ensureInitialSession(at: model.current.url)
+                terminalStore.ensureInitialSession(at: activePane.url)
                 terminalStore.activeSession?.focus()
             }
         }
         .onChange(of: themeSignature) { _ in
             terminalStore.applyTheme(prefs)
         }
-        .onChange(of: model.current.url) { newURL in
+        .onChange(of: activePane.url) { newURL in
             if model.showBottomDrawer, model.bottomDrawerModule == .terminal, terminalStore.autoFollowActivePane {
                 terminalStore.syncActiveSession(to: newURL, force: false)
+            }
+        }
+        .onChange(of: model.active) { _ in
+            if model.showBottomDrawer, model.bottomDrawerModule == .terminal, terminalStore.autoFollowActivePane {
+                terminalStore.syncActiveSession(to: model.current.url, force: false)
             }
         }
     }
@@ -529,82 +540,131 @@ struct BottomDrawerView: View {
             }
 
             // Right: Terminal & Drawer actions
-            HStack(spacing: 4) {
+            HStack(spacing: 3) {
                 if model.bottomDrawerModule == .terminal {
-                    Button {
-                        terminalStore.addSession(at: model.current.url)
-                    } label: {
-                        Image(systemName: "plus")
-                            .font(.system(size: 11, weight: .semibold))
-                            .frame(width: 22, height: 20)
+                    drawerIconButton(
+                        symbol: "plus",
+                        weight: .semibold,
+                        tooltip: L("新建终端标签页", "New Terminal Tab")
+                    ) {
+                        terminalStore.addSession(at: activePane.url)
                     }
-                    .buttonStyle(.borderless)
-                    .help(L("新建终端标签页", "New Terminal Tab"))
 
-                    Button {
-                        terminalStore.toggleSplit(at: model.current.url)
-                    } label: {
-                        Image(systemName: "rectangle.split.2x1")
-                            .font(.system(size: 11))
-                            .foregroundStyle(terminalStore.splitSessionID != nil ? Color.accentColor : Color.secondary)
-                            .frame(width: 22, height: 20)
+                    drawerIconButton(
+                        symbol: "rectangle.split.2x1",
+                        tint: terminalStore.splitSessionID != nil ? Color.accentColor : Color.secondary,
+                        tooltip: terminalStore.splitSessionID != nil
+                            ? L("取消并排拆分终端", "Unsplit Terminal")
+                            : L("并排拆分终端", "Split Terminal Side by Side")
+                    ) {
+                        terminalStore.toggleSplit(at: activePane.url)
                     }
-                    .buttonStyle(.borderless)
-                    .help(L("并排拆分终端", "Split Terminal Side by Side"))
 
-                    Button {
-                        terminalStore.syncActiveSession(to: model.current.url, force: true)
-                    } label: {
-                        Image(systemName: "arrow.triangle.2.circlepath")
-                            .font(.system(size: 11))
-                            .frame(width: 22, height: 20)
+                    drawerIconButton(
+                        symbol: "eraser",
+                        tint: .secondary,
+                        disabled: terminalStore.activeSession == nil,
+                        tooltip: L("清空当前终端屏幕 (Ctrl+L)", "Clear Active Terminal (Ctrl+L)")
+                    ) {
+                        terminalStore.activeSession?.clearScreen()
                     }
-                    .buttonStyle(.borderless)
-                    .help(L("切换到当前栏目录 (cd)", "Sync Terminal to Active Pane (cd)"))
 
-                    Button {
+                    drawerIconButton(
+                        symbol: "trash",
+                        tint: .secondary,
+                        disabled: terminalStore.activeSession == nil,
+                        tooltip: L("关闭当前终端会话", "Kill Active Terminal Session")
+                    ) {
+                        if let active = terminalStore.activeSession {
+                            terminalStore.closeSession(active.id)
+                            if terminalStore.sessions.isEmpty {
+                                model.showBottomDrawer = false
+                                model.save()
+                            }
+                        }
+                    }
+
+                    Divider().frame(height: 12).padding(.horizontal, 2)
+
+                    drawerIconButton(
+                        symbol: "arrow.triangle.2.circlepath",
+                        tooltip: L("同步目录：立即 cd 到当前激活栏", "Sync Folder: cd to Active Pane")
+                    ) {
+                        terminalStore.syncActiveSession(to: activePane.url, force: true)
+                    }
+
+                    drawerIconButton(
+                        symbol: terminalStore.autoFollowActivePane ? "link.circle.fill" : "link.circle",
+                        size: 11.5,
+                        tint: terminalStore.autoFollowActivePane ? Color.accentColor : Color.secondary,
+                        tooltip: terminalStore.autoFollowActivePane
+                            ? L("自动跟随已开启：切换目录时终端自动 cd", "Auto-Follow ON: Terminal follows active folder")
+                            : L("开启自动跟随：切换目录时终端自动 cd", "Enable Auto-Follow Active Folder")
+                    ) {
                         terminalStore.autoFollowActivePane.toggle()
                         if terminalStore.autoFollowActivePane {
-                            terminalStore.syncActiveSession(to: model.current.url, force: false)
+                            terminalStore.syncActiveSession(to: activePane.url, force: false)
                         }
-                    } label: {
-                        Image(systemName: terminalStore.autoFollowActivePane ? "link.circle.fill" : "link.circle")
-                            .font(.system(size: 11.5))
-                            .foregroundStyle(terminalStore.autoFollowActivePane ? Color.accentColor : Color.secondary)
-                            .frame(width: 22, height: 20)
                     }
-                    .buttonStyle(.borderless)
-                    .help(terminalStore.autoFollowActivePane
-                          ? L("已开启：自动跟随当前栏目录", "Auto-Follow Active Folder: ON")
-                          : L("自动跟随当前栏目录", "Auto-Follow Active Folder: OFF"))
 
-                    Button {
-                        model.openTerminal(at: model.current.url)
-                    } label: {
-                        Image(systemName: "arrow.up.forward.app")
-                            .font(.system(size: 11))
-                            .frame(width: 22, height: 20)
+                    drawerIconButton(
+                        symbol: "arrow.up.forward.app",
+                        tooltip: L("在外部终端中打开 (\(PreferredTerminalApp.current.displayName))", "Open in External Terminal (\(PreferredTerminalApp.current.displayName))")
+                    ) {
+                        model.openTerminal(at: activePane.url)
                     }
-                    .buttonStyle(.borderless)
-                    .help(L("在外部终端打开 (\(PreferredTerminalApp.current.displayName))", "Open in External Terminal (\(PreferredTerminalApp.current.displayName))"))
+
+                    Divider().frame(height: 12).padding(.horizontal, 2)
                 }
 
-                Button {
+                drawerIconButton(
+                    symbol: isMaximized ? "chevron.down" : "chevron.up",
+                    size: 10.5,
+                    weight: .semibold,
+                    tint: .secondary,
+                    tooltip: isMaximized ? L("恢复底部面板高度", "Restore Drawer Height") : L("最大化底部面板", "Maximize Drawer Height")
+                ) {
+                    isMaximized.toggle()
+                }
+
+                drawerIconButton(
+                    symbol: "xmark",
+                    size: 10.5,
+                    weight: .semibold,
+                    tint: .secondary,
+                    tooltip: L("隐藏底部抽屉 (⌃`)", "Hide Bottom Drawer (⌃`)")
+                ) {
+                    isMaximized = false
                     model.showBottomDrawer = false
                     model.save()
-                } label: {
-                    Image(systemName: "xmark")
-                        .font(.system(size: 10.5, weight: .semibold))
-                        .foregroundStyle(.secondary)
-                        .frame(width: 22, height: 20)
                 }
-                .buttonStyle(.borderless)
-                .help(L("隐藏底部抽屉 (⌃`)", "Hide Bottom Drawer (⌃`)"))
             }
         }
         .padding(.horizontal, 10)
         .frame(height: 30)
         .background(prefs.resolvedBarColor ?? Color(nsColor: .windowBackgroundColor))
+    }
+
+    private func drawerIconButton(
+        symbol: String,
+        size: CGFloat = 11,
+        weight: Font.Weight = .regular,
+        tint: SwiftUI.Color = .primary,
+        disabled: Bool = false,
+        tooltip: String,
+        action: @escaping () -> Void
+    ) -> some View {
+        Button(action: action) {
+            Image(systemName: symbol)
+                .font(.system(size: size, weight: weight))
+                .foregroundStyle(tint)
+                .frame(width: 22, height: 20)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.borderless)
+        .disabled(disabled)
+        .help(tooltip)
+        .overlay(NativeTooltipOverlay(text: tooltip).allowsHitTesting(false))
     }
 
     private func terminalTabChip(session: TerminalSession, index: Int) -> some View {
@@ -648,10 +708,7 @@ struct BottomDrawerView: View {
         case .terminal:
             terminalBody
         case .dropStack:
-            VStack(spacing: 0) {
-                DropStackBar(store: model.dropStack)
-                Spacer(minLength: 0)
-            }
+            DropStackDrawerView(store: model.dropStack)
         case .activityLog:
             activityLogBody
         }
@@ -803,6 +860,26 @@ struct BottomDrawerView: View {
                 }
             }
         }
+    }
+}
+
+private struct NativeTooltipOverlay: NSViewRepresentable {
+    let text: String
+
+    func makeNSView(context: Context) -> TooltipPassThroughView {
+        let view = TooltipPassThroughView()
+        view.toolTip = text
+        return view
+    }
+
+    func updateNSView(_ nsView: TooltipPassThroughView, context: Context) {
+        if nsView.toolTip != text {
+            nsView.toolTip = text
+        }
+    }
+
+    final class TooltipPassThroughView: NSView {
+        override func hitTest(_ point: NSPoint) -> NSView? { nil }
     }
 }
 

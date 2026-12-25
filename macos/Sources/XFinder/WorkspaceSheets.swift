@@ -511,6 +511,7 @@ struct ShortcutsSheet: View {
                 items: [
                     ShortcutItem(keys: ["⌘K", "⇧⌘O"], action: L("快速打开", "Quick Open"), note: L("收藏 / 标签 / 命令", "Favorites, Tabs & Commands")),
                     ShortcutItem(keys: ["⌘L", "⇧⌘G"], action: L("编辑路径 / 前往文件夹", "Edit Path / Go to Folder")),
+                    ShortcutItem(keys: ["⌘↓", "⌘O"], action: L("进入选中文件夹 / 打开文件", "Enter Folder / Open Selected")),
                     ShortcutItem(keys: ["⌘↑"], action: L("前往上一级目录", "Enclosing Folder")),
                     ShortcutItem(keys: ["⌘[", "⌘]"], action: L("后退 / 前进", "Back / Forward")),
                     ShortcutItem(keys: ["→", "←"], action: L("展开 / 折叠文件夹", "Expand / Collapse Folder"), note: L("列表视图", "List View")),

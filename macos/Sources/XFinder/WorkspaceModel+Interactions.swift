@@ -331,14 +331,14 @@ extension WorkspaceModel {
 
     func openTerminal(at url: URL) {
         let preferred = PreferredTerminalApp.current
-        if preferred != .terminal,
-           let bundleID = preferred.bundleIdentifier,
+        if let bundleID = preferred.bundleIdentifier,
            let appURL = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID) {
             let config = NSWorkspace.OpenConfiguration()
+            config.activates = true
             NSWorkspace.shared.open([url], withApplicationAt: appURL, configuration: config) { [weak self] _, error in
                 if let error {
                     Task { @MainActor [weak self] in
-                        self?.show("无法打开 \(preferred.displayName)：" + error.localizedDescription)
+                        self?.show(L("无法打开 \(preferred.displayName)：\(error.localizedDescription)", "Could not open \(preferred.displayName): \(error.localizedDescription)"))
                     }
                 }
             }
@@ -347,17 +347,10 @@ extension WorkspaceModel {
 
         let quoted = "'" + url.path.replacingOccurrences(of: "'", with: "'\\''") + "'"
         let cmd = "cd " + quoted
-        let escaped = cmd.replacingOccurrences(of: "\\", with: "\\\\")
-            .replacingOccurrences(of: "\"", with: "\\\"")
-        let source = "tell application \"Terminal\" to do script \"\(escaped)\""
-        var error: NSDictionary?
-        NSAppleScript(source: source)?.executeAndReturnError(&error)
-        if error != nil {
-            cancelCut()
-            NSPasteboard.general.clearContents()
-            NSPasteboard.general.setString(cmd, forType: .string)
-            show("已复制 cd 命令")
-        }
+        cancelCut()
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(cmd, forType: .string)
+        show(L("已复制 cd 命令", "Copied cd command"))
     }
 
     func fileProvider(for entry: FileEntry, in pane: PaneModel) -> NSItemProvider {
