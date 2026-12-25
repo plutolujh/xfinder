@@ -5,6 +5,7 @@ import UniformTypeIdentifiers
 @MainActor
 struct SidebarView: View {
     @EnvironmentObject private var model: WorkspaceModel
+    @ObservedObject private var prefs = AppPreferences.shared
     @State private var editingFavorite: SidebarFavorite?
     @State private var showingGroupPrompt = false
     @State private var groupName = ""
@@ -51,6 +52,13 @@ struct SidebarView: View {
             .padding(.top, 6)
             .padding(.bottom, 12)
         }
+        .background(
+            Group {
+                if let sidebarBg = prefs.resolvedSidebarColor {
+                    sidebarBg.ignoresSafeArea(.container, edges: .top)
+                }
+            }
+        )
         .sheet(item: $editingFavorite) { favorite in
             SidebarFavoriteEditor(favorite: favorite, groups: model.sidebarFavoriteGroups) {
                 model.updateSidebarFavorite($0)

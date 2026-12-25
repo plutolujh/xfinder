@@ -12,6 +12,7 @@ struct ColumnBrowserView: View {
     }
 
     @ObservedObject var pane: PaneModel
+    @ObservedObject private var prefs = AppPreferences.shared
     let index: Int
     @EnvironmentObject private var model: WorkspaceModel
 
@@ -58,7 +59,7 @@ struct ColumnBrowserView: View {
                 if url != nil { horizontalProxy.scrollTo("col-preview", anchor: .trailing) }
             }
         }
-        .background(Color(nsColor: .controlBackgroundColor))
+        .background(prefs.resolvedPaneColor ?? Color(nsColor: .controlBackgroundColor))
         .onAppear { syncFromRootSelection() }
         .onChange(of: pane.url) { _ in
             loadTask?.cancel()

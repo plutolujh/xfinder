@@ -395,4 +395,124 @@ final class FinderParityTests: XCTestCase {
         XCTAssertEqual(narrow.hidden.count + narrow.shown.count, 6)
         XCTAssertEqual(narrow.shown.last?.name, "Sources")
     }
+
+    @MainActor
+    func testAppPreferencesExportImportAndResetRoundTrip() throws {
+        let suiteName = "xfinder.prefs.test.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suiteName)!
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let prefs = AppPreferences(defaults: defaults)
+        prefs.appearanceMode = .dark
+        prefs.theme = .nord
+        prefs.alternatingRows = false
+        prefs.startupLocation = .desktop
+        prefs.playTrashSound = false
+        prefs.autoCheckUpdates = false
+        prefs.defaultView = "column"
+        prefs.defaultCompactRows = true
+        prefs.defaultShowHidden = true
+        prefs.defaultCalculateFolderSizes = true
+        prefs.preferredEditor = .zed
+        prefs.inspectorWordWrap = false
+        prefs.zipIgnoreMacMetadata = false
+
+        let json = try prefs.exportJSON()
+        prefs.resetAll()
+        XCTAssertEqual(prefs.theme, .system)
+        XCTAssertEqual(prefs.appearanceMode, .system)
+        XCTAssertTrue(prefs.alternatingRows)
+        XCTAssertTrue(prefs.playTrashSound)
+
+        try prefs.importJSON(json)
+        XCTAssertEqual(prefs.appearanceMode, .dark)
+        XCTAssertEqual(prefs.theme, .nord)
+        XCTAssertFalse(prefs.alternatingRows)
+        XCTAssertEqual(prefs.startupLocation, .desktop)
+        XCTAssertFalse(prefs.playTrashSound)
+        XCTAssertFalse(prefs.autoCheckUpdates)
+        XCTAssertEqual(prefs.defaultView, "column")
+        XCTAssertTrue(prefs.defaultCompactRows)
+        XCTAssertTrue(prefs.defaultShowHidden)
+        XCTAssertTrue(prefs.defaultCalculateFolderSizes)
+        XCTAssertEqual(prefs.preferredEditor, .zed)
+        XCTAssertFalse(prefs.inspectorWordWrap)
+        XCTAssertFalse(prefs.zipIgnoreMacMetadata)
+    }
+
+    func testGitHubReleaseDecodesAssetsAndSelectsMacZip() throws {
+        let payload = """
+        {
+          "tag_name": "v0.9.0",
+          "html_url": "https://github.com/plutolujh/xfinder/releases/tag/v0.9.0",
+          "body": "Settings window & auto-update",
+          "assets": [
+            {
+              "name": "checksums.txt",
+              "browser_download_url": "https://github.com/plutolujh/xfinder/releases/download/v0.9.0/checksums.txt",
+              "size": 128
+            },
+            {
+              "name": "xfinder-v0.9.0-macos-arm64.zip",
+              "browser_download_url": "https://github.com/plutolujh/xfinder/releases/download/v0.9.0/xfinder-v0.9.0-macos-arm64.zip",
+              "size": 2048000
+            }
+          ]
+        }
+        """
+        let release = try JSONDecoder().decode(GitHubRelease.self, from: Data(payload.utf8))
+        XCTAssertEqual(release.tagName, "v0.9.0")
+        XCTAssertEqual(release.body, "Settings window & auto-update")
+        XCTAssertEqual(release.preferredZipAsset?.name, "xfinder-v0.9.0-macos-arm64.zip")
+        XCTAssertEqual(release.preferredZipAsset?.size, 2048000)
+    }
+
+    @MainActor
+    func testListViewPasteTargetsSelectedSubfolderAndGuardsSelfCopy() throws {
+        let fm = FileManager.default
+        let root = fm.temporaryDirectory.appendingPathComponent("xfinder-paste-dest-\(UUID().uuidString)", isDirectory: true)
+        let sub = root.appendingPathComponent("Subfolder", isDirectory: true)
+        let nestedFile = sub.appendingPathComponent("inside.txt")
+        let topFile = root.appendingPathComponent("copyme.txt")
+        try fm.createDirectory(at: sub, withIntermediateDirectories: true)
+        try Data("nested".utf8).write(to: nestedFile)
+        try Data("top".utf8).write(to: topFile)
+        defer { try? fm.removeItem(at: root) }
+
+        let model = WorkspaceModel()
+        let pane = model.current
+        pane.view = "list"
+        pane.url = root.standardizedFileURL
+        pane.registerNestedEntries(try FileService.list(root))
+
+        // 1. Selected subfolder in List View -> paste goes into subfolder
+        pane.selection = [sub.standardizedFileURL]
+        XCTAssertEqual(
+            model.pasteDestination(in: pane, sources: [topFile]).path,
+            sub.standardizedFileURL.path
+        )
+
+        // 2. Copying the subfolder itself while it stays selected -> falls back to parent (no self-nesting)
+        XCTAssertEqual(
+            model.pasteDestination(in: pane, sources: [sub]).path,
+            root.standardizedFileURL.path
+        )
+
+        // 3. Selecting a file inside an expanded subfolder -> paste goes into that subfolder
+        let nestedEntries = try FileService.list(sub)
+        pane.registerNestedEntries(nestedEntries)
+        pane.selection = [nestedFile.standardizedFileURL]
+        XCTAssertEqual(
+            model.pasteDestination(in: pane, sources: [topFile]).path,
+            sub.standardizedFileURL.path
+        )
+
+        // 4. Non-list view -> stays at pane root
+        pane.view = "icon"
+        pane.selection = [sub.standardizedFileURL]
+        XCTAssertEqual(
+            model.pasteDestination(in: pane, sources: [topFile]).path,
+            root.standardizedFileURL.path
+        )
+    }
 }

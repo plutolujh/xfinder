@@ -4,6 +4,7 @@ import SwiftUI
 @MainActor
 struct StatusBar: View {
     @ObservedObject var pane: PaneModel
+    @ObservedObject private var prefs = AppPreferences.shared
     @EnvironmentObject private var model: WorkspaceModel
     @State private var showGitPopover = false
 
@@ -121,7 +122,7 @@ struct StatusBar: View {
         .lineLimit(1)
         .padding(.horizontal, 10)
         .frame(height: 30)
-        .background(Color(nsColor: .windowBackgroundColor))
+        .background(prefs.resolvedBarColor ?? Color(nsColor: .windowBackgroundColor))
         .overlay(alignment: .top) { Divider() }
     }
 }
@@ -149,6 +150,7 @@ struct PathsSheet: View {
 @MainActor
 struct InspectorView: View {
     @ObservedObject var pane: PaneModel
+    @ObservedObject private var prefs = AppPreferences.shared
     @EnvironmentObject private var model: WorkspaceModel
     @State private var folderMetrics: FolderMetrics?
     @State private var loadingMetrics = false
@@ -317,7 +319,7 @@ struct InspectorView: View {
             .padding(12)
             .frame(maxWidth: .infinity, alignment: .leading)
         }
-        .background(Color(nsColor: .windowBackgroundColor))
+        .background(prefs.resolvedBarColor ?? Color(nsColor: .windowBackgroundColor))
         .task(id: pane.selectedEntries.first?.url) {
             folderMetrics = nil
             loadingMetrics = false
@@ -475,6 +477,7 @@ struct ConflictSheet: View {
 
 @MainActor
 struct ShortcutsSheet: View {
+    var embedded: Bool = false
     @Environment(\.dismiss) private var dismiss
     @State private var query = ""
 
@@ -591,26 +594,14 @@ struct ShortcutsSheet: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            HStack(spacing: 10) {
-                Image(systemName: "keyboard.fill")
-                    .font(.system(size: 16))
-                    .foregroundStyle(Color.accentColor)
-                VStack(alignment: .leading, spacing: 1) {
-                    Text(L("xfinder 快捷键指南", "xfinder Keyboard Shortcuts"))
-                        .font(.headline)
-                    Text(L("与 macOS Finder 操作习惯一致，并内置多栏与效率增强", "Aligned with macOS Finder with multi-pane & power-user enhancements"))
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                }
-                Spacer()
-                HStack(spacing: 5) {
+            if embedded {
+                HStack(spacing: 6) {
                     Image(systemName: "magnifyingglass")
                         .font(.system(size: 11))
                         .foregroundStyle(.secondary)
                     TextField(L("搜索快捷键或功能…", "Filter shortcuts…"), text: $query)
                         .textFieldStyle(.plain)
                         .font(.system(size: 12))
-                        .frame(width: 170)
                     if !query.isEmpty {
                         Button { query = "" } label: {
                             Image(systemName: "xmark.circle.fill")
@@ -621,15 +612,50 @@ struct ShortcutsSheet: View {
                     }
                 }
                 .padding(.horizontal, 8)
-                .padding(.vertical, 5)
+                .padding(.vertical, 6)
                 .background(Color(nsColor: .textBackgroundColor), in: RoundedRectangle(cornerRadius: 7))
                 .overlay(RoundedRectangle(cornerRadius: 7).stroke(Color(nsColor: .separatorColor), lineWidth: 0.75))
+            } else {
+                HStack(spacing: 10) {
+                    Image(systemName: "keyboard.fill")
+                        .font(.system(size: 16))
+                        .foregroundStyle(Color.accentColor)
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(L("xfinder 快捷键指南", "xfinder Keyboard Shortcuts"))
+                            .font(.headline)
+                        Text(L("与 macOS Finder 操作习惯一致，并内置多栏与效率增强", "Aligned with macOS Finder with multi-pane & power-user enhancements"))
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                    Spacer()
+                    HStack(spacing: 5) {
+                        Image(systemName: "magnifyingglass")
+                            .font(.system(size: 11))
+                            .foregroundStyle(.secondary)
+                        TextField(L("搜索快捷键或功能…", "Filter shortcuts…"), text: $query)
+                            .textFieldStyle(.plain)
+                            .font(.system(size: 12))
+                            .frame(width: 170)
+                        if !query.isEmpty {
+                            Button { query = "" } label: {
+                                Image(systemName: "xmark.circle.fill")
+                                    .font(.system(size: 11))
+                                    .foregroundStyle(.secondary)
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 5)
+                    .background(Color(nsColor: .textBackgroundColor), in: RoundedRectangle(cornerRadius: 7))
+                    .overlay(RoundedRectangle(cornerRadius: 7).stroke(Color(nsColor: .separatorColor), lineWidth: 0.75))
 
-                Button(L("完成")) { dismiss() }
-                    .keyboardShortcut(.cancelAction)
+                    Button(L("完成")) { dismiss() }
+                        .keyboardShortcut(.cancelAction)
+                }
+
+                Divider()
             }
-
-            Divider()
 
             if filteredSections.isEmpty {
                 VStack(spacing: 6) {
@@ -646,10 +672,12 @@ struct ShortcutsSheet: View {
             } else {
                 ScrollView {
                     LazyVGrid(
-                        columns: [
-                            GridItem(.flexible(minimum: 320), spacing: 14, alignment: .top),
-                            GridItem(.flexible(minimum: 320), spacing: 14, alignment: .top),
-                        ],
+                        columns: embedded
+                            ? [GridItem(.flexible())]
+                            : [
+                                GridItem(.flexible(minimum: 320), spacing: 14, alignment: .top),
+                                GridItem(.flexible(minimum: 320), spacing: 14, alignment: .top),
+                            ],
                         alignment: .leading,
                         spacing: 14
                     ) {
@@ -718,8 +746,8 @@ struct ShortcutsSheet: View {
             .font(.caption)
             .foregroundStyle(.secondary)
         }
-        .padding(18)
-        .frame(width: 760, height: 590)
+        .padding(embedded ? 16 : 18)
+        .frame(width: embedded ? nil : 760, height: embedded ? nil : 590)
     }
 }
 

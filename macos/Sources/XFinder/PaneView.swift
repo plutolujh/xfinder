@@ -5,6 +5,7 @@ import UniformTypeIdentifiers
 @MainActor
 struct PaneView: View {
     @ObservedObject var pane: PaneModel
+    @ObservedObject private var prefs = AppPreferences.shared
     let index: Int
     @EnvironmentObject private var model: WorkspaceModel
     @Environment(\.controlActiveState) private var controlActiveState
@@ -202,10 +203,17 @@ struct PaneView: View {
             .contentShape(Rectangle())
         }
         .background(
-            ((controlActiveState == .key && model.active == index)
-                ? Color.accentColor.opacity(0.045)
-                : Color(nsColor: .controlBackgroundColor))
-                .contentShape(Rectangle())
+            ZStack {
+                if let themeBg = prefs.resolvedPaneColor {
+                    themeBg
+                } else {
+                    Color(nsColor: .controlBackgroundColor)
+                }
+                if model.paneCount > 1 && controlActiveState == .key && model.active == index {
+                    Color.accentColor.opacity(0.045)
+                }
+            }
+            .contentShape(Rectangle())
         )
         .overlay {
             if dropTarget && hoveredDropFolder == nil {
@@ -286,7 +294,7 @@ struct PaneView: View {
             .help(L("新建标签页") + " (⌘T)")
             .padding(.trailing, 4)
         }
-        .background(Color(nsColor: .windowBackgroundColor))
+        .background(prefs.resolvedBarColor ?? Color(nsColor: .windowBackgroundColor))
         .overlay(alignment: .bottom) { Divider() }
     }
 
@@ -370,6 +378,10 @@ struct PaneView: View {
             onNewFile: {
                 model.focus(pane)
                 model.create(folder: false)
+            },
+            onOpenInEditor: {
+                ensureSelected(entry)
+                model.openInPreferredEditor(pane.selectedEntries.map(\.url))
             },
             onOpenTerminal: {
                 model.openTerminal(at: entry.isDirectory ? entry.url : entry.url.deletingLastPathComponent())
@@ -800,6 +812,7 @@ struct FileRow: View {
     let onCommitRename: () -> Void
     let onCancelRename: () -> Void
     let onNewFile: () -> Void
+    let onOpenInEditor: () -> Void
     let onOpenTerminal: () -> Void
     let onTrash: () -> Void
     let onReveal: () -> Void
@@ -922,6 +935,10 @@ struct FileRow: View {
             Button(L("快速查看"), action: onPreview)
             Button(L("重新命名"), action: onStartRename)
             Button(L("新建文件"), action: onNewFile)
+            Button(
+                L("用 \(AppPreferences.shared.preferredEditor.displayName) 打开", "Open in \(AppPreferences.shared.preferredEditor.displayName)"),
+                action: onOpenInEditor
+            )
             Button(L("在终端中打开"), action: onOpenTerminal)
             Button(L("移到废纸篓"), action: onTrash)
         }

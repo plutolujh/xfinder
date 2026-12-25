@@ -13,6 +13,10 @@ struct XFinderApp: App {
         }
         .commands { XFinderCommands() }
         .defaultSize(width: 1180, height: 720)
+
+        Settings {
+            SettingsView()
+        }
     }
 }
 
@@ -37,7 +41,14 @@ final class XFinderAppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(.regular)
+        AppPreferences.shared.applyAppearance()
         NSApp.activate(ignoringOtherApps: true)
+        if AppPreferences.shared.autoCheckUpdates {
+            Task { @MainActor in
+                try? await Task.sleep(nanoseconds: 2_000_000_000)
+                await UpdateManager.shared.checkForUpdates(silent: true)
+            }
+        }
     }
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
@@ -85,7 +96,7 @@ private struct WorkspaceWindow: View {
 
 @MainActor
 struct XFinderCommands: Commands {
-    private static let fallbackVersion = "0.8.6"
+    private static let fallbackVersion = "0.8.7"
     @FocusedObject private var model: WorkspaceModel?
     @ObservedObject private var localization = AppLocalization.shared
     @AppStorage(PreferredTerminalApp.defaultsKey) private var preferredTerminal = PreferredTerminalApp.terminal.rawValue
@@ -349,29 +360,47 @@ struct XFinderCommands: Commands {
     }
 
     private func checkForUpdates() async {
-        let currentVersion = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? Self.fallbackVersion
-
-        do {
-            let release = try await UpdateChecker.latestRelease()
-            guard UpdateChecker.isNewerVersion(release.tagName, than: currentVersion) else {
-                showUpdateAlert(
-                    title: L("已是最新版本"),
-                    message: L("当前版本：\(currentVersion)\n最新正式版：\(release.tagName)", "Current version: \(currentVersion)\nLatest release: \(release.tagName)")
-                )
-                return
-            }
-
+        await UpdateManager.shared.checkForUpdates(silent: false)
+        switch UpdateManager.shared.state {
+        case .upToDate(let current, let latest):
+            showUpdateAlert(
+                title: L("已是最新版本"),
+                message: L("当前版本：\(current)\n最新正式版：\(latest)", "Current version: \(current)\nLatest release: \(latest)")
+            )
+        case .available(let release, let current):
             let alert = NSAlert()
             alert.messageText = L("发现新版本 \(release.tagName)", "New Version Available: \(release.tagName)")
-            alert.informativeText = L("当前版本：\(currentVersion)\n是否打开 GitHub Release 页面查看更新内容并下载？", "Current version: \(currentVersion)\nOpen the GitHub Release page to view changes and download?")
-            alert.addButton(withTitle: L("打开 Release 页面"))
-            alert.addButton(withTitle: L("稍后"))
-            if alert.runModal() == .alertFirstButtonReturn,
-               !NSWorkspace.shared.open(release.htmlURL) {
-                showUpdateAlert(title: L("无法打开页面", "Unable to Open Page"), message: release.htmlURL.absoluteString)
+            let hasZip = release.preferredZipAsset != nil
+            alert.informativeText = hasZip
+                ? L("当前版本：\(current)\n是否立即下载 \(release.tagName) 并自动重启完成更新？", "Current version: \(current)\nDownload \(release.tagName) and restart xfinder now?")
+                : L("当前版本：\(current)\n是否打开 GitHub Release 页面查看更新内容并下载？", "Current version: \(current)\nOpen the GitHub Release page to view changes and download?")
+            if hasZip {
+                alert.addButton(withTitle: L("一键更新并重启", "Update & Restart"))
+                alert.addButton(withTitle: L("打开 Release 页面"))
+                alert.addButton(withTitle: L("稍后"))
+                let response = alert.runModal()
+                if response == .alertFirstButtonReturn {
+                    await UpdateManager.shared.downloadAndInstall(release)
+                    if case .failed(let msg) = UpdateManager.shared.state {
+                        showUpdateAlert(title: L("更新失败", "Update Failed"), message: msg)
+                    } else if case .fallbackRevealed(_, let msg) = UpdateManager.shared.state {
+                        showUpdateAlert(title: L("已下载更新包", "Update Downloaded"), message: msg)
+                    }
+                } else if response == .alertSecondButtonReturn {
+                    NSWorkspace.shared.open(release.htmlURL)
+                }
+            } else {
+                alert.addButton(withTitle: L("打开 Release 页面"))
+                alert.addButton(withTitle: L("稍后"))
+                if alert.runModal() == .alertFirstButtonReturn,
+                   !NSWorkspace.shared.open(release.htmlURL) {
+                    showUpdateAlert(title: L("无法打开页面", "Unable to Open Page"), message: release.htmlURL.absoluteString)
+                }
             }
-        } catch {
-            showUpdateAlert(title: L("检查更新失败"), message: error.localizedDescription)
+        case .failed(let message):
+            showUpdateAlert(title: L("检查更新失败"), message: message)
+        default:
+            break
         }
     }
 

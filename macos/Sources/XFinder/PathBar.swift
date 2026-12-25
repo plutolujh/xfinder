@@ -209,6 +209,7 @@ private struct PathSuggestionRow: View {
 @MainActor
 struct PathBar: View {
     @ObservedObject var pane: PaneModel
+    @ObservedObject private var prefs = AppPreferences.shared
     let index: Int
     @EnvironmentObject private var model: WorkspaceModel
     @Environment(\.controlActiveState) private var controlActiveState
@@ -357,14 +358,22 @@ struct PathBar: View {
             .font(.caption)
             .padding(.horizontal, 7)
             .frame(maxWidth: .infinity, minHeight: 28, maxHeight: 28, alignment: .leading)
-            .background(Color(nsColor: .controlBackgroundColor).opacity(0.78), in: RoundedRectangle(cornerRadius: 5))
+            .background(
+                (prefs.resolvedPaneColor ?? Color(nsColor: .controlBackgroundColor)).opacity(0.82),
+                in: RoundedRectangle(cornerRadius: 5)
+            )
         }
         .padding(.horizontal, 9)
         .padding(.vertical, 6)
         .background(
-            isFocusedPane
-                ? Color.accentColor.opacity(model.paneCount > 1 ? 0.13 : 0.06)
-                : (model.active == index ? Color.primary.opacity(0.03) : Color(nsColor: .windowBackgroundColor))
+            ZStack {
+                prefs.resolvedBarColor ?? Color(nsColor: .windowBackgroundColor)
+                if isFocusedPane {
+                    Color.accentColor.opacity(model.paneCount > 1 ? 0.13 : 0.05)
+                } else if model.active == index {
+                    Color.primary.opacity(0.03)
+                }
+            }
         )
         .overlay(alignment: .top) {
             if model.paneCount > 1 {

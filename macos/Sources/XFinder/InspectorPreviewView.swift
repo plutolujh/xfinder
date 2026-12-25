@@ -106,7 +106,7 @@ struct InspectorPreviewView: View {
     @State private var savedBanner = false
     @State private var saveError: String?
     @State private var binaryNotice = false
-    @State private var wrapText = true
+    @State private var wrapText = AppPreferences.shared.inspectorWordWrap
 
     var body: some View {
         Group {

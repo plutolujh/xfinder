@@ -5,6 +5,7 @@ import UniformTypeIdentifiers
 @MainActor
 struct OutlineFileListView: NSViewRepresentable {
     @ObservedObject var pane: PaneModel
+    @ObservedObject private var prefs = AppPreferences.shared
     let index: Int
     let model: WorkspaceModel
 
@@ -18,11 +19,17 @@ struct OutlineFileListView: NSViewRepresentable {
         scrollView.hasHorizontalScroller = false
         scrollView.autohidesScrollers = true
         scrollView.borderType = .noBorder
-        scrollView.drawsBackground = false
+        if let themedBG = prefs.resolvedPaneNSColor {
+            scrollView.drawsBackground = true
+            scrollView.backgroundColor = themedBG
+        } else {
+            scrollView.drawsBackground = false
+        }
 
         let outline = FileOutlineView()
         outline.style = .inset
-        outline.usesAlternatingRowBackgroundColors = true
+        outline.backgroundColor = prefs.resolvedPaneNSColor ?? .controlBackgroundColor
+        outline.usesAlternatingRowBackgroundColors = prefs.theme == .system ? prefs.alternatingRows : false
         outline.allowsMultipleSelection = true
         outline.allowsColumnReordering = true
         outline.allowsColumnResizing = true
@@ -70,6 +77,26 @@ struct OutlineFileListView: NSViewRepresentable {
         coordinator.index = index
         coordinator.model = model
         guard let outline = coordinator.outlineView else { return }
+        let useSystemAlternating = prefs.theme == .system ? prefs.alternatingRows : false
+        if outline.usesAlternatingRowBackgroundColors != useSystemAlternating {
+            outline.usesAlternatingRowBackgroundColors = useSystemAlternating
+        }
+        let desiredBG = prefs.resolvedPaneNSColor ?? .controlBackgroundColor
+        let themeKey = "\(prefs.theme.rawValue)-\(Int(round(prefs.themeIntensity * 100)))-\(prefs.alternatingRows)"
+        if outline.backgroundColor != desiredBG || coordinator.lastThemeKey != themeKey {
+            coordinator.lastThemeKey = themeKey
+            outline.backgroundColor = desiredBG
+            if let themedBG = prefs.resolvedPaneNSColor {
+                scrollView.drawsBackground = true
+                scrollView.backgroundColor = themedBG
+            } else {
+                scrollView.drawsBackground = false
+            }
+            outline.enumerateAvailableRowViews { rowView, _ in
+                rowView.needsDisplay = true
+            }
+            outline.needsDisplay = true
+        }
 
         let isSearchMode = pane.searchHits != nil
         coordinator.configureColumns(outline: outline, isSearchMode: isSearchMode)
@@ -113,6 +140,7 @@ struct OutlineFileListView: NSViewRepresentable {
         private var lastScrollRequestCount = 0
         private var lastOutlineExpandRequestID = 0
         private var activeRenamingURL: URL?
+        var lastThemeKey = ""
         private var isSyncingSelection = false
         private var isUpdatingColumns = false
         private var springLoadURL: URL?
@@ -1007,6 +1035,8 @@ struct OutlineFileListView: NSViewRepresentable {
                 menu.addItem(makeItem(L("重新命名"), action: #selector(ctxRename(_:)), object: entry))
             }
             menu.addItem(makeItem(L("新建文件"), action: #selector(ctxNewFile)))
+            let editorName = AppPreferences.shared.preferredEditor.displayName
+            menu.addItem(makeItem(L("用 \(editorName) 打开", "Open in \(editorName)"), action: #selector(ctxOpenInEditor(_:)), object: entry))
             menu.addItem(makeItem(L("在终端中打开"), action: #selector(ctxOpenTerminal(_:)), object: entry))
             menu.addItem(makeItem(L("移到废纸篓"), action: #selector(ctxTrash)))
         }
@@ -1102,6 +1132,14 @@ struct OutlineFileListView: NSViewRepresentable {
         }
         @objc private func ctxNewFolder() { model.create(folder: true) }
         @objc private func ctxNewFile() { model.create(folder: false) }
+        @objc private func ctxOpenInEditor(_ sender: NSMenuItem) {
+            if let entry = sender.representedObject as? FileEntry {
+                let urls = pane.selection.contains(entry.url) && pane.selection.count > 1
+                    ? pane.selectedEntries.map(\.url)
+                    : [entry.url]
+                model.openInPreferredEditor(urls)
+            }
+        }
         @objc private func ctxOpenTerminal(_ sender: NSMenuItem) {
             if let entry = sender.representedObject as? FileEntry {
                 model.openTerminal(at: entry.isDirectory ? entry.url : entry.url.deletingLastPathComponent())
@@ -1109,6 +1147,31 @@ struct OutlineFileListView: NSViewRepresentable {
         }
         @objc private func ctxOpenTerminalHere() { model.openTerminal(at: pane.url) }
         @objc private func ctxTrash() { model.trashSelection() }
+
+        func outlineView(_ outlineView: NSOutlineView, rowViewForItem item: Any) -> NSTableRowView? {
+            ThemedTableRowView()
+        }
+    }
+}
+
+final class ThemedTableRowView: NSTableRowView {
+    override func drawBackground(in dirtyRect: NSRect) {
+        let prefs = AppPreferences.shared
+        guard let baseColor = prefs.resolvedPaneNSColor else {
+            super.drawBackground(in: dirtyRect)
+            return
+        }
+        let rowColor: NSColor
+        if prefs.alternatingRows,
+           let outline = superview as? NSOutlineView,
+           outline.row(for: self) % 2 == 1,
+           let altColor = prefs.resolvedAlternatingRowNSColor {
+            rowColor = altColor
+        } else {
+            rowColor = baseColor
+        }
+        rowColor.setFill()
+        dirtyRect.fill()
     }
 }
 

@@ -24,6 +24,47 @@ struct WindowToolbar: NSViewRepresentable {
         )
     }
 
+    private static var titlebarDoubleClickMonitor: Any?
+
+    static func installTitlebarDoubleClickMonitorIfNeeded() {
+        guard titlebarDoubleClickMonitor == nil else { return }
+        titlebarDoubleClickMonitor = NSEvent.addLocalMonitorForEvents(matching: .leftMouseDown) { event in
+            guard event.clickCount == 2,
+                  let window = event.window,
+                  XFinderAppDelegate.activeWorkspaceWindows.contains(where: { $0 === window }) else {
+                return event
+            }
+            let pt = event.locationInWindow
+            guard pt.y > window.contentLayoutRect.maxY else { return event }
+
+            if let themeFrame = window.contentView?.superview,
+               let hit = themeFrame.hitTest(themeFrame.convert(pt, from: nil)) {
+                var cur: NSView? = hit
+                while let v = cur {
+                    if v is NSControl { return event }
+                    cur = v.superview
+                }
+            }
+
+            DispatchQueue.main.async {
+                performTitlebarDoubleClick(on: window)
+            }
+            return nil
+        }
+    }
+
+    static func performTitlebarDoubleClick(on window: NSWindow) {
+        let action = UserDefaults.standard.string(forKey: "AppleActionOnDoubleClick") ?? "Maximize"
+        switch action {
+        case "Minimize":
+            window.performMiniaturize(nil)
+        case "None":
+            break
+        default:
+            window.performZoom(nil)
+        }
+    }
+
     final class Host: NSView {
         private weak var model: WorkspaceModel?
 
@@ -38,15 +79,18 @@ struct WindowToolbar: NSViewRepresentable {
             super.viewDidMoveToWindow()
             guard let window else { return }
             XFinderAppDelegate.registerWorkspaceWindow(window)
+            WindowToolbar.installTitlebarDoubleClickMonitorIfNeeded()
             window.titleVisibility = .hidden
             window.toolbarStyle = .unified
             window.toolbar?.allowsUserCustomization = true
             window.toolbar?.autosavesConfiguration = true
+            AppPreferences.shared.applyWindowTheme(to: window)
             update()
         }
 
         func update() {
             guard let model, let window else { return }
+            if window.titleVisibility != .hidden { window.titleVisibility = .hidden }
             if let toolbar = window.toolbar {
                 if !toolbar.allowsUserCustomization { toolbar.allowsUserCustomization = true }
                 if !toolbar.autosavesConfiguration { toolbar.autosavesConfiguration = true }

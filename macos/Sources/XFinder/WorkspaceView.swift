@@ -4,6 +4,7 @@ import SwiftUI
 @MainActor
 struct WorkspaceView: View {
     @EnvironmentObject private var model: WorkspaceModel
+    @ObservedObject private var prefs = AppPreferences.shared
     @State private var about = false
     @State private var columnVisibility: NavigationSplitViewVisibility = .all
 
@@ -43,7 +44,8 @@ struct WorkspaceView: View {
                 }
                 if model.showStatus { StatusBar(pane: model.current) }
             }
-            .background(Color(nsColor: .windowBackgroundColor))
+            .background(prefs.resolvedPaneColor ?? Color(nsColor: .windowBackgroundColor))
+            .tint(prefs.theme.accentOverride)
         }
         .onAppear {
             columnVisibility = model.showSidebar ? .all : .detailOnly

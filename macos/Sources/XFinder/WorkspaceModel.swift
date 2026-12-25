@@ -162,6 +162,7 @@ final class PaneModel: ObservableObject, Identifiable {
         self.view = view
         iconSize = Self.defaultSize(for: view)
         compactRows = UserDefaults.standard.bool(forKey: "xfinder.defaultCompactRows")
+        showHidden = UserDefaults.standard.bool(forKey: "xfinder.defaultShowHidden")
         calculateFolderSizes = UserDefaults.standard.bool(forKey: "xfinder.defaultCalculateFolderSizes")
     }
 
@@ -960,7 +961,7 @@ final class WorkspaceModel: ObservableObject {
             sidebarFavoriteGroups = ["个人收藏"]
             sidebarSectionOrder = Self.defaultSidebarSectionOrder(groups: sidebarFavoriteGroups)
         }
-        attach(PaneModel(url: FileService.home))
+        attach(PaneModel(url: AppPreferences.shared.resolvedStartupURL()))
         undoCancellable = undoStack.objectWillChange.sink { [weak self] _ in
             self?.objectWillChange.send()
         }
@@ -1332,7 +1333,8 @@ final class WorkspaceModel: ObservableObject {
         initialized = true
         let firstWindow = !Self.didOpenFirstWindow || XFinderAppDelegate.consumePendingReopenRestore()
         Self.didOpenFirstWindow = true
-        let restored = data ?? (firstWindow ? UserDefaults.standard.data(forKey: "xfinder.workspace") : nil)
+        let shouldRestore = data != nil || (firstWindow && AppPreferences.shared.startupLocation == .restoreLast)
+        let restored = shouldRestore ? (data ?? UserDefaults.standard.data(forKey: "xfinder.workspace")) : nil
         if let restored, let saved = try? JSONDecoder().decode(SavedWorkspace.self, from: restored),
            !saved.panes.isEmpty {
             applyWorkspaceState(saved)
@@ -1764,10 +1766,40 @@ final class WorkspaceModel: ObservableObject {
         return false
     }
 
+    /// Resolves the destination folder for paste / paste-move.
+    /// In List View, pasting while a subfolder is selected (or while an item inside an expanded
+    /// subfolder is selected) targets that subfolder rather than the pane's top-level directory.
+    func pasteDestination(in pane: PaneModel, sources: [URL] = []) -> URL {
+        guard pane.view == "list" else { return pane.url }
+        let selected = pane.selectedEntries
+        if selected.count == 1, let entry = selected.first {
+            if entry.isDirectory && !entry.isPackage {
+                let target = (entry.targetPath.map { URL(fileURLWithPath: $0) } ?? entry.url).standardizedFileURL
+                let targetPath = target.path
+                let conflictsWithSource = sources.contains { src in
+                    let srcPath = src.standardizedFileURL.path
+                    return srcPath == targetPath || targetPath.hasPrefix(srcPath + "/")
+                }
+                return conflictsWithSource ? target.deletingLastPathComponent().standardizedFileURL : target
+            }
+            let parent = entry.url.deletingLastPathComponent().standardizedFileURL
+            if parent != pane.url.standardizedFileURL {
+                return parent
+            }
+        } else if selected.count > 1 {
+            let parents = Set(selected.map { $0.url.deletingLastPathComponent().standardizedFileURL })
+            if parents.count == 1, let commonParent = parents.first, commonParent != pane.url.standardizedFileURL {
+                return commonParent
+            }
+        }
+        return pane.url
+    }
+
     func paste() {
         if let owner = Self.cutOwner {
             if owner.clipboardChange == NSPasteboard.general.changeCount {
-                transfer(op: .move, sources: owner.cut, dest: current.url)
+                let dest = pasteDestination(in: current, sources: owner.cut)
+                transfer(op: .move, sources: owner.cut, dest: dest)
                 return
             }
             cancelCut()
@@ -1776,9 +1808,12 @@ final class WorkspaceModel: ObservableObject {
         let urls = pb.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true])?
             .compactMap { ($0 as? NSURL).map { $0 as URL } } ?? []
         if !urls.isEmpty {
-            transfer(op: .copy, sources: urls, dest: current.url)
+            let dest = pasteDestination(in: current, sources: urls)
+            transfer(op: .copy, sources: urls, dest: dest)
             return
         }
+
+        let dest = pasteDestination(in: current)
 
         // Magic paste: save clipboard image as PNG or clipboard text as .json/.md/.txt
         if let pngData = pb.data(forType: .png)
@@ -1788,9 +1823,9 @@ final class WorkspaceModel: ObservableObject {
                 return rep.representation(using: .png, properties: [:])
             }) {
             do {
-                let created = try FileService.createFileFromClipboardPNG(pngData, in: current.url)
+                let created = try FileService.createFileFromClipboardPNG(pngData, in: dest)
                 undoStack.record(.create([created]), label: "粘贴图片")
-                notifyDirectories([current.url])
+                notifyDirectories([dest])
                 current.selection = [created]
                 show(L("已粘贴剪贴板图片：\(created.lastPathComponent)", "Pasted image: \(created.lastPathComponent)"))
             } catch {
@@ -1801,9 +1836,9 @@ final class WorkspaceModel: ObservableObject {
 
         if let text = pb.string(forType: .string), !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             do {
-                let created = try FileService.createFileFromClipboardText(text, in: current.url)
+                let created = try FileService.createFileFromClipboardText(text, in: dest)
                 undoStack.record(.create([created]), label: "粘贴文本")
-                notifyDirectories([current.url])
+                notifyDirectories([dest])
                 current.selection = [created]
                 show(L("已粘贴剪贴板文本：\(created.lastPathComponent)", "Pasted text: \(created.lastPathComponent)"))
             } catch {
@@ -1819,12 +1854,14 @@ final class WorkspaceModel: ObservableObject {
     func pasteMove(sources overrideURLs: [URL]? = nil) {
         if let overrideURLs {
             guard !overrideURLs.isEmpty else { show("剪贴板里没有文件"); return }
-            transfer(op: .move, sources: overrideURLs, dest: current.url)
+            let dest = pasteDestination(in: current, sources: overrideURLs)
+            transfer(op: .move, sources: overrideURLs, dest: dest)
             return
         }
         if let owner = Self.cutOwner {
             if owner.clipboardChange == NSPasteboard.general.changeCount, !owner.cut.isEmpty {
-                transfer(op: .move, sources: owner.cut, dest: current.url)
+                let dest = pasteDestination(in: current, sources: owner.cut)
+                transfer(op: .move, sources: owner.cut, dest: dest)
                 return
             }
             cancelCut()
@@ -1832,7 +1869,8 @@ final class WorkspaceModel: ObservableObject {
         let urls = NSPasteboard.general.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true])?
             .compactMap { ($0 as? NSURL).map { $0 as URL } } ?? []
         guard !urls.isEmpty else { show("剪贴板里没有文件"); return }
-        transfer(op: .move, sources: urls, dest: current.url)
+        let dest = pasteDestination(in: current, sources: urls)
+        transfer(op: .move, sources: urls, dest: dest)
     }
 
     func copyPaths(asURL: Bool = false) {

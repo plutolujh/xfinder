@@ -30,12 +30,22 @@ enum PreferredTerminalApp: String, CaseIterable, Identifiable, Sendable {
         }
     }
 
+    var isInstalled: Bool {
+        guard let bundleIdentifier else { return false }
+        return NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleIdentifier) != nil
+    }
+
     static var current: PreferredTerminalApp {
-        guard let raw = UserDefaults.standard.string(forKey: defaultsKey),
-              let app = PreferredTerminalApp(rawValue: raw) else {
-            return .terminal
+        get {
+            guard let raw = UserDefaults.standard.string(forKey: defaultsKey),
+                  let app = PreferredTerminalApp(rawValue: raw) else {
+                return .terminal
+            }
+            return app
         }
-        return app
+        set {
+            UserDefaults.standard.set(newValue.rawValue, forKey: defaultsKey)
+        }
     }
 }
 
@@ -57,7 +67,7 @@ enum FinderSound {
     }
 
     static func play(_ effect: Effect) {
-        guard isUIAudioEnabled else { return }
+        guard AppPreferences.shared.playTrashSound, isUIAudioEnabled else { return }
         let sound: NSSound?
         if let cached = cache[effect] {
             sound = cached
@@ -144,6 +154,19 @@ extension WorkspaceModel {
                     self?.show("无法打开：" + error.localizedDescription)
                 }
             }
+        }
+    }
+
+    func openInPreferredEditor(_ urls: [URL]) {
+        guard !urls.isEmpty else { return }
+        let editor = AppPreferences.shared.preferredEditor
+        if let appURL = editor.installedAppURL {
+            open(urls, withApplication: appURL)
+        } else {
+            for url in urls {
+                NSWorkspace.shared.open(url)
+            }
+            show(L("未检测到 \(editor.displayName)，已使用默认应用打开", "\(editor.displayName) not installed; opened with default app"))
         }
     }
 

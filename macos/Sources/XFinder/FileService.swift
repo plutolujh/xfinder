@@ -1473,6 +1473,35 @@ enum FileService {
         }
         let archiveName = uniqueName(in: directory, name: baseName)
         let archiveURL = directory.appendingPathComponent(archiveName).standardizedFileURL
+        let ignoreMacMetadata = UserDefaults.standard.object(forKey: "xfinder.zipIgnoreMacMetadata") as? Bool ?? true
+
+        if ignoreMacMetadata {
+            let staging = fm.temporaryDirectory.appendingPathComponent("xfinder-zip-\(UUID().uuidString)", isDirectory: true)
+            try fm.createDirectory(at: staging, withIntermediateDirectories: true)
+            defer { try? fm.removeItem(at: staging) }
+            var itemNames: [String] = []
+            for url in urls {
+                let targetName = uniqueName(in: staging, name: url.lastPathComponent)
+                try fm.copyItem(at: url, to: staging.appendingPathComponent(targetName))
+                itemNames.append(targetName)
+            }
+            try await Task.detached(priority: .userInitiated) {
+                let process = Process()
+                process.executableURL = URL(fileURLWithPath: "/usr/bin/zip")
+                process.currentDirectoryURL = staging
+                process.arguments = ["-q", "-r", archiveURL.path] + itemNames + ["-x", "*.DS_Store", "*/.DS_Store", "__MACOSX/*"]
+                let stderrPipe = Pipe()
+                process.standardError = stderrPipe
+                try process.run()
+                process.waitUntilExit()
+                guard process.terminationStatus == 0 else {
+                    let msg = String(data: stderrPipe.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8)?
+                        .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+                    throw FileError.failed(msg.isEmpty ? "压缩失败" : msg)
+                }
+            }.value
+            return archiveURL
+        }
 
         if urls.count == 1 {
             try await runTool(
@@ -1527,11 +1556,16 @@ enum FileService {
             itemNames.append(targetName)
         }
 
+        let ignoreMacMetadata = UserDefaults.standard.object(forKey: "xfinder.zipIgnoreMacMetadata") as? Bool ?? true
         try await Task.detached(priority: .userInitiated) {
             let process = Process()
             process.executableURL = URL(fileURLWithPath: "/usr/bin/zip")
             process.currentDirectoryURL = staging
-            process.arguments = ["-q", "-r", "-P", password, archiveURL.path] + itemNames
+            var args = ["-q", "-r", "-P", password, archiveURL.path] + itemNames
+            if ignoreMacMetadata {
+                args += ["-x", "*.DS_Store", "*/.DS_Store", "__MACOSX/*"]
+            }
+            process.arguments = args
             let stderrPipe = Pipe()
             process.standardError = stderrPipe
             try process.run()

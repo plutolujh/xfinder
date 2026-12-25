@@ -66,6 +66,7 @@ final class DropStackStore: ObservableObject {
 @MainActor
 struct DropStackBar: View {
     @ObservedObject var store: DropStackStore
+    @ObservedObject private var prefs = AppPreferences.shared
     @EnvironmentObject private var model: WorkspaceModel
     @State private var isDropTargeted = false
 
@@ -159,7 +160,15 @@ struct DropStackBar: View {
         }
         .padding(.horizontal, 10)
         .padding(.vertical, 6)
-        .background(.bar)
+        .background(
+            Group {
+                if let barColor = prefs.resolvedBarColor {
+                    barColor
+                } else {
+                    Rectangle().fill(.bar)
+                }
+            }
+        )
         .overlay(alignment: .top) { Divider() }
         .overlay {
             if isDropTargeted {

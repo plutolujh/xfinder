@@ -4,6 +4,7 @@ import SwiftUI
 @MainActor
 struct GalleryBrowserView: View {
     @ObservedObject var pane: PaneModel
+    @ObservedObject private var prefs = AppPreferences.shared
     let index: Int
     @EnvironmentObject private var model: WorkspaceModel
 
@@ -70,7 +71,7 @@ struct GalleryBrowserView: View {
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .background(Color(nsColor: .controlBackgroundColor))
+            .background(prefs.resolvedPaneColor ?? Color(nsColor: .controlBackgroundColor))
 
             Divider()
 
@@ -88,7 +89,7 @@ struct GalleryBrowserView: View {
                     .padding(.vertical, 8)
                 }
                 .frame(height: 110)
-                .background(Color(nsColor: .windowBackgroundColor))
+                .background(prefs.resolvedBarColor ?? Color(nsColor: .windowBackgroundColor))
                 .onChange(of: pane.scrollRequestCount) { _ in
                     if let target = pane.scrollTarget { proxy.scrollTo(target, anchor: .center) }
                 }
