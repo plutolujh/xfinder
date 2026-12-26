@@ -313,13 +313,35 @@ final class CoreFileManagerTests: XCTestCase {
 
         let customSnippet = TerminalSnippet(title: "Test Cmd", command: "echo hi", autoExecute: false)
         prefs.terminalSnippets = [customSnippet]
+        prefs.pinnedTerminalActions = [.split, .clear, .revealInPane]
         let exported = try prefs.exportJSON()
 
         let prefs2 = AppPreferences(defaults: testDefaults)
         prefs2.terminalSnippets = []
         prefs2.terminalFontSize = 18.0
+        prefs2.pinnedTerminalActions = Set(TerminalToolbarAction.defaultPinned)
         try prefs2.importJSON(exported)
         XCTAssertEqual(prefs2.terminalFontSize, 12.5)
         XCTAssertEqual(prefs2.terminalSnippets, [customSnippet])
+        XCTAssertEqual(prefs2.pinnedTerminalActions, [.split, .clear, .revealInPane])
+
+        // Terminal Hot Exit state persistence round-trip
+        let savedState = SavedTerminalDrawerState(
+            sessions: [
+                SavedTerminalSession(directoryPath: root.path, customTitle: "Main"),
+                SavedTerminalSession(directoryPath: sub.path, customTitle: nil)
+            ],
+            activeIndex: 1,
+            splitIndex: 0,
+            autoFollowActivePane: true
+        )
+        let stateData = try JSONEncoder().encode(savedState)
+        testDefaults.set(stateData, forKey: TerminalDrawerStore.savedStateKey)
+
+        let decodedState = try JSONDecoder().decode(
+            SavedTerminalDrawerState.self,
+            from: XCTUnwrap(testDefaults.data(forKey: TerminalDrawerStore.savedStateKey))
+        )
+        XCTAssertEqual(decodedState, savedState)
     }
 }

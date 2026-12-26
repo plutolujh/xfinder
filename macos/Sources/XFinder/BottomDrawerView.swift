@@ -331,21 +331,69 @@ final class TerminalSession: Identifiable, ObservableObject, LocalProcessTermina
             bindkey '^[OB' down-line-or-beginning-search
 
             # Inline ghost-text history autosuggestions (Right Arrow / Ctrl+E to accept)
+            # Filters out commands that failed (non-zero exit code) in this session and
+            # typos in ~/.zsh_history whose first command word does not exist.
             if (( ! $+functions[_zsh_autosuggest_start] )); then
               if [[ -r /opt/homebrew/share/zsh-autosuggestions/zsh-autosuggestions.zsh ]]; then
                 source /opt/homebrew/share/zsh-autosuggestions/zsh-autosuggestions.zsh
               elif [[ -r /usr/local/share/zsh-autosuggestions/zsh-autosuggestions.zsh ]]; then
                 source /usr/local/share/zsh-autosuggestions/zsh-autosuggestions.zsh
               else
+                typeset -gA _xf_bad_cmds
+                typeset -g _xf_pending_cmd=""
+                _xf_preexec_track() {
+                  _xf_pending_cmd="${1%%$'\n'*}"
+                }
+                _xf_precmd_track() {
+                  local ec=$?
+                  if [[ -n "$_xf_pending_cmd" ]]; then
+                    if (( ec != 0 )); then
+                      _xf_bad_cmds[$_xf_pending_cmd]=1
+                    else
+                      unset "_xf_bad_cmds[$_xf_pending_cmd]"
+                    fi
+                    _xf_pending_cmd=""
+                  fi
+                }
+                add-zsh-hook preexec _xf_preexec_track
+                add-zsh-hook precmd _xf_precmd_track
+
+                _xf_is_valid_cmd() {
+                  local line="$1"
+                  [[ -z "$line" || -n "${_xf_bad_cmds[$line]}" ]] && return 1
+                  local -a words
+                  words=(${=line})
+                  local w=""
+                  for w in "${words[@]}"; do
+                    [[ "$w" == [A-Za-z_][A-Za-z0-9_]#=* ]] && continue
+                    break
+                  done
+                  [[ -z "$w" ]] && return 1
+                  [[ "$w" == /* || "$w" == ./* || "$w" == ../* || "$w" == ~* ]] && return 0
+                  (( $+commands[$w] || $+builtins[$w] || $+functions[$w] || $+aliases[$w] || $+reswords[$w] ))
+                }
+
                 _xf_update_suggestion() {
                   POSTDISPLAY=""
                   region_highlight=()
                   [[ -z "$BUFFER" || "$CURSOR" -ne "${#BUFFER}" ]] && return
                   local match="${history[(r)${(b)BUFFER}*]%%$'\n'*}"
-                  if [[ -n "$match" && "$match" != "$BUFFER" ]]; then
+                  if [[ -n "$match" && "$match" != "$BUFFER" ]] && _xf_is_valid_cmd "$match"; then
                     POSTDISPLAY="${match#$BUFFER}"
                     region_highlight=("${#BUFFER} $((${#BUFFER} + ${#POSTDISPLAY})) fg=8")
+                    return
                   fi
+                  # Fast bounded fallback scan (up to 120 recent entries) if top match failed/typo
+                  local scanned=0 k v cand
+                  for k in ${(Onk)history}; do
+                    (( ++scanned > 120 )) && break
+                    v="${history[$k]%%$'\n'*}"
+                    if [[ "$v" == "${BUFFER}"* && "$v" != "$BUFFER" ]] && _xf_is_valid_cmd "$v"; then
+                      POSTDISPLAY="${v#$BUFFER}"
+                      region_highlight=("${#BUFFER} $((${#BUFFER} + ${#POSTDISPLAY})) fg=8")
+                      return
+                    fi
+                  done
                 }
                 _xf_self_insert() { zle .self-insert; _xf_update_suggestion; }
                 _xf_backward_delete() { zle .backward-delete-char; _xf_update_suggestion; }
@@ -421,15 +469,40 @@ final class TerminalSession: Identifiable, ObservableObject, LocalProcessTermina
     }
 }
 
+struct SavedTerminalSession: Codable, Equatable, Sendable {
+    var directoryPath: String
+    var customTitle: String?
+}
+
+struct SavedTerminalDrawerState: Codable, Equatable, Sendable {
+    var sessions: [SavedTerminalSession]
+    var activeIndex: Int
+    var splitIndex: Int?
+    var autoFollowActivePane: Bool
+}
+
 @MainActor
 final class TerminalDrawerStore: ObservableObject {
+    static let savedStateKey = "xfinder.terminal.savedState"
+
     @Published var sessions: [TerminalSession] = []
     @Published var activeSessionID: UUID?
     @Published var splitSessionID: UUID?
-    @Published var autoFollowActivePane = false
+    @Published var autoFollowActivePane = false {
+        didSet {
+            if !isRestoring { saveState() }
+        }
+    }
     @Published var isSearchVisible = false
     var onAllSessionsClosed: (() -> Void)?
     var onTerminalDirectoryChanged: ((URL) -> Void)?
+
+    private let defaults: UserDefaults
+    private var isRestoring = false
+
+    init(defaults: UserDefaults = .standard) {
+        self.defaults = defaults
+    }
 
     var activeSession: TerminalSession? {
         sessions.first(where: { $0.id == activeSessionID }) ?? sessions.first
@@ -441,14 +514,74 @@ final class TerminalDrawerStore: ObservableObject {
     }
 
     func ensureInitialSession(at url: URL) {
-        if sessions.isEmpty {
+        guard sessions.isEmpty else { return }
+        if !restoreSavedState(fallbackURL: url) {
             addSession(at: url)
         }
     }
 
+    func snapshotState() -> SavedTerminalDrawerState {
+        let items = sessions.map { session in
+            SavedTerminalSession(
+                directoryPath: session.currentDirectory.path,
+                customTitle: session.customTitle
+            )
+        }
+        let activeIdx = activeSessionID.flatMap { id in sessions.firstIndex(where: { $0.id == id }) } ?? 0
+        let splitIdx = splitSessionID.flatMap { id in sessions.firstIndex(where: { $0.id == id }) }
+        return SavedTerminalDrawerState(
+            sessions: items,
+            activeIndex: activeIdx,
+            splitIndex: splitIdx,
+            autoFollowActivePane: autoFollowActivePane
+        )
+    }
+
+    func saveState() {
+        let state = snapshotState()
+        if let data = try? JSONEncoder().encode(state) {
+            defaults.set(data, forKey: Self.savedStateKey)
+        }
+    }
+
     @discardableResult
-    func addSession(at url: URL, asSplit: Bool = false) -> TerminalSession {
+    func restoreSavedState(fallbackURL: URL) -> Bool {
+        guard let data = defaults.data(forKey: Self.savedStateKey),
+              let saved = try? JSONDecoder().decode(SavedTerminalDrawerState.self, from: data),
+              !saved.sessions.isEmpty else {
+            return false
+        }
+        isRestoring = true
+        defer { isRestoring = false }
+
+        autoFollowActivePane = saved.autoFollowActivePane
+        for item in saved.sessions {
+            var isDir: ObjCBool = false
+            let dirURL: URL
+            if FileManager.default.fileExists(atPath: item.directoryPath, isDirectory: &isDir), isDir.boolValue {
+                dirURL = URL(fileURLWithPath: item.directoryPath).standardizedFileURL
+            } else {
+                dirURL = fallbackURL.standardizedFileURL
+            }
+            let session = makeSession(at: dirURL, customTitle: item.customTitle)
+            sessions.append(session)
+        }
+        let safeActiveIdx = sessions.indices.contains(saved.activeIndex) ? saved.activeIndex : 0
+        activeSessionID = sessions[safeActiveIdx].id
+        if let splitIdx = saved.splitIndex,
+           sessions.indices.contains(splitIdx),
+           splitIdx != safeActiveIdx {
+            splitSessionID = sessions[splitIdx].id
+        } else {
+            splitSessionID = nil
+        }
+        activeSession?.focus()
+        return true
+    }
+
+    private func makeSession(at url: URL, customTitle: String? = nil) -> TerminalSession {
         let session = TerminalSession(initialDirectory: url)
+        session.customTitle = customTitle
         session.onTerminated = { [weak self] terminatedID in
             self?.handleSessionTerminated(terminatedID)
         }
@@ -460,13 +593,23 @@ final class TerminalDrawerStore: ObservableObject {
             if self.autoFollowActivePane, self.activeSessionID == sessionID {
                 self.onTerminalDirectoryChanged?(newURL)
             }
+            if !self.isRestoring {
+                self.saveState()
+            }
         }
+        return session
+    }
+
+    @discardableResult
+    func addSession(at url: URL, asSplit: Bool = false) -> TerminalSession {
+        let session = makeSession(at: url)
         sessions.append(session)
         if asSplit, activeSessionID != nil {
             splitSessionID = session.id
         } else {
             activeSessionID = session.id
         }
+        if !isRestoring { saveState() }
         session.focus()
         return session
     }
@@ -485,16 +628,19 @@ final class TerminalDrawerStore: ObservableObject {
             splitSessionID = activeSessionID
         }
         activeSessionID = id
+        if !isRestoring { saveState() }
         activeSession?.focus()
     }
 
     func toggleSplit(at url: URL) {
         if splitSessionID != nil {
             splitSessionID = nil
+            if !isRestoring { saveState() }
             return
         }
         if let other = sessions.first(where: { $0.id != activeSessionID }) {
             splitSessionID = other.id
+            if !isRestoring { saveState() }
         } else {
             addSession(at: url, asSplit: true)
         }
@@ -514,6 +660,7 @@ final class TerminalDrawerStore: ObservableObject {
                 splitSessionID = nil
             }
         }
+        if !isRestoring { saveState() }
     }
 
     func moveSession(from sourceID: UUID, to targetID: UUID) {
@@ -522,6 +669,14 @@ final class TerminalDrawerStore: ObservableObject {
               let toIndex = sessions.firstIndex(where: { $0.id == targetID }) else { return }
         let moved = sessions.remove(at: fromIndex)
         sessions.insert(moved, at: toIndex)
+        if !isRestoring { saveState() }
+    }
+
+    func renameSession(_ id: UUID, customTitle: String?) {
+        guard let session = sessions.first(where: { $0.id == id }) else { return }
+        let trimmed = customTitle?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        session.customTitle = trimmed.isEmpty ? nil : trimmed
+        if !isRestoring { saveState() }
     }
 
     func syncActiveSession(to url: URL, force: Bool = false) {
@@ -531,6 +686,7 @@ final class TerminalDrawerStore: ObservableObject {
         } else {
             session.changeDirectory(to: url)
         }
+        if !isRestoring { saveState() }
         objectWillChange.send()
     }
 
@@ -541,6 +697,9 @@ final class TerminalDrawerStore: ObservableObject {
     }
 
     func terminateAll() {
+        if !sessions.isEmpty {
+            saveState()
+        }
         for session in sessions {
             session.terminate()
         }
@@ -971,122 +1130,136 @@ struct BottomDrawerView: View {
                         terminalStore.addSession(at: activePane.url)
                     }
 
-                    drawerIconButton(
-                        symbol: "rectangle.split.2x1",
-                        tint: terminalStore.splitSessionID != nil ? Color.accentColor : Color.primary,
-                        tooltip: terminalStore.splitSessionID != nil
-                            ? L("取消并排拆分终端", "Unsplit Terminal")
-                            : L("并排拆分终端", "Split Terminal Side by Side")
-                    ) {
-                        terminalStore.toggleSplit(at: activePane.url)
+                    if prefs.pinnedTerminalActions.contains(.split) {
+                        drawerIconButton(
+                            symbol: "rectangle.split.2x1",
+                            tint: terminalStore.splitSessionID != nil ? Color.accentColor : Color.primary,
+                            tooltip: terminalStore.splitSessionID != nil
+                                ? L("取消并排拆分终端", "Unsplit Terminal")
+                                : L("并排拆分终端", "Split Terminal Side by Side")
+                        ) {
+                            terminalStore.toggleSplit(at: activePane.url)
+                        }
                     }
 
-                    drawerIconButton(
-                        symbol: "text.insert",
-                        disabled: terminalStore.activeSession == nil,
-                        tooltip: L("插入上方选中文件路径 (⇧⌘I)", "Insert Selected File Paths (⇧⌘I)")
-                    ) {
-                        insertSelectedPathsIntoTerminal()
+                    if prefs.pinnedTerminalActions.contains(.insertPaths) {
+                        drawerIconButton(
+                            symbol: "text.insert",
+                            disabled: terminalStore.activeSession == nil,
+                            tooltip: L("插入上方选中文件路径 (⇧⌘I)", "Insert Selected File Paths (⇧⌘I)")
+                        ) {
+                            insertSelectedPathsIntoTerminal()
+                        }
                     }
 
-                    Button {
-                        showSnippetsPopover.toggle()
-                    } label: {
-                        Image(systemName: "bolt.fill")
-                            .font(.system(size: 10.5))
-                            .foregroundStyle(showSnippetsPopover ? Color.accentColor : Color.primary)
-                            .frame(width: 22, height: 20)
-                            .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.borderless)
-                    .disabled(terminalStore.activeSession == nil)
-                    .help(L("快捷命令片段", "Command Snippets"))
-                    .overlay(NativeTooltipOverlay(text: L("快捷命令片段", "Command Snippets")).allowsHitTesting(false))
-                    .popover(isPresented: $showSnippetsPopover, arrowEdge: .top) {
-                        TerminalSnippetsPopover(
-                            prefs: prefs,
-                            onRun: { snippet in
-                                terminalStore.activeSession?.sendSnippet(snippet)
-                                showSnippetsPopover = false
-                            }
-                        )
-                    }
-
-                    drawerIconButton(
-                        symbol: "magnifyingglass",
-                        tint: terminalStore.isSearchVisible ? Color.accentColor : Color.primary,
-                        disabled: terminalStore.activeSession == nil,
-                        tooltip: L("在终端中查找 (⌘F)", "Find in Terminal (⌘F)")
-                    ) {
-                        terminalStore.isSearchVisible.toggle()
+                    if prefs.pinnedTerminalActions.contains(.snippets) {
+                        Button {
+                            showSnippetsPopover.toggle()
+                        } label: {
+                            Image(systemName: "bolt.fill")
+                                .font(.system(size: 10.5))
+                                .foregroundStyle(showSnippetsPopover ? Color.accentColor : Color.primary)
+                                .frame(width: 22, height: 20)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.borderless)
+                        .disabled(terminalStore.activeSession == nil)
+                        .help(L("快捷命令片段", "Command Snippets"))
+                        .overlay(NativeTooltipOverlay(text: L("快捷命令片段", "Command Snippets")).allowsHitTesting(false))
+                        .popover(isPresented: $showSnippetsPopover, arrowEdge: .top) {
+                            TerminalSnippetsPopover(
+                                prefs: prefs,
+                                onRun: { snippet in
+                                    terminalStore.activeSession?.sendSnippet(snippet)
+                                    showSnippetsPopover = false
+                                }
+                            )
+                        }
                     }
 
-                    drawerIconButton(
-                        symbol: "eraser",
-                        disabled: terminalStore.activeSession == nil,
-                        tooltip: L("清空当前终端屏幕 (⌘K / Ctrl+L)", "Clear Active Terminal (⌘K / Ctrl+L)")
-                    ) {
-                        terminalStore.activeSession?.clearScreen()
+                    if prefs.pinnedTerminalActions.contains(.search) {
+                        drawerIconButton(
+                            symbol: "magnifyingglass",
+                            tint: terminalStore.isSearchVisible ? Color.accentColor : Color.primary,
+                            disabled: terminalStore.activeSession == nil,
+                            tooltip: L("在终端中查找 (⌘F)", "Find in Terminal (⌘F)")
+                        ) {
+                            terminalStore.isSearchVisible.toggle()
+                        }
                     }
 
-                    drawerIconButton(
-                        symbol: "trash",
-                        disabled: terminalStore.activeSession == nil,
-                        tooltip: L("关闭当前终端会话", "Kill Active Terminal Session")
-                    ) {
-                        if let active = terminalStore.activeSession {
-                            terminalStore.closeSession(active.id)
-                            if terminalStore.sessions.isEmpty {
-                                model.showBottomDrawer = false
-                                model.save()
+                    if prefs.pinnedTerminalActions.contains(.clear) {
+                        drawerIconButton(
+                            symbol: "eraser",
+                            disabled: terminalStore.activeSession == nil,
+                            tooltip: L("清空当前终端屏幕 (⌘K / Ctrl+L)", "Clear Active Terminal (⌘K / Ctrl+L)")
+                        ) {
+                            terminalStore.activeSession?.clearScreen()
+                        }
+                    }
+
+                    if prefs.pinnedTerminalActions.contains(.kill) {
+                        drawerIconButton(
+                            symbol: "trash",
+                            disabled: terminalStore.activeSession == nil,
+                            tooltip: L("关闭当前终端会话", "Kill Active Terminal Session")
+                        ) {
+                            killActiveTerminalSession()
+                        }
+                    }
+
+                    if prefs.pinnedTerminalActions.contains(.syncToPane) {
+                        drawerIconButton(
+                            symbol: "arrow.triangle.2.circlepath",
+                            tint: isTerminalSyncedWithActivePane ? .secondary : .primary,
+                            disabled: terminalStore.activeSession == nil || isTerminalSyncedWithActivePane,
+                            tooltip: isTerminalSyncedWithActivePane
+                                ? L("终端与当前栏目录一致", "Terminal and active pane are already in the same folder")
+                                : L("同步目录：立即 cd 到当前激活栏", "Sync Folder: cd to Active Pane")
+                        ) {
+                            terminalStore.syncActiveSession(to: activePane.url, force: true)
+                        }
+                    }
+
+                    if prefs.pinnedTerminalActions.contains(.revealInPane) {
+                        drawerIconButton(
+                            symbol: "arrow.up.to.line",
+                            tint: isTerminalSyncedWithActivePane ? .secondary : .primary,
+                            disabled: terminalStore.activeSession == nil || isTerminalSyncedWithActivePane,
+                            tooltip: isTerminalSyncedWithActivePane
+                                ? L("终端与当前栏目录一致", "Terminal and active pane are already in the same folder")
+                                : L("反向同步：在上方栏中打开终端当前目录", "Reverse Sync: Open Terminal Folder in Active Pane")
+                        ) {
+                            revealTerminalDirectoryInPane()
+                        }
+                    }
+
+                    if prefs.pinnedTerminalActions.contains(.autoFollow) {
+                        drawerIconButton(
+                            symbol: terminalStore.autoFollowActivePane ? "link.circle.fill" : "link.circle",
+                            size: 11.5,
+                            tint: terminalStore.autoFollowActivePane ? Color.accentColor : Color.primary,
+                            tooltip: terminalStore.autoFollowActivePane
+                                ? L("双向自动跟随已开启：面板与终端目录实时同步", "Bidirectional Auto-Follow ON: Pane & Terminal stay in sync")
+                                : L("开启双向自动跟随：面板与终端目录实时同步", "Enable Bidirectional Auto-Follow")
+                        ) {
+                            terminalStore.autoFollowActivePane.toggle()
+                            if terminalStore.autoFollowActivePane {
+                                terminalStore.syncActiveSession(to: activePane.url, force: false)
                             }
                         }
                     }
 
-                    Divider().frame(height: 12).padding(.horizontal, 2)
-
-                    drawerIconButton(
-                        symbol: "arrow.triangle.2.circlepath",
-                        tint: isTerminalSyncedWithActivePane ? .secondary : .primary,
-                        disabled: terminalStore.activeSession == nil || isTerminalSyncedWithActivePane,
-                        tooltip: isTerminalSyncedWithActivePane
-                            ? L("终端与当前栏目录一致", "Terminal and active pane are already in the same folder")
-                            : L("同步目录：立即 cd 到当前激活栏", "Sync Folder: cd to Active Pane")
-                    ) {
-                        terminalStore.syncActiveSession(to: activePane.url, force: true)
-                    }
-
-                    drawerIconButton(
-                        symbol: "arrow.up.to.line",
-                        tint: isTerminalSyncedWithActivePane ? .secondary : .primary,
-                        disabled: terminalStore.activeSession == nil || isTerminalSyncedWithActivePane,
-                        tooltip: isTerminalSyncedWithActivePane
-                            ? L("终端与当前栏目录一致", "Terminal and active pane are already in the same folder")
-                            : L("反向同步：在上方栏中打开终端当前目录", "Reverse Sync: Open Terminal Folder in Active Pane")
-                    ) {
-                        revealTerminalDirectoryInPane()
-                    }
-
-                    drawerIconButton(
-                        symbol: terminalStore.autoFollowActivePane ? "link.circle.fill" : "link.circle",
-                        size: 11.5,
-                        tint: terminalStore.autoFollowActivePane ? Color.accentColor : Color.primary,
-                        tooltip: terminalStore.autoFollowActivePane
-                            ? L("双向自动跟随已开启：面板与终端目录实时同步", "Bidirectional Auto-Follow ON: Pane & Terminal stay in sync")
-                            : L("开启双向自动跟随：面板与终端目录实时同步", "Enable Bidirectional Auto-Follow")
-                    ) {
-                        terminalStore.autoFollowActivePane.toggle()
-                        if terminalStore.autoFollowActivePane {
-                            terminalStore.syncActiveSession(to: activePane.url, force: false)
+                    if prefs.pinnedTerminalActions.contains(.externalTerminal) {
+                        drawerIconButton(
+                            symbol: "arrow.up.forward.app",
+                            tooltip: L("在外部终端中打开 (\(PreferredTerminalApp.current.displayName))", "Open in External Terminal (\(PreferredTerminalApp.current.displayName))")
+                        ) {
+                            model.openTerminal(at: activePane.url)
                         }
                     }
 
-                    drawerIconButton(
-                        symbol: "arrow.up.forward.app",
-                        tooltip: L("在外部终端中打开 (\(PreferredTerminalApp.current.displayName))", "Open in External Terminal (\(PreferredTerminalApp.current.displayName))")
-                    ) {
-                        model.openTerminal(at: activePane.url)
-                    }
+                    terminalOverflowMenu
 
                     Divider().frame(height: 12).padding(.horizontal, 2)
                 }
@@ -1117,6 +1290,136 @@ struct BottomDrawerView: View {
         .padding(.horizontal, 10)
         .frame(height: 30)
         .background(prefs.resolvedBarColor ?? Color(nsColor: .windowBackgroundColor))
+    }
+
+    private func killActiveTerminalSession() {
+        guard let active = terminalStore.activeSession else { return }
+        terminalStore.closeSession(active.id)
+        if terminalStore.sessions.isEmpty {
+            model.showBottomDrawer = false
+            model.save()
+        }
+    }
+
+    private var terminalOverflowMenu: some View {
+        let unpinned = TerminalToolbarAction.allCases.filter { !prefs.pinnedTerminalActions.contains($0) }
+        return Menu {
+            if !unpinned.isEmpty {
+                ForEach(unpinned) { action in
+                    overflowActionButton(for: action)
+                }
+                Divider()
+            }
+            Menu(L("自定义固定按钮", "Customize Pinned Buttons")) {
+                ForEach(TerminalToolbarAction.allCases) { action in
+                    Toggle(
+                        action.menuTitle,
+                        isOn: Binding(
+                            get: { prefs.pinnedTerminalActions.contains(action) },
+                            set: { pinned in
+                                if pinned {
+                                    prefs.pinnedTerminalActions.insert(action)
+                                } else {
+                                    prefs.pinnedTerminalActions.remove(action)
+                                }
+                            }
+                        )
+                    )
+                }
+                Divider()
+                Button(L("恢复默认按钮", "Reset Default Buttons")) {
+                    prefs.pinnedTerminalActions = Set(TerminalToolbarAction.defaultPinned)
+                }
+            }
+        } label: {
+            Image(systemName: "ellipsis")
+                .font(.system(size: 11, weight: .semibold))
+                .foregroundStyle(.primary)
+                .frame(width: 22, height: 20)
+                .contentShape(Rectangle())
+        }
+        .menuStyle(.borderlessButton)
+        .menuIndicator(.hidden)
+        .fixedSize()
+        .help(L("更多终端操作与自定义按钮", "More Terminal Actions & Customize Buttons"))
+        .overlay(NativeTooltipOverlay(text: L("更多终端操作与自定义按钮", "More Terminal Actions & Customize Buttons")).allowsHitTesting(false))
+        .popover(
+            isPresented: Binding(
+                get: { showSnippetsPopover && !prefs.pinnedTerminalActions.contains(.snippets) },
+                set: { showSnippetsPopover = $0 }
+            ),
+            arrowEdge: .top
+        ) {
+            TerminalSnippetsPopover(
+                prefs: prefs,
+                onRun: { snippet in
+                    terminalStore.activeSession?.sendSnippet(snippet)
+                    showSnippetsPopover = false
+                }
+            )
+        }
+    }
+
+    @ViewBuilder
+    private func overflowActionButton(for action: TerminalToolbarAction) -> some View {
+        switch action {
+        case .split:
+            Button(terminalStore.splitSessionID != nil ? L("取消并排拆分终端", "Unsplit Terminal") : action.menuTitle) {
+                terminalStore.toggleSplit(at: activePane.url)
+            }
+        case .insertPaths:
+            Button(action.menuTitle) {
+                insertSelectedPathsIntoTerminal()
+            }
+            .disabled(terminalStore.activeSession == nil)
+        case .snippets:
+            Button(action.menuTitle) {
+                showSnippetsPopover = true
+            }
+            .disabled(terminalStore.activeSession == nil)
+        case .search:
+            Button(action.menuTitle) {
+                terminalStore.isSearchVisible.toggle()
+            }
+            .disabled(terminalStore.activeSession == nil)
+        case .clear:
+            Button(action.menuTitle) {
+                terminalStore.activeSession?.clearScreen()
+            }
+            .disabled(terminalStore.activeSession == nil)
+        case .kill:
+            Button(action.menuTitle) {
+                killActiveTerminalSession()
+            }
+            .disabled(terminalStore.activeSession == nil)
+        case .syncToPane:
+            Button(action.menuTitle) {
+                terminalStore.syncActiveSession(to: activePane.url, force: true)
+            }
+            .disabled(terminalStore.activeSession == nil || isTerminalSyncedWithActivePane)
+        case .revealInPane:
+            Button(action.menuTitle) {
+                revealTerminalDirectoryInPane()
+            }
+            .disabled(terminalStore.activeSession == nil || isTerminalSyncedWithActivePane)
+        case .autoFollow:
+            Toggle(
+                action.menuTitle,
+                isOn: Binding(
+                    get: { terminalStore.autoFollowActivePane },
+                    set: { enabled in
+                        terminalStore.autoFollowActivePane = enabled
+                        if enabled {
+                            terminalStore.syncActiveSession(to: activePane.url, force: false)
+                        }
+                    }
+                )
+            )
+        case .externalTerminal:
+            Button(L("在外部终端中打开 (\(PreferredTerminalApp.current.displayName))", "Open in External Terminal (\(PreferredTerminalApp.current.displayName))")) {
+                model.openTerminal(at: activePane.url)
+            }
+        }
     }
 
     private func drawerIconButton(
@@ -1156,8 +1459,7 @@ struct BottomDrawerView: View {
                 renamingSessionID = session.id
             },
             onCommitRename: {
-                let trimmed = renameDraft.trimmingCharacters(in: .whitespacesAndNewlines)
-                session.customTitle = trimmed.isEmpty ? nil : trimmed
+                terminalStore.renameSession(session.id, customTitle: renameDraft)
                 renamingSessionID = nil
                 session.focus()
             },
@@ -1226,42 +1528,23 @@ struct BottomDrawerView: View {
     }
 
     private func terminalPane(for session: TerminalSession) -> some View {
-        ZStack(alignment: .bottomTrailing) {
-            SwiftTermHostView(
-                session: session,
-                themeSignature: themeSignature,
-                onOpenLinkTarget: { target in
-                    handleLinkTarget(target)
-                },
-                onBuildContextMenu: {
-                    buildContextMenu(for: session)
-                }
-            )
-            .padding(.horizontal, 6)
-            .padding(.vertical, 4)
-            .onDrop(
-                of: [.fileURL, WorkspaceModel.fileDrag, WorkspaceModel.directoryProxy],
-                isTargeted: nil
-            ) { providers in
-                handleFileDrop(providers, into: session)
+        SwiftTermHostView(
+            session: session,
+            themeSignature: themeSignature,
+            onOpenLinkTarget: { target in
+                handleLinkTarget(target)
+            },
+            onBuildContextMenu: {
+                buildContextMenu(for: session)
             }
-
-            if !session.isRunning {
-                HStack(spacing: 8) {
-                    Text(L("终端会话已结束", "Terminal session ended"))
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                    Button(L("重新启动", "Restart")) {
-                        session.startShell(at: model.current.url)
-                    }
-                    .controlSize(.small)
-                    .buttonStyle(.borderedProminent)
-                }
-                .padding(.horizontal, 10)
-                .padding(.vertical, 6)
-                .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 8))
-                .padding(10)
-            }
+        )
+        .padding(.horizontal, 6)
+        .padding(.vertical, 4)
+        .onDrop(
+            of: [.fileURL, WorkspaceModel.fileDrag, WorkspaceModel.directoryProxy],
+            isTargeted: nil
+        ) { providers in
+            handleFileDrop(providers, into: session)
         }
     }
 

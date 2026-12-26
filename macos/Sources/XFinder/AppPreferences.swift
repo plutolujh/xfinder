@@ -323,6 +323,40 @@ struct TerminalSnippet: Identifiable, Codable, Equatable, Sendable {
     ]
 }
 
+enum TerminalToolbarAction: String, CaseIterable, Identifiable, Codable, Sendable {
+    case split
+    case insertPaths
+    case snippets
+    case search
+    case clear
+    case kill
+    case syncToPane
+    case revealInPane
+    case autoFollow
+    case externalTerminal
+
+    var id: String { rawValue }
+
+    var menuTitle: String {
+        switch self {
+        case .split: return L("并排拆分终端", "Split Terminal Side by Side")
+        case .insertPaths: return L("插入上方选中文件路径 (⇧⌘I)", "Insert Selected Paths (⇧⌘I)")
+        case .snippets: return L("快捷命令片段", "Command Snippets")
+        case .search: return L("在终端中查找 (⌘F)", "Find in Terminal (⌘F)")
+        case .clear: return L("清空终端屏幕 (⌘K)", "Clear Terminal (⌘K)")
+        case .kill: return L("关闭当前终端会话", "Kill Active Session")
+        case .syncToPane: return L("同步目录：cd 到当前栏", "Sync: cd to Active Pane")
+        case .revealInPane: return L("反向同步：在上方栏打开", "Reverse Sync: Open in Pane")
+        case .autoFollow: return L("双向自动跟随目录", "Bidirectional Auto-Follow")
+        case .externalTerminal: return L("在外部终端中打开", "Open in External Terminal")
+        }
+    }
+
+    static let defaultPinned: [TerminalToolbarAction] = [
+        .split, .snippets, .search, .syncToPane, .autoFollow
+    ]
+}
+
 struct XFinderSettingsBackup: Codable, Sendable {
     var version: Int = 1
     var exportedAt: Date = Date()
@@ -343,6 +377,7 @@ struct XFinderSettingsBackup: Codable, Sendable {
     var defaultBottomDrawerModule: BottomDrawerModule?
     var terminalFontSize: Double?
     var terminalSnippets: [TerminalSnippet]?
+    var pinnedTerminalActions: [TerminalToolbarAction]?
     var inspectorWordWrap: Bool
     var zipIgnoreMacMetadata: Bool
     var language: String
@@ -428,6 +463,14 @@ final class AppPreferences: ObservableObject {
             }
         }
     }
+    @Published var pinnedTerminalActions: Set<TerminalToolbarAction> {
+        didSet {
+            let ordered = TerminalToolbarAction.allCases.filter { pinnedTerminalActions.contains($0) }
+            if let encoded = try? JSONEncoder().encode(ordered) {
+                defaults.set(encoded, forKey: Keys.pinnedTerminalActions)
+            }
+        }
+    }
     @Published var inspectorWordWrap: Bool {
         didSet { defaults.set(inspectorWordWrap, forKey: Keys.inspectorWordWrap) }
     }
@@ -469,6 +512,7 @@ final class AppPreferences: ObservableObject {
         static let defaultBottomDrawerModule = "xfinder.defaultBottomDrawerModule"
         static let terminalFontSize = "xfinder.terminalFontSize"
         static let terminalSnippets = "xfinder.terminalSnippets"
+        static let pinnedTerminalActions = "xfinder.pinnedTerminalActions"
         static let inspectorWordWrap = "xfinder.inspectorWordWrap"
         static let zipIgnoreMacMetadata = "xfinder.zipIgnoreMacMetadata"
     }
@@ -498,6 +542,12 @@ final class AppPreferences: ObservableObject {
             self.terminalSnippets = decoded
         } else {
             self.terminalSnippets = TerminalSnippet.defaults
+        }
+        if let data = defaults.data(forKey: Keys.pinnedTerminalActions),
+           let decoded = try? JSONDecoder().decode([TerminalToolbarAction].self, from: data) {
+            self.pinnedTerminalActions = Set(decoded)
+        } else {
+            self.pinnedTerminalActions = Set(TerminalToolbarAction.defaultPinned)
         }
         self.inspectorWordWrap = defaults.object(forKey: Keys.inspectorWordWrap) as? Bool ?? true
         self.zipIgnoreMacMetadata = defaults.object(forKey: Keys.zipIgnoreMacMetadata) as? Bool ?? true
@@ -578,6 +628,7 @@ final class AppPreferences: ObservableObject {
             defaultBottomDrawerModule: defaultBottomDrawerModule,
             terminalFontSize: terminalFontSize,
             terminalSnippets: terminalSnippets,
+            pinnedTerminalActions: TerminalToolbarAction.allCases.filter { pinnedTerminalActions.contains($0) },
             inspectorWordWrap: inspectorWordWrap,
             zipIgnoreMacMetadata: zipIgnoreMacMetadata,
             language: AppLocalization.shared.language.rawValue,
@@ -616,6 +667,9 @@ final class AppPreferences: ObservableObject {
         if let snippets = backup.terminalSnippets {
             terminalSnippets = snippets
         }
+        if let pinned = backup.pinnedTerminalActions {
+            pinnedTerminalActions = Set(pinned)
+        }
         inspectorWordWrap = backup.inspectorWordWrap
         zipIgnoreMacMetadata = backup.zipIgnoreMacMetadata
         if let lang = AppLanguage(rawValue: backup.language) {
@@ -645,6 +699,7 @@ final class AppPreferences: ObservableObject {
         defaultBottomDrawerModule = .terminal
         terminalFontSize = 12.5
         terminalSnippets = TerminalSnippet.defaults
+        pinnedTerminalActions = Set(TerminalToolbarAction.defaultPinned)
         inspectorWordWrap = true
         zipIgnoreMacMetadata = true
         PreferredTerminalApp.current = .terminal

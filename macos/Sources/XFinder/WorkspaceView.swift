@@ -302,8 +302,11 @@ struct WorkspaceView: View {
                     model.showBottomDrawer.toggle()
                     model.save()
                 } label: {
-                    Label(L("底部终端", "Bottom Drawer"), systemImage: "rectangle.bottomhalf.inset.filled")
-                        .foregroundStyle(model.showBottomDrawer ? Color.accentColor : Color.primary)
+                    Label(
+                        L("底部终端", "Bottom Drawer"),
+                        systemImage: model.showBottomDrawer ? "rectangle.bottomhalf.inset.filled" : "dock.rectangle"
+                    )
+                    .foregroundStyle(model.showBottomDrawer ? Color.accentColor : Color.primary)
                 }
                 .help((model.showBottomDrawer ? L("隐藏底部抽屉", "Hide Bottom Drawer") : L("显示底部抽屉（终端）", "Show Bottom Drawer (Terminal)")) + " (⌃`)")
             }
@@ -313,7 +316,11 @@ struct WorkspaceView: View {
                     model.showInspector.toggle()
                     model.save()
                 } label: {
-                    Label(L("检查器", "Inspector"), systemImage: "sidebar.right")
+                    Label(
+                        L("检查器", "Inspector"),
+                        systemImage: model.showInspector ? "rectangle.righthalf.inset.filled" : "sidebar.right"
+                    )
+                    .foregroundStyle(model.showInspector ? Color.accentColor : Color.primary)
                 }
                 .help((model.showInspector ? L("隐藏检查器") : L("显示检查器")) + " (⌘I)")
             }
