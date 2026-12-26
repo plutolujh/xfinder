@@ -30,8 +30,8 @@ struct WorkspaceView: View {
                         HSplitView {
                             directoryPanes
                             if model.showInspector {
-                                InspectorView(pane: model.current)
-                                    .frame(minWidth: 180, idealWidth: 235, maxWidth: 360, maxHeight: .infinity)
+                                RightPanelView(pane: model.current)
+                                    .frame(minWidth: 220, idealWidth: 270, maxWidth: 420, maxHeight: .infinity)
                             }
                         }
                         .frame(maxWidth: .infinity, maxHeight: .infinity)

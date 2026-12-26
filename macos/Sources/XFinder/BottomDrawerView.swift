@@ -1434,7 +1434,7 @@ struct BottomDrawerView: View {
         Button(action: action) {
             Image(systemName: symbol)
                 .font(.system(size: size, weight: weight))
-                .foregroundStyle(tint)
+                .foregroundStyle(disabled ? SwiftUI.Color.secondary.opacity(0.42) : tint)
                 .frame(width: 22, height: 20)
                 .contentShape(Rectangle())
         }

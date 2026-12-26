@@ -344,4 +344,45 @@ final class CoreFileManagerTests: XCTestCase {
         )
         XCTAssertEqual(decodedState, savedState)
     }
+
+    // MARK: - 8. Clipboard History Store (Supaste-inspired Right Panel)
+
+    @MainActor
+    func testClipboardHistoryClassificationPrivacyPinAndSaveToFolder() throws {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("xfinder-clip-test-\(UUID().uuidString)", isDirectory: true)
+        let storage = root.appendingPathComponent("store", isDirectory: true)
+        let dest = root.appendingPathComponent("dest", isDirectory: true)
+        try FileManager.default.createDirectory(at: storage, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: dest, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        // Classification
+        XCTAssertEqual(ClipboardHistoryStore.classifyText("https://www.supaste.com/"), .link)
+        XCTAssertEqual(ClipboardHistoryStore.classifyText("#FF8800"), .color)
+        XCTAssertEqual(ClipboardHistoryStore.classifyText("hello world"), .text)
+
+        // Concealed password detection
+        XCTAssertTrue(ClipboardHistoryStore.isConcealed(types: ["public.utf8-plain-text", "org.nspasteboard.ConcealedType"]))
+        XCTAssertFalse(ClipboardHistoryStore.isConcealed(types: ["public.utf8-plain-text"]))
+
+        let store = ClipboardHistoryStore(storageDirectory: storage, maxItems: 10, startMonitoring: false)
+        store.recordTextForTesting("https://www.supaste.com/", sourceApp: "Safari")
+        store.recordTextForTesting("#2B6CB0", sourceApp: "Figma")
+        store.recordTextForTesting("{\"hello\": 1}", sourceApp: "VS Code")
+        XCTAssertEqual(store.items.count, 3)
+
+        // Pin survives clearUnpinned
+        let linkItem = try XCTUnwrap(store.items.first(where: { $0.kind == .link }))
+        store.togglePin(linkItem.id)
+        store.clearUnpinned()
+        XCTAssertEqual(store.items.count, 1)
+        XCTAssertEqual(store.items.first?.id, linkItem.id)
+
+        // Save link as .webloc to folder
+        let savedFiles = try store.saveItem(linkItem, into: dest)
+        XCTAssertEqual(savedFiles.count, 1)
+        XCTAssertEqual(savedFiles[0].pathExtension, "webloc")
+        XCTAssertTrue(FileManager.default.fileExists(atPath: savedFiles[0].path))
+    }
 }

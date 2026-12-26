@@ -42,6 +42,7 @@ final class XFinderAppDelegate: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(.regular)
         AppPreferences.shared.applyAppearance()
+        _ = ClipboardHistoryStore.shared
         NSApp.activate(ignoringOtherApps: true)
         if AppPreferences.shared.autoCheckUpdates {
             Task { @MainActor in
@@ -96,7 +97,7 @@ private struct WorkspaceWindow: View {
 
 @MainActor
 struct XFinderCommands: Commands {
-    private static let fallbackVersion = "0.8.13"
+    private static let fallbackVersion = "0.8.14"
     @FocusedObject private var model: WorkspaceModel?
     @ObservedObject private var localization = AppLocalization.shared
     @AppStorage(PreferredTerminalApp.defaultsKey) private var preferredTerminal = PreferredTerminalApp.terminal.rawValue

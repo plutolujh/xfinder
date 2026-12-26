@@ -45,6 +45,7 @@ struct SavedWorkspace: Codable, Equatable {
     var showStatus: Bool
     var showToolbar: Bool?
     var showInspector: Bool?
+    var rightPanelModule: RightPanelModule?
     var showDropStack: Bool?
     var showBottomDrawer: Bool?
     var bottomDrawerModule: BottomDrawerModule?
@@ -810,6 +811,7 @@ final class WorkspaceModel: ObservableObject {
     @Published var previewItem: URL?
     @Published private(set) var previewURLs: [URL] = []
     @Published var showInspector = false
+    @Published var rightPanelModule: RightPanelModule = .inspector
     @Published var showBottomDrawer = false
     @Published var bottomDrawerModule: BottomDrawerModule = AppPreferences.shared.defaultBottomDrawerModule
     let terminalStore = TerminalDrawerStore()
@@ -1376,6 +1378,7 @@ final class WorkspaceModel: ObservableObject {
         showStatus = saved.showStatus
         showToolbar = saved.showToolbar ?? true
         showInspector = saved.showInspector ?? false
+        rightPanelModule = saved.rightPanelModule ?? .inspector
         showDropStack = (saved.showDropStack == true) || !dropStack.items.isEmpty
         showBottomDrawer = saved.showBottomDrawer ?? false
         bottomDrawerModule = saved.bottomDrawerModule ?? AppPreferences.shared.defaultBottomDrawerModule
@@ -2301,6 +2304,7 @@ final class WorkspaceModel: ObservableObject {
             showStatus: showStatus,
             showToolbar: showToolbar,
             showInspector: showInspector,
+            rightPanelModule: rightPanelModule,
             showDropStack: showDropStack,
             showBottomDrawer: showBottomDrawer,
             bottomDrawerModule: bottomDrawerModule,
