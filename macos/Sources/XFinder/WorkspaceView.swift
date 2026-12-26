@@ -438,6 +438,25 @@ struct WorkspaceView: View {
             model.save()
             return nil
         }
+        // ⌥⌘1 ~ ⌥⌘9: Jump directly to terminal tab 1..9 (works from both file panes and terminal).
+        let digitKeyCodes: [UInt16: Int] = [
+            18: 0, 19: 1, 20: 2, 21: 3, 23: 4, 22: 5, 26: 6, 28: 7, 25: 8
+        ]
+        if flags == [.command, .option], let tabIndex = digitKeyCodes[event.keyCode] {
+            if !model.showBottomDrawer {
+                model.showBottomDrawer = true
+                model.save()
+            }
+            if model.bottomDrawerModule != .terminal {
+                model.bottomDrawerModule = .terminal
+                model.save()
+            }
+            model.terminalStore.ensureInitialSession(at: model.current.url)
+            if model.terminalStore.sessions.indices.contains(tabIndex) {
+                model.terminalStore.selectSession(model.terminalStore.sessions[tabIndex].id)
+            }
+            return nil
+        }
         if let terminal = NSApp.keyWindow?.firstResponder as? LocalProcessTerminalView {
             if event.keyCode == 48 {
                 if flags.isEmpty {
@@ -449,12 +468,46 @@ struct WorkspaceView: View {
                     return nil
                 }
             }
-            if flags == .command, event.charactersIgnoringModifiers?.lowercased() == "v" {
-                let pb = NSPasteboard.general
-                let fileURLs = pb.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true])?
-                    .compactMap { ($0 as? NSURL).map { $0 as URL } } ?? []
-                if !fileURLs.isEmpty {
-                    terminal.send(txt: TerminalSession.formattedPathsForPaste(fileURLs))
+            if flags == .command {
+                let key = event.charactersIgnoringModifiers?.lowercased()
+                switch key {
+                case "v":
+                    let pb = NSPasteboard.general
+                    let fileURLs = pb.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true])?
+                        .compactMap { ($0 as? NSURL).map { $0 as URL } } ?? []
+                    if !fileURLs.isEmpty {
+                        terminal.send(txt: TerminalSession.formattedPathsForPaste(fileURLs))
+                        return nil
+                    }
+                case "k":
+                    model.terminalStore.activeSession?.clearScreen()
+                    return nil
+                case "f":
+                    model.terminalStore.isSearchVisible = true
+                    return nil
+                case "=", "+":
+                    AppPreferences.shared.zoomInTerminalFont()
+                    return nil
+                case "-":
+                    AppPreferences.shared.zoomOutTerminalFont()
+                    return nil
+                case "0":
+                    AppPreferences.shared.resetTerminalFontSize()
+                    return nil
+                default:
+                    break
+                }
+            }
+            if flags == [.command, .shift] {
+                let key = event.charactersIgnoringModifiers?.lowercased()
+                if key == "i" {
+                    let selected = model.current.selectedEntries.map(\.url)
+                    let urls = selected.isEmpty ? [model.current.url] : selected
+                    terminal.send(txt: TerminalSession.formattedPathsForPaste(urls) + " ")
+                    return nil
+                }
+                if key == "+" || key == "=" {
+                    AppPreferences.shared.zoomInTerminalFont()
                     return nil
                 }
             }

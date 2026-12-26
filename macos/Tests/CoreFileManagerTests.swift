@@ -262,4 +262,64 @@ final class CoreFileManagerTests: XCTestCase {
         XCTAssertTrue(entries.contains(where: { $0.path.hasSuffix("hello.txt") }))
         XCTAssertFalse(entries.contains(where: { $0.path.contains(".DS_Store") }), ".DS_Store should be excluded when zipIgnoreMacMetadata is true")
     }
+
+    // MARK: - 7. Built-in Terminal Link Resolution, Font Zoom & Snippets Backup
+
+    @MainActor
+    func testTerminalLinkResolutionAndPreferencesRoundTrip() throws {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("xfinder-term-test-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let sub = root.appendingPathComponent("src", isDirectory: true)
+        try FileManager.default.createDirectory(at: sub, withIntermediateDirectories: true)
+        let swiftFile = sub.appendingPathComponent("Main.swift")
+        try Data("print(1)\n".utf8).write(to: swiftFile)
+
+        // Web URL
+        XCTAssertEqual(
+            TerminalSession.resolveLinkTarget("https://github.com/plutolujh/xfinder", baseDirectory: root),
+            .webURL(URL(string: "https://github.com/plutolujh/xfinder")!)
+        )
+        // Relative path with :line:col suffix
+        XCTAssertEqual(
+            TerminalSession.resolveLinkTarget("src/Main.swift:42:8", baseDirectory: root),
+            .localPath(swiftFile.standardizedFileURL)
+        )
+        // Absolute path
+        XCTAssertEqual(
+            TerminalSession.resolveLinkTarget(swiftFile.path, baseDirectory: nil),
+            .localPath(swiftFile.standardizedFileURL)
+        )
+        // Non-existent path returns nil
+        XCTAssertNil(TerminalSession.resolveLinkTarget("does-not-exist.txt", baseDirectory: root))
+
+        // Font zoom clamping & snippet JSON backup round-trip
+        let suiteName = "xfinder.test.terminal.\(UUID().uuidString)"
+        let testDefaults = UserDefaults(suiteName: suiteName)!
+        defer { testDefaults.removePersistentDomain(forName: suiteName) }
+
+        let prefs = AppPreferences(defaults: testDefaults)
+        XCTAssertEqual(prefs.terminalFontSize, 12.5)
+        prefs.zoomInTerminalFont()
+        XCTAssertEqual(prefs.terminalFontSize, 13.5)
+        prefs.zoomOutTerminalFont()
+        XCTAssertEqual(prefs.terminalFontSize, 12.5)
+        prefs.terminalFontSize = 99
+        XCTAssertEqual(prefs.terminalFontSize, 26.0)
+        prefs.resetTerminalFontSize()
+        XCTAssertEqual(prefs.terminalFontSize, 12.5)
+
+        let customSnippet = TerminalSnippet(title: "Test Cmd", command: "echo hi", autoExecute: false)
+        prefs.terminalSnippets = [customSnippet]
+        let exported = try prefs.exportJSON()
+
+        let prefs2 = AppPreferences(defaults: testDefaults)
+        prefs2.terminalSnippets = []
+        prefs2.terminalFontSize = 18.0
+        try prefs2.importJSON(exported)
+        XCTAssertEqual(prefs2.terminalFontSize, 12.5)
+        XCTAssertEqual(prefs2.terminalSnippets, [customSnippet])
+    }
 }

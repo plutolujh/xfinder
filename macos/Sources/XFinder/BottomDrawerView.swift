@@ -27,25 +27,67 @@ enum BottomDrawerModule: String, CaseIterable, Identifiable, Codable, Sendable {
     }
 }
 
+enum TerminalLinkTarget: Equatable, Sendable {
+    case localPath(URL)
+    case webURL(URL)
+}
+
+@MainActor
+final class XFinderTerminalView: LocalProcessTerminalView {
+    var onOpenLinkTarget: ((TerminalLinkTarget) -> Void)?
+    var onBuildContextMenu: (() -> NSMenu)?
+    var currentDirectoryProvider: (() -> URL)?
+
+    override func menu(for event: NSEvent) -> NSMenu? {
+        if let menu = onBuildContextMenu?() {
+            return menu
+        }
+        return super.menu(for: event)
+    }
+
+    override func requestOpenLink(source: TerminalView, request: TerminalLinkRequest) {
+        let baseDir = currentDirectoryProvider?()
+        if let target = TerminalSession.resolveLinkTarget(request.link, baseDirectory: baseDir) {
+            onOpenLinkTarget?(target)
+            return
+        }
+        super.requestOpenLink(source: source, request: request)
+    }
+}
+
 @MainActor
 final class TerminalSession: Identifiable, ObservableObject, LocalProcessTerminalViewDelegate {
     let id = UUID()
-    let terminalView: LocalProcessTerminalView
+    let terminalView: XFinderTerminalView
 
     @Published var title: String
+    @Published var customTitle: String?
     @Published var currentDirectory: URL
     @Published var isRunning = false
+
+    var displayTitle: String {
+        if let customTitle, !customTitle.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            return customTitle
+        }
+        return title
+    }
 
     private var lastSyncedPath: String?
     private var lastAppliedThemeKey = ""
     private var hasStartedShell = false
     var onTerminated: ((UUID) -> Void)?
+    var onDirectoryChanged: ((UUID, URL) -> Void)?
 
     init(initialDirectory: URL) {
         self.currentDirectory = initialDirectory.standardizedFileURL
         self.title = initialDirectory.lastPathComponent.isEmpty ? "/" : initialDirectory.lastPathComponent
-        self.terminalView = LocalProcessTerminalView(frame: NSRect(x: 0, y: 0, width: 640, height: 220))
+        self.terminalView = XFinderTerminalView(frame: NSRect(x: 0, y: 0, width: 640, height: 220))
         self.terminalView.processDelegate = self
+        self.terminalView.resolvesLinksAgainstShellDirectory = true
+        self.terminalView.highlightsAllSearchMatches = true
+        self.terminalView.currentDirectoryProvider = { [weak self] in
+            self?.currentDirectory ?? FileService.home
+        }
         applyTheme(AppPreferences.shared)
         DispatchQueue.main.async { [weak self] in
             guard let self, !self.hasStartedShell else { return }
@@ -84,10 +126,11 @@ final class TerminalSession: Identifiable, ObservableObject, LocalProcessTermina
     }
 
     func applyTheme(_ prefs: AppPreferences) {
-        let key = "\(prefs.theme.rawValue)-\(Int(round(prefs.themeIntensity * 100)))-\(prefs.appearanceMode.rawValue)"
+        let fontTenths = Int(round(prefs.terminalFontSize * 10))
+        let key = "\(prefs.theme.rawValue)-\(Int(round(prefs.themeIntensity * 100)))-\(prefs.appearanceMode.rawValue)-\(fontTenths)"
         guard key != lastAppliedThemeKey else { return }
         lastAppliedThemeKey = key
-        terminalView.font = NSFont.monospacedSystemFont(ofSize: 12.5, weight: .regular)
+        terminalView.font = NSFont.monospacedSystemFont(ofSize: CGFloat(prefs.terminalFontSize), weight: .regular)
         let bg = prefs.resolvedPaneNSColor ?? NSColor.textBackgroundColor
         let fg: NSColor
         if let forced = prefs.theme.forcedAppearance {
@@ -130,6 +173,75 @@ final class TerminalSession: Identifiable, ObservableObject, LocalProcessTermina
         guard isRunning else { return }
         terminalView.send(txt: "\u{0C}")
         focus()
+    }
+
+    func sendSnippet(_ snippet: TerminalSnippet) {
+        guard isRunning else { return }
+        let suffix = snippet.autoExecute ? "\r" : ""
+        terminalView.send(txt: snippet.command + suffix)
+        focus()
+    }
+
+    func insertPaths(_ urls: [URL]) {
+        guard isRunning, !urls.isEmpty else { return }
+        let text = Self.formattedPathsForPaste(urls) + " "
+        terminalView.send(txt: text)
+        focus()
+    }
+
+    func find(_ query: String, forward: Bool, caseSensitive: Bool, regex: Bool) -> Bool {
+        let trimmed = query.trimmingCharacters(in: .newlines)
+        guard !trimmed.isEmpty else {
+            terminalView.clearSearch()
+            return true
+        }
+        let options = SearchOptions(caseSensitive: caseSensitive, regex: regex)
+        return forward
+            ? terminalView.findNext(trimmed, options: options, scrollToResult: true)
+            : terminalView.findPrevious(trimmed, options: options, scrollToResult: true)
+    }
+
+    func clearSearch() {
+        terminalView.clearSearch()
+    }
+
+    nonisolated static func resolveLinkTarget(_ rawLink: String, baseDirectory: URL?) -> TerminalLinkTarget? {
+        let trimmed = rawLink.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+
+        if let parsed = URL(string: trimmed), let scheme = parsed.scheme?.lowercased() {
+            if scheme == "http" || scheme == "https" {
+                return .webURL(parsed)
+            }
+            if scheme == "file", parsed.isFileURL {
+                let candidate = parsed.standardizedFileURL
+                if FileManager.default.fileExists(atPath: candidate.path) {
+                    return .localPath(candidate)
+                }
+            }
+        }
+
+        var pathText = trimmed
+        if let range = pathText.range(of: #":\d+(?::\d+)?$"#, options: .regularExpression) {
+            pathText.removeSubrange(range)
+        }
+        pathText = pathText.trimmingCharacters(in: CharacterSet(charactersIn: "'\"()[]<>,;"))
+        guard !pathText.isEmpty else { return nil }
+
+        let expanded = (pathText as NSString).expandingTildeInPath
+        let resolved: URL
+        if expanded.hasPrefix("/") {
+            resolved = URL(fileURLWithPath: expanded).standardizedFileURL
+        } else if let baseDirectory {
+            resolved = baseDirectory.appendingPathComponent(expanded).standardizedFileURL
+        } else {
+            return nil
+        }
+
+        if FileManager.default.fileExists(atPath: resolved.path) {
+            return .localPath(resolved)
+        }
+        return nil
     }
 
     func focus() {
@@ -189,6 +301,19 @@ final class TerminalSession: Identifiable, ObservableObject, LocalProcessTermina
             unset XFINDER_ORIG_ZDOTDIR
             [[ -f "${ZDOTDIR:-$HOME}/.zshrc" ]] && source "${ZDOTDIR:-$HOME}/.zshrc"
 
+            # Report current working directory via OSC 7 so xfinder stays in sync
+            _xf_report_cwd() {
+              local p="$PWD"
+              p="${p//\\%/%25}"
+              p="${p// /%20}"
+              p="${p//\\#/%23}"
+              p="${p//\\?/%3F}"
+              printf '\\e]7;file://%s%s\\a' "${HOST:-localhost}" "$p"
+            }
+            autoload -Uz add-zsh-hook
+            add-zsh-hook chpwd _xf_report_cwd
+            _xf_report_cwd
+
             # Rich case-insensitive Tab completion & arrow-key menu selection
             autoload -Uz compinit
             compinit -C -d "${TMPDIR:-/tmp}/.zcompdump-xfinder" 2>/dev/null
@@ -235,9 +360,16 @@ final class TerminalSession: Identifiable, ObservableObject, LocalProcessTermina
                   fi
                 }
                 _xf_clear_suggestion() { POSTDISPLAY=""; region_highlight=(); }
+                _xf_pre_redraw() {
+                  if [[ "$LASTWIDGET" != self-insert && "$LASTWIDGET" != backward-delete-char ]]; then
+                    POSTDISPLAY=""
+                    region_highlight=()
+                  fi
+                }
                 zle -N self-insert _xf_self_insert
                 zle -N backward-delete-char _xf_backward_delete
                 zle -N _xf_accept_or_right
+                zle -N zle-line-pre-redraw _xf_pre_redraw
                 zle -N zle-line-finish _xf_clear_suggestion
                 bindkey '^[[C' _xf_accept_or_right
                 bindkey '^[OC' _xf_accept_or_right
@@ -266,13 +398,20 @@ final class TerminalSession: Identifiable, ObservableObject, LocalProcessTermina
     }
 
     func hostCurrentDirectoryUpdate(source: TerminalView, directory: String?) {
-        guard let directory, let parsed = URL(string: directory) ?? Optional(URL(fileURLWithPath: directory)) else { return }
-        let fileURL = parsed.isFileURL ? parsed.standardizedFileURL : URL(fileURLWithPath: directory).standardizedFileURL
+        guard let directory else { return }
+        let fileURL: URL
+        if let parsed = URL(string: directory), parsed.isFileURL {
+            fileURL = parsed.standardizedFileURL
+        } else {
+            fileURL = URL(fileURLWithPath: directory).standardizedFileURL
+        }
+        let changed = lastSyncedPath != fileURL.path
         currentDirectory = fileURL
         lastSyncedPath = fileURL.path
         let leaf = fileURL.lastPathComponent
-        if !leaf.isEmpty {
-            title = leaf
+        title = leaf.isEmpty ? "/" : leaf
+        if changed {
+            onDirectoryChanged?(id, fileURL)
         }
     }
 
@@ -288,7 +427,9 @@ final class TerminalDrawerStore: ObservableObject {
     @Published var activeSessionID: UUID?
     @Published var splitSessionID: UUID?
     @Published var autoFollowActivePane = false
+    @Published var isSearchVisible = false
     var onAllSessionsClosed: (() -> Void)?
+    var onTerminalDirectoryChanged: ((URL) -> Void)?
 
     var activeSession: TerminalSession? {
         sessions.first(where: { $0.id == activeSessionID }) ?? sessions.first
@@ -310,6 +451,15 @@ final class TerminalDrawerStore: ObservableObject {
         let session = TerminalSession(initialDirectory: url)
         session.onTerminated = { [weak self] terminatedID in
             self?.handleSessionTerminated(terminatedID)
+        }
+        session.onDirectoryChanged = { [weak self] sessionID, newURL in
+            guard let self else { return }
+            if self.activeSessionID == sessionID {
+                self.objectWillChange.send()
+            }
+            if self.autoFollowActivePane, self.activeSessionID == sessionID {
+                self.onTerminalDirectoryChanged?(newURL)
+            }
         }
         sessions.append(session)
         if asSplit, activeSessionID != nil {
@@ -366,6 +516,14 @@ final class TerminalDrawerStore: ObservableObject {
         }
     }
 
+    func moveSession(from sourceID: UUID, to targetID: UUID) {
+        guard sourceID != targetID,
+              let fromIndex = sessions.firstIndex(where: { $0.id == sourceID }),
+              let toIndex = sessions.firstIndex(where: { $0.id == targetID }) else { return }
+        let moved = sessions.remove(at: fromIndex)
+        sessions.insert(moved, at: toIndex)
+    }
+
     func syncActiveSession(to url: URL, force: Bool = false) {
         guard let session = activeSession else { return }
         if force {
@@ -373,6 +531,7 @@ final class TerminalDrawerStore: ObservableObject {
         } else {
             session.changeDirectory(to: url)
         }
+        objectWillChange.send()
     }
 
     func applyTheme(_ prefs: AppPreferences) {
@@ -394,10 +553,14 @@ final class TerminalDrawerStore: ObservableObject {
 struct SwiftTermHostView: NSViewRepresentable {
     let session: TerminalSession
     let themeSignature: String
+    let onOpenLinkTarget: (TerminalLinkTarget) -> Void
+    let onBuildContextMenu: () -> NSMenu
 
     func makeNSView(context: Context) -> NSView {
         let container = NSView()
         let term = session.terminalView
+        term.onOpenLinkTarget = onOpenLinkTarget
+        term.onBuildContextMenu = onBuildContextMenu
         if term.superview !== container {
             term.removeFromSuperview()
             term.translatesAutoresizingMaskIntoConstraints = false
@@ -415,6 +578,8 @@ struct SwiftTermHostView: NSViewRepresentable {
 
     func updateNSView(_ container: NSView, context: Context) {
         let term = session.terminalView
+        term.onOpenLinkTarget = onOpenLinkTarget
+        term.onBuildContextMenu = onBuildContextMenu
         if term.superview !== container {
             container.subviews.forEach { $0.removeFromSuperview() }
             term.removeFromSuperview()
@@ -432,6 +597,25 @@ struct SwiftTermHostView: NSViewRepresentable {
 }
 
 @MainActor
+private final class TerminalMenuActionBox: NSObject {
+    private let handler: () -> Void
+    init(_ handler: @escaping () -> Void) { self.handler = handler }
+    @objc func invoke(_ sender: Any?) { handler() }
+}
+
+private var terminalMenuAssociatedKey: UInt8 = 0
+
+private extension NSMenuItem {
+    @MainActor
+    func bindAction(_ handler: @escaping () -> Void) {
+        let box = TerminalMenuActionBox(handler)
+        target = box
+        action = #selector(TerminalMenuActionBox.invoke(_:))
+        objc_setAssociatedObject(self, &terminalMenuAssociatedKey, box, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
+    }
+}
+
+@MainActor
 struct BottomDrawerView: View {
     @EnvironmentObject private var model: WorkspaceModel
     @ObservedObject var activePane: PaneModel
@@ -440,8 +624,25 @@ struct BottomDrawerView: View {
     @ObservedObject private var prefs = AppPreferences.shared
     @ObservedObject private var activityLog = ActivityLogStore.shared
 
+    @State private var renamingSessionID: UUID?
+    @State private var renameDraft = ""
+    @State private var draggingSessionID: UUID?
+    @State private var showSnippetsPopover = false
+    @State private var searchQuery = ""
+    @State private var searchCaseSensitive = false
+    @State private var searchRegex = false
+    @State private var searchNotFound = false
+    @FocusState private var searchFieldFocused: Bool
+
     private var themeSignature: String {
-        "\(prefs.theme.rawValue)-\(Int(round(prefs.themeIntensity * 100)))-\(prefs.appearanceMode.rawValue)"
+        "\(prefs.theme.rawValue)-\(Int(round(prefs.themeIntensity * 100)))-\(prefs.appearanceMode.rawValue)-\(Int(round(prefs.terminalFontSize * 10)))"
+    }
+
+    private var isTerminalSyncedWithActivePane: Bool {
+        guard let termDir = terminalStore.activeSession?.currentDirectory else { return true }
+        let a = termDir.resolvingSymlinksInPath().standardizedFileURL.path
+        let b = activePane.url.resolvingSymlinksInPath().standardizedFileURL.path
+        return a == b
     }
 
     var body: some View {
@@ -449,6 +650,10 @@ struct BottomDrawerView: View {
             Divider()
             headerBar
             Divider()
+            if model.bottomDrawerModule == .terminal, terminalStore.isSearchVisible {
+                terminalSearchBar
+                Divider()
+            }
             moduleContent
         }
         .background(prefs.resolvedPaneColor ?? Color(nsColor: .textBackgroundColor))
@@ -459,6 +664,14 @@ struct BottomDrawerView: View {
                 workspace.showBottomDrawer = false
                 workspace.save()
             }
+            terminalStore.onTerminalDirectoryChanged = { [weak workspace] newURL in
+                guard let workspace else { return }
+                var isDir: ObjCBool = false
+                guard FileManager.default.fileExists(atPath: newURL.path, isDirectory: &isDir), isDir.boolValue else { return }
+                if !FileService.sameDirectory(workspace.current.url, newURL) {
+                    workspace.current.navigate(newURL)
+                }
+            }
             if model.bottomDrawerModule == .terminal {
                 terminalStore.ensureInitialSession(at: activePane.url)
                 terminalStore.activeSession?.focus()
@@ -468,6 +681,16 @@ struct BottomDrawerView: View {
         .onChange(of: model.bottomDrawerModule) { module in
             if module == .terminal {
                 terminalStore.ensureInitialSession(at: activePane.url)
+                terminalStore.activeSession?.focus()
+            }
+        }
+        .onChange(of: terminalStore.isSearchVisible) { visible in
+            if visible {
+                searchNotFound = false
+                DispatchQueue.main.async { searchFieldFocused = true }
+            } else {
+                terminalStore.activeSession?.clearSearch()
+                searchNotFound = false
                 terminalStore.activeSession?.focus()
             }
         }
@@ -484,6 +707,204 @@ struct BottomDrawerView: View {
                 terminalStore.syncActiveSession(to: model.current.url, force: false)
             }
         }
+    }
+
+    private func insertSelectedPathsIntoTerminal(_ session: TerminalSession? = nil) {
+        guard let target = session ?? terminalStore.activeSession else { return }
+        let selected = model.current.selectedEntries.map(\.url)
+        let urls = selected.isEmpty ? [model.current.url] : selected
+        target.insertPaths(urls)
+    }
+
+    private func revealTerminalDirectoryInPane(_ session: TerminalSession? = nil) {
+        guard let target = session ?? terminalStore.activeSession else { return }
+        var isDir: ObjCBool = false
+        guard FileManager.default.fileExists(atPath: target.currentDirectory.path, isDirectory: &isDir), isDir.boolValue else { return }
+        model.current.navigate(target.currentDirectory)
+    }
+
+    private func handleLinkTarget(_ target: TerminalLinkTarget) {
+        switch target {
+        case .webURL(let url):
+            NSWorkspace.shared.open(url)
+        case .localPath(let url):
+            var isDir: ObjCBool = false
+            guard FileManager.default.fileExists(atPath: url.path, isDirectory: &isDir) else { return }
+            if isDir.boolValue {
+                model.current.navigate(url)
+            } else {
+                let parent = url.deletingLastPathComponent()
+                if !FileService.sameDirectory(model.current.url, parent) {
+                    model.current.navigate(parent)
+                }
+                let standardized = url.standardizedFileURL
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) {
+                    model.current.selection = [standardized]
+                    model.current.scrollTarget = standardized
+                }
+            }
+        }
+    }
+
+    private func buildContextMenu(for session: TerminalSession) -> NSMenu {
+        let menu = NSMenu()
+        let copyItem = NSMenuItem(title: L("复制", "Copy"), action: #selector(TerminalView.copy(_:)), keyEquivalent: "")
+        copyItem.target = session.terminalView
+        menu.addItem(copyItem)
+
+        let pasteItem = NSMenuItem(title: L("粘贴（支持文件路径）", "Paste (Supports File Paths)"), action: nil, keyEquivalent: "")
+        pasteItem.bindAction {
+            let pb = NSPasteboard.general
+            let fileURLs = pb.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true])?
+                .compactMap { ($0 as? NSURL).map { $0 as URL } } ?? []
+            if !fileURLs.isEmpty {
+                session.insertPaths(fileURLs)
+            } else {
+                session.terminalView.paste(self)
+            }
+        }
+        menu.addItem(pasteItem)
+
+        let insertSelectedItem = NSMenuItem(title: L("插入上方选中文件路径", "Insert Selected File Paths"), action: nil, keyEquivalent: "")
+        insertSelectedItem.bindAction { [weak session] in
+            self.insertSelectedPathsIntoTerminal(session)
+        }
+        menu.addItem(insertSelectedItem)
+
+        menu.addItem(.separator())
+
+        let findItem = NSMenuItem(title: L("在终端中查找…", "Find in Terminal…"), action: nil, keyEquivalent: "")
+        findItem.bindAction {
+            terminalStore.isSearchVisible = true
+        }
+        menu.addItem(findItem)
+
+        let clearItem = NSMenuItem(title: L("清屏", "Clear Screen"), action: nil, keyEquivalent: "")
+        clearItem.bindAction { [weak session] in
+            session?.clearScreen()
+        }
+        menu.addItem(clearItem)
+
+        menu.addItem(.separator())
+
+        let revealItem = NSMenuItem(title: L("在上方栏中打开终端当前目录", "Open Terminal Folder in Active Pane"), action: nil, keyEquivalent: "")
+        revealItem.bindAction { [weak session] in
+            self.revealTerminalDirectoryInPane(session)
+        }
+        menu.addItem(revealItem)
+
+        let cdItem = NSMenuItem(title: L("切换终端到上方当前目录", "cd to Active Pane Folder"), action: nil, keyEquivalent: "")
+        cdItem.bindAction { [weak session] in
+            session?.forceChangeDirectory(to: model.current.url)
+        }
+        menu.addItem(cdItem)
+
+        menu.addItem(.separator())
+
+        let newTabItem = NSMenuItem(title: L("新建终端标签页", "New Terminal Tab"), action: nil, keyEquivalent: "")
+        newTabItem.bindAction {
+            terminalStore.addSession(at: model.current.url)
+        }
+        menu.addItem(newTabItem)
+
+        let splitItem = NSMenuItem(
+            title: terminalStore.splitSessionID != nil ? L("取消并排拆分", "Unsplit Terminal") : L("并排拆分终端", "Split Side by Side"),
+            action: nil,
+            keyEquivalent: ""
+        )
+        splitItem.bindAction {
+            terminalStore.toggleSplit(at: model.current.url)
+        }
+        menu.addItem(splitItem)
+
+        return menu
+    }
+
+    private var terminalSearchBar: some View {
+        HStack(spacing: 6) {
+            Image(systemName: "magnifyingglass")
+                .font(.system(size: 11))
+                .foregroundStyle(.secondary)
+            TextField(L("在终端输出中查找…", "Find in terminal output…"), text: $searchQuery)
+                .textFieldStyle(.plain)
+                .font(.system(size: 12))
+                .focused($searchFieldFocused)
+                .onSubmit {
+                    runSearch(forward: true)
+                }
+                .onChange(of: searchQuery) { newVal in
+                    if newVal.isEmpty {
+                        terminalStore.activeSession?.clearSearch()
+                        searchNotFound = false
+                    } else {
+                        runSearch(forward: true)
+                    }
+                }
+                .onExitCommand {
+                    terminalStore.isSearchVisible = false
+                }
+
+            if searchNotFound && !searchQuery.isEmpty {
+                Text(L("无匹配", "No matches"))
+                    .font(.system(size: 10.5))
+                    .foregroundStyle(.secondary)
+            }
+
+            Button {
+                searchCaseSensitive.toggle()
+                if !searchQuery.isEmpty { runSearch(forward: true) }
+            } label: {
+                Text("Aa")
+                    .font(.system(size: 10.5, weight: .semibold, design: .monospaced))
+                    .padding(.horizontal, 5)
+                    .padding(.vertical, 2)
+                    .background(
+                        RoundedRectangle(cornerRadius: 4)
+                            .fill(searchCaseSensitive ? Color.accentColor.opacity(0.22) : Color.clear)
+                    )
+                    .foregroundStyle(searchCaseSensitive ? Color.accentColor : Color.secondary)
+            }
+            .buttonStyle(.plain)
+            .help(L("区分大小写", "Match Case"))
+
+            Button {
+                searchRegex.toggle()
+                if !searchQuery.isEmpty { runSearch(forward: true) }
+            } label: {
+                Text(".*")
+                    .font(.system(size: 10.5, weight: .semibold, design: .monospaced))
+                    .padding(.horizontal, 5)
+                    .padding(.vertical, 2)
+                    .background(
+                        RoundedRectangle(cornerRadius: 4)
+                            .fill(searchRegex ? Color.accentColor.opacity(0.22) : Color.clear)
+                    )
+                    .foregroundStyle(searchRegex ? Color.accentColor : Color.secondary)
+            }
+            .buttonStyle(.plain)
+            .help(L("使用正则表达式", "Use Regular Expression"))
+
+            Divider().frame(height: 12)
+
+            drawerIconButton(symbol: "chevron.up", size: 10.5, weight: .semibold, tint: .secondary, disabled: searchQuery.isEmpty, tooltip: L("上一个匹配", "Previous Match")) {
+                runSearch(forward: false)
+            }
+            drawerIconButton(symbol: "chevron.down", size: 10.5, weight: .semibold, tint: .secondary, disabled: searchQuery.isEmpty, tooltip: L("下一个匹配", "Next Match")) {
+                runSearch(forward: true)
+            }
+            drawerIconButton(symbol: "xmark", size: 10, weight: .semibold, tint: .secondary, tooltip: L("关闭查找 (Esc)", "Close Find (Esc)")) {
+                terminalStore.isSearchVisible = false
+            }
+        }
+        .padding(.horizontal, 10)
+        .frame(height: 28)
+        .background(prefs.resolvedBarColor ?? Color(nsColor: .windowBackgroundColor))
+    }
+
+    private func runSearch(forward: Bool) {
+        guard let session = terminalStore.activeSession else { return }
+        let found = session.find(searchQuery, forward: forward, caseSensitive: searchCaseSensitive, regex: searchRegex)
+        searchNotFound = !found
     }
 
     private var headerBar: some View {
@@ -552,7 +973,7 @@ struct BottomDrawerView: View {
 
                     drawerIconButton(
                         symbol: "rectangle.split.2x1",
-                        tint: terminalStore.splitSessionID != nil ? Color.accentColor : Color.secondary,
+                        tint: terminalStore.splitSessionID != nil ? Color.accentColor : Color.primary,
                         tooltip: terminalStore.splitSessionID != nil
                             ? L("取消并排拆分终端", "Unsplit Terminal")
                             : L("并排拆分终端", "Split Terminal Side by Side")
@@ -561,17 +982,55 @@ struct BottomDrawerView: View {
                     }
 
                     drawerIconButton(
-                        symbol: "eraser",
-                        tint: .secondary,
+                        symbol: "text.insert",
                         disabled: terminalStore.activeSession == nil,
-                        tooltip: L("清空当前终端屏幕 (Ctrl+L)", "Clear Active Terminal (Ctrl+L)")
+                        tooltip: L("插入上方选中文件路径 (⇧⌘I)", "Insert Selected File Paths (⇧⌘I)")
+                    ) {
+                        insertSelectedPathsIntoTerminal()
+                    }
+
+                    Button {
+                        showSnippetsPopover.toggle()
+                    } label: {
+                        Image(systemName: "bolt.fill")
+                            .font(.system(size: 10.5))
+                            .foregroundStyle(showSnippetsPopover ? Color.accentColor : Color.primary)
+                            .frame(width: 22, height: 20)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.borderless)
+                    .disabled(terminalStore.activeSession == nil)
+                    .help(L("快捷命令片段", "Command Snippets"))
+                    .overlay(NativeTooltipOverlay(text: L("快捷命令片段", "Command Snippets")).allowsHitTesting(false))
+                    .popover(isPresented: $showSnippetsPopover, arrowEdge: .top) {
+                        TerminalSnippetsPopover(
+                            prefs: prefs,
+                            onRun: { snippet in
+                                terminalStore.activeSession?.sendSnippet(snippet)
+                                showSnippetsPopover = false
+                            }
+                        )
+                    }
+
+                    drawerIconButton(
+                        symbol: "magnifyingglass",
+                        tint: terminalStore.isSearchVisible ? Color.accentColor : Color.primary,
+                        disabled: terminalStore.activeSession == nil,
+                        tooltip: L("在终端中查找 (⌘F)", "Find in Terminal (⌘F)")
+                    ) {
+                        terminalStore.isSearchVisible.toggle()
+                    }
+
+                    drawerIconButton(
+                        symbol: "eraser",
+                        disabled: terminalStore.activeSession == nil,
+                        tooltip: L("清空当前终端屏幕 (⌘K / Ctrl+L)", "Clear Active Terminal (⌘K / Ctrl+L)")
                     ) {
                         terminalStore.activeSession?.clearScreen()
                     }
 
                     drawerIconButton(
                         symbol: "trash",
-                        tint: .secondary,
                         disabled: terminalStore.activeSession == nil,
                         tooltip: L("关闭当前终端会话", "Kill Active Terminal Session")
                     ) {
@@ -588,18 +1047,33 @@ struct BottomDrawerView: View {
 
                     drawerIconButton(
                         symbol: "arrow.triangle.2.circlepath",
-                        tooltip: L("同步目录：立即 cd 到当前激活栏", "Sync Folder: cd to Active Pane")
+                        tint: isTerminalSyncedWithActivePane ? .secondary : .primary,
+                        disabled: terminalStore.activeSession == nil || isTerminalSyncedWithActivePane,
+                        tooltip: isTerminalSyncedWithActivePane
+                            ? L("终端与当前栏目录一致", "Terminal and active pane are already in the same folder")
+                            : L("同步目录：立即 cd 到当前激活栏", "Sync Folder: cd to Active Pane")
                     ) {
                         terminalStore.syncActiveSession(to: activePane.url, force: true)
                     }
 
                     drawerIconButton(
+                        symbol: "arrow.up.to.line",
+                        tint: isTerminalSyncedWithActivePane ? .secondary : .primary,
+                        disabled: terminalStore.activeSession == nil || isTerminalSyncedWithActivePane,
+                        tooltip: isTerminalSyncedWithActivePane
+                            ? L("终端与当前栏目录一致", "Terminal and active pane are already in the same folder")
+                            : L("反向同步：在上方栏中打开终端当前目录", "Reverse Sync: Open Terminal Folder in Active Pane")
+                    ) {
+                        revealTerminalDirectoryInPane()
+                    }
+
+                    drawerIconButton(
                         symbol: terminalStore.autoFollowActivePane ? "link.circle.fill" : "link.circle",
                         size: 11.5,
-                        tint: terminalStore.autoFollowActivePane ? Color.accentColor : Color.secondary,
+                        tint: terminalStore.autoFollowActivePane ? Color.accentColor : Color.primary,
                         tooltip: terminalStore.autoFollowActivePane
-                            ? L("自动跟随已开启：切换目录时终端自动 cd", "Auto-Follow ON: Terminal follows active folder")
-                            : L("开启自动跟随：切换目录时终端自动 cd", "Enable Auto-Follow Active Folder")
+                            ? L("双向自动跟随已开启：面板与终端目录实时同步", "Bidirectional Auto-Follow ON: Pane & Terminal stay in sync")
+                            : L("开启双向自动跟随：面板与终端目录实时同步", "Enable Bidirectional Auto-Follow")
                     ) {
                         terminalStore.autoFollowActivePane.toggle()
                         if terminalStore.autoFollowActivePane {
@@ -668,38 +1142,47 @@ struct BottomDrawerView: View {
     }
 
     private func terminalTabChip(session: TerminalSession, index: Int) -> some View {
-        let isActive = terminalStore.activeSessionID == session.id
-        let isSplit = terminalStore.splitSessionID == session.id
-        return HStack(spacing: 5) {
-            Image(systemName: "terminal.fill")
-                .font(.system(size: 9.5))
-                .foregroundStyle(isActive ? Color.accentColor : (isSplit ? .orange : .secondary))
-            Text("\(index): \(session.title)")
-                .font(.system(size: 11, weight: isActive ? .semibold : .regular))
-                .lineLimit(1)
-                .truncationMode(.middle)
-                .frame(maxWidth: 130)
-            if terminalStore.sessions.count > 1 {
-                Button {
-                    terminalStore.closeSession(session.id)
-                } label: {
-                    Image(systemName: "xmark")
-                        .font(.system(size: 8.5, weight: .semibold))
-                        .foregroundStyle(.secondary)
-                }
-                .buttonStyle(.plain)
-            }
-        }
-        .padding(.horizontal, 7)
-        .padding(.vertical, 3)
-        .background(
-            RoundedRectangle(cornerRadius: 5, style: .continuous)
-                .fill(isActive ? Color.accentColor.opacity(0.16) : (isSplit ? Color.orange.opacity(0.12) : Color.primary.opacity(0.05)))
+        TerminalTabChipView(
+            session: session,
+            index: index,
+            isActive: terminalStore.activeSessionID == session.id,
+            isSplit: terminalStore.splitSessionID == session.id,
+            canClose: terminalStore.sessions.count > 1,
+            isRenaming: renamingSessionID == session.id,
+            renameDraft: $renameDraft,
+            onSelect: { terminalStore.selectSession(session.id) },
+            onBeginRename: {
+                renameDraft = session.displayTitle
+                renamingSessionID = session.id
+            },
+            onCommitRename: {
+                let trimmed = renameDraft.trimmingCharacters(in: .whitespacesAndNewlines)
+                session.customTitle = trimmed.isEmpty ? nil : trimmed
+                renamingSessionID = nil
+                session.focus()
+            },
+            onCancelRename: {
+                renamingSessionID = nil
+                session.focus()
+            },
+            onClose: { terminalStore.closeSession(session.id) }
         )
-        .contentShape(Rectangle())
-        .onTapGesture {
-            terminalStore.selectSession(session.id)
+        .onDrag {
+            draggingSessionID = session.id
+            return NSItemProvider(object: session.id.uuidString as NSString)
         }
+        .onDrop(
+            of: [.plainText],
+            delegate: TerminalTabReorderDelegate(
+                targetID: session.id,
+                draggingID: $draggingSessionID,
+                onMove: { fromID, toID in
+                    withAnimation(.easeInOut(duration: 0.15)) {
+                        terminalStore.moveSession(from: fromID, to: toID)
+                    }
+                }
+            )
+        )
     }
 
     @ViewBuilder
@@ -744,15 +1227,24 @@ struct BottomDrawerView: View {
 
     private func terminalPane(for session: TerminalSession) -> some View {
         ZStack(alignment: .bottomTrailing) {
-            SwiftTermHostView(session: session, themeSignature: themeSignature)
-                .padding(.horizontal, 6)
-                .padding(.vertical, 4)
-                .onDrop(
-                    of: [.fileURL, WorkspaceModel.fileDrag, WorkspaceModel.directoryProxy],
-                    isTargeted: nil
-                ) { providers in
-                    handleFileDrop(providers, into: session)
+            SwiftTermHostView(
+                session: session,
+                themeSignature: themeSignature,
+                onOpenLinkTarget: { target in
+                    handleLinkTarget(target)
+                },
+                onBuildContextMenu: {
+                    buildContextMenu(for: session)
                 }
+            )
+            .padding(.horizontal, 6)
+            .padding(.vertical, 4)
+            .onDrop(
+                of: [.fileURL, WorkspaceModel.fileDrag, WorkspaceModel.directoryProxy],
+                isTargeted: nil
+            ) { providers in
+                handleFileDrop(providers, into: session)
+            }
 
             if !session.isRunning {
                 HStack(spacing: 8) {
@@ -860,6 +1352,236 @@ struct BottomDrawerView: View {
                 }
             }
         }
+    }
+}
+
+private struct TerminalTabChipView: View {
+    @ObservedObject var session: TerminalSession
+    let index: Int
+    let isActive: Bool
+    let isSplit: Bool
+    let canClose: Bool
+    let isRenaming: Bool
+    @Binding var renameDraft: String
+    let onSelect: () -> Void
+    let onBeginRename: () -> Void
+    let onCommitRename: () -> Void
+    let onCancelRename: () -> Void
+    let onClose: () -> Void
+    @FocusState private var renameFocused: Bool
+
+    var body: some View {
+        HStack(spacing: 5) {
+            Image(systemName: "terminal.fill")
+                .font(.system(size: 9.5))
+                .foregroundStyle(isActive ? Color.accentColor : (isSplit ? .orange : .secondary))
+            if isRenaming {
+                TextField("", text: $renameDraft)
+                    .textFieldStyle(.plain)
+                    .font(.system(size: 11, weight: .semibold))
+                    .frame(width: 96)
+                    .focused($renameFocused)
+                    .onSubmit(onCommitRename)
+                    .onExitCommand(perform: onCancelRename)
+                    .onAppear {
+                        DispatchQueue.main.async { renameFocused = true }
+                    }
+            } else {
+                Text(session.displayTitle)
+                    .font(.system(size: 11, weight: isActive ? .semibold : .regular))
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                    .frame(maxWidth: 130)
+            }
+            if canClose && !isRenaming {
+                Button(action: onClose) {
+                    Image(systemName: "xmark")
+                        .font(.system(size: 8.5, weight: .semibold))
+                        .foregroundStyle(.secondary)
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        .padding(.horizontal, 7)
+        .padding(.vertical, 3)
+        .background(
+            RoundedRectangle(cornerRadius: 5, style: .continuous)
+                .fill(isActive ? Color.accentColor.opacity(0.16) : (isSplit ? Color.orange.opacity(0.12) : Color.primary.opacity(0.05)))
+        )
+        .contentShape(Rectangle())
+        .help(
+            "\(session.currentDirectory.path)\n"
+            + (index <= 9 ? "⌥⌘\(index) · " : "")
+            + L("双击重命名 · 拖动调整顺序", "Double-click to rename · Drag to reorder")
+        )
+        .onTapGesture(count: 2) {
+            onSelect()
+            onBeginRename()
+        }
+        .onTapGesture(count: 1) {
+            if !isRenaming { onSelect() }
+        }
+    }
+}
+
+@MainActor
+private struct TerminalSnippetsPopover: View {
+    @ObservedObject var prefs: AppPreferences
+    let onRun: (TerminalSnippet) -> Void
+
+    @State private var addingNew = false
+    @State private var newTitle = ""
+    @State private var newCommand = ""
+    @State private var newAutoExecute = true
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                Text(L("快捷命令片段", "Command Snippets"))
+                    .font(.system(size: 12, weight: .semibold))
+                Spacer()
+                Button {
+                    addingNew.toggle()
+                } label: {
+                    Image(systemName: addingNew ? "minus.circle" : "plus.circle")
+                        .font(.system(size: 12))
+                }
+                .buttonStyle(.borderless)
+                .help(L("添加自定义命令", "Add Custom Snippet"))
+            }
+
+            if addingNew {
+                VStack(alignment: .leading, spacing: 6) {
+                    TextField(L("名称（如：启动服务）", "Title (e.g. Start Dev)"), text: $newTitle)
+                        .textFieldStyle(.roundedBorder)
+                        .font(.system(size: 11.5))
+                    TextField(L("命令（如：npm run dev）", "Command (e.g. npm run dev)"), text: $newCommand)
+                        .textFieldStyle(.roundedBorder)
+                        .font(.system(size: 11.5, design: .monospaced))
+                    HStack {
+                        Toggle(L("点击后立即回车执行", "Auto-run on click"), isOn: $newAutoExecute)
+                            .toggleStyle(.checkbox)
+                            .font(.system(size: 11))
+                        Spacer()
+                        Button(L("保存", "Save")) {
+                            let cmd = newCommand.trimmingCharacters(in: .whitespacesAndNewlines)
+                            guard !cmd.isEmpty else { return }
+                            let title = newTitle.trimmingCharacters(in: .whitespacesAndNewlines)
+                            prefs.terminalSnippets.append(
+                                TerminalSnippet(
+                                    title: title.isEmpty ? cmd : title,
+                                    command: cmd,
+                                    autoExecute: newAutoExecute
+                                )
+                            )
+                            newTitle = ""
+                            newCommand = ""
+                            addingNew = false
+                        }
+                        .controlSize(.small)
+                        .buttonStyle(.borderedProminent)
+                        .disabled(newCommand.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    }
+                }
+                .padding(8)
+                .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 6))
+            }
+
+            Divider()
+
+            if prefs.terminalSnippets.isEmpty {
+                Text(L("暂无快捷命令", "No snippets yet"))
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .padding(.vertical, 8)
+            } else {
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 4) {
+                        ForEach(prefs.terminalSnippets) { snippet in
+                            HStack(spacing: 6) {
+                                Button {
+                                    onRun(snippet)
+                                } label: {
+                                    VStack(alignment: .leading, spacing: 2) {
+                                        HStack(spacing: 4) {
+                                            Text(snippet.title)
+                                                .font(.system(size: 11.5, weight: .medium))
+                                                .foregroundStyle(.primary)
+                                            if !snippet.autoExecute {
+                                                Text(L("仅输入", "Insert"))
+                                                    .font(.system(size: 9))
+                                                    .padding(.horizontal, 4)
+                                                    .padding(.vertical, 1)
+                                                    .background(Color.secondary.opacity(0.15), in: Capsule())
+                                                    .foregroundStyle(.secondary)
+                                            }
+                                        }
+                                        Text(snippet.command)
+                                            .font(.system(size: 10.5, design: .monospaced))
+                                            .foregroundStyle(.secondary)
+                                            .lineLimit(1)
+                                            .truncationMode(.tail)
+                                    }
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                                    .padding(.vertical, 4)
+                                    .padding(.horizontal, 6)
+                                    .contentShape(Rectangle())
+                                }
+                                .buttonStyle(.plain)
+
+                                Button {
+                                    prefs.terminalSnippets.removeAll { $0.id == snippet.id }
+                                } label: {
+                                    Image(systemName: "trash")
+                                        .font(.system(size: 10))
+                                        .foregroundStyle(.secondary)
+                                }
+                                .buttonStyle(.borderless)
+                                .help(L("删除", "Delete"))
+                            }
+                            .background(Color.primary.opacity(0.03), in: RoundedRectangle(cornerRadius: 5))
+                        }
+                    }
+                }
+                .frame(maxHeight: 220)
+            }
+
+            Divider()
+            HStack {
+                Button(L("恢复默认命令", "Reset Defaults")) {
+                    prefs.terminalSnippets = TerminalSnippet.defaults
+                }
+                .buttonStyle(.borderless)
+                .font(.system(size: 11))
+                .foregroundStyle(.secondary)
+                Spacer()
+                Text(L("点击即发送至当前终端", "Click to send to active terminal"))
+                    .font(.system(size: 10))
+                    .foregroundStyle(.tertiary)
+            }
+        }
+        .padding(10)
+        .frame(width: 320)
+    }
+}
+
+private struct TerminalTabReorderDelegate: DropDelegate {
+    let targetID: UUID
+    @Binding var draggingID: UUID?
+    let onMove: (UUID, UUID) -> Void
+
+    func dropEntered(info: DropInfo) {
+        guard let sourceID = draggingID, sourceID != targetID else { return }
+        onMove(sourceID, targetID)
+    }
+
+    func dropUpdated(info: DropInfo) -> DropProposal? {
+        DropProposal(operation: .move)
+    }
+
+    func performDrop(info: DropInfo) -> Bool {
+        draggingID = nil
+        return true
     }
 }
 

@@ -708,6 +708,22 @@ struct SettingsView: View {
                 Divider().padding(.vertical, 2)
 
                 settingsRow(
+                    title: L("内置终端字号", "Built-in Terminal Font Size"),
+                    subtitle: L("也支持在终端内按 ⌘+ / ⌘- / ⌘0 实时缩放", "Also zoom live inside the terminal with ⌘+ / ⌘- / ⌘0")
+                ) {
+                    HStack(spacing: 8) {
+                        Slider(value: $prefs.terminalFontSize, in: 9.0...26.0, step: 0.5)
+                            .frame(width: 135)
+                        Text(String(format: "%.1f pt", prefs.terminalFontSize))
+                            .font(.system(size: 11.5, design: .monospaced))
+                            .foregroundStyle(.secondary)
+                            .frame(width: 50, alignment: .trailing)
+                    }
+                }
+
+                Divider().padding(.vertical, 2)
+
+                settingsRow(
                     title: L("默认代码编辑器", "Preferred Code Editor"),
                     subtitle: L("右键文件或文件夹时显示「用此编辑器打开」", "Adds 'Open in <Editor>' to file & folder context menus")
                 ) {

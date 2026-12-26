@@ -572,7 +572,11 @@ struct ShortcutsSheet: View {
                     ShortcutItem(keys: ["⌥⌘A"], action: L("活动日志", "Activity Log")),
                     ShortcutItem(keys: ["⇧⌘U"], action: L("分析目录占用空间", "Disk Usage Analyzer"), note: L("交互式环形图 + 占比条下钻", "Interactive ring chart + drill-down")),
                     ShortcutItem(keys: ["⌥⌘F"], action: L("查找重复文件", "Duplicate File Finder")),
-                    ShortcutItem(keys: ["⌃`"], action: L("显示 / 隐藏底部抽屉（内置终端）", "Toggle Bottom Drawer (Terminal)"), note: L("支持多终端标签、并排分屏与目录同步", "Multi-tab, side-by-side split & folder sync")),
+                    ShortcutItem(keys: ["⌃`"], action: L("显示 / 隐藏底部抽屉（内置终端）", "Toggle Bottom Drawer (Terminal)"), note: L("支持多终端标签、并排分屏、双向目录同步与快捷命令", "Multi-tab, split, bidirectional sync & snippets")),
+                    ShortcutItem(keys: ["⌥⌘1–9"], action: L("切换第 1–9 个终端标签页", "Switch to Terminal Tab 1–9"), note: L("底部抽屉未展开时会自动打开并聚焦", "Opens and focuses bottom terminal automatically")),
+                    ShortcutItem(keys: ["⌘K", "⌘F"], action: L("终端清屏 / 终端内搜索", "Clear Terminal / Find in Terminal"), note: L("焦点在内置终端内时生效", "When built-in terminal is focused")),
+                    ShortcutItem(keys: ["⌘+", "⌘-", "⌘0"], action: L("终端字体放大 / 缩小 / 重置", "Terminal Zoom In / Out / Reset"), note: L("焦点在内置终端内时生效", "When built-in terminal is focused")),
+                    ShortcutItem(keys: ["⇧⌘I"], action: L("插入上方选中文件路径到终端", "Insert Selected Paths into Terminal"), note: L("焦点在内置终端内时生效 · 也支持 ⌘+点击 路径跳转", "When terminal is focused · ⌘+Click opens paths/URLs")),
                     ShortcutItem(keys: ["⌃⌘T"], action: L("在终端中打开", "Open in Terminal"), note: L("支持 Terminal / iTerm2 / Warp / Ghostty", "Terminal / iTerm2 / Warp / Ghostty")),
                 ]
             ),

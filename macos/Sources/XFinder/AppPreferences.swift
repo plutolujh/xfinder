@@ -308,6 +308,21 @@ enum PreferredEditorApp: String, CaseIterable, Identifiable, Codable, Sendable {
     var isInstalled: Bool { installedAppURL != nil }
 }
 
+struct TerminalSnippet: Identifiable, Codable, Equatable, Sendable {
+    var id: UUID = UUID()
+    var title: String
+    var command: String
+    var autoExecute: Bool = true
+
+    static let defaults: [TerminalSnippet] = [
+        TerminalSnippet(title: "Git Status", command: "git status", autoExecute: true),
+        TerminalSnippet(title: "Git Log (10)", command: "git log --oneline -n 10", autoExecute: true),
+        TerminalSnippet(title: "Folder Sizes", command: "du -sh * | sort -h", autoExecute: true),
+        TerminalSnippet(title: "Listening Ports", command: "lsof -iTCP -sTCP:LISTEN -P -n", autoExecute: true),
+        TerminalSnippet(title: "HTTP Server (:8000)", command: "python3 -m http.server 8000", autoExecute: false),
+    ]
+}
+
 struct XFinderSettingsBackup: Codable, Sendable {
     var version: Int = 1
     var exportedAt: Date = Date()
@@ -326,6 +341,8 @@ struct XFinderSettingsBackup: Codable, Sendable {
     var preferredTerminal: String
     var preferredEditor: PreferredEditorApp
     var defaultBottomDrawerModule: BottomDrawerModule?
+    var terminalFontSize: Double?
+    var terminalSnippets: [TerminalSnippet]?
     var inspectorWordWrap: Bool
     var zipIgnoreMacMetadata: Bool
     var language: String
@@ -394,6 +411,23 @@ final class AppPreferences: ObservableObject {
     @Published var defaultBottomDrawerModule: BottomDrawerModule {
         didSet { defaults.set(defaultBottomDrawerModule.rawValue, forKey: Keys.defaultBottomDrawerModule) }
     }
+    @Published var terminalFontSize: Double {
+        didSet {
+            let clamped = min(max(terminalFontSize, 9.0), 26.0)
+            if clamped != terminalFontSize {
+                terminalFontSize = clamped
+                return
+            }
+            defaults.set(clamped, forKey: Keys.terminalFontSize)
+        }
+    }
+    @Published var terminalSnippets: [TerminalSnippet] {
+        didSet {
+            if let encoded = try? JSONEncoder().encode(terminalSnippets) {
+                defaults.set(encoded, forKey: Keys.terminalSnippets)
+            }
+        }
+    }
     @Published var inspectorWordWrap: Bool {
         didSet { defaults.set(inspectorWordWrap, forKey: Keys.inspectorWordWrap) }
     }
@@ -433,6 +467,8 @@ final class AppPreferences: ObservableObject {
         static let defaultShowHidden = "xfinder.defaultShowHidden"
         static let preferredEditor = "xfinder.preferredEditor"
         static let defaultBottomDrawerModule = "xfinder.defaultBottomDrawerModule"
+        static let terminalFontSize = "xfinder.terminalFontSize"
+        static let terminalSnippets = "xfinder.terminalSnippets"
         static let inspectorWordWrap = "xfinder.inspectorWordWrap"
         static let zipIgnoreMacMetadata = "xfinder.zipIgnoreMacMetadata"
     }
@@ -455,8 +491,28 @@ final class AppPreferences: ObservableObject {
             ?? PreferredEditorApp.allCases.first(where: \.isInstalled)
             ?? .textEdit
         self.defaultBottomDrawerModule = defaults.string(forKey: Keys.defaultBottomDrawerModule).flatMap(BottomDrawerModule.init(rawValue:)) ?? .terminal
+        let savedFontSize = defaults.object(forKey: Keys.terminalFontSize) as? Double ?? 12.5
+        self.terminalFontSize = min(max(savedFontSize, 9.0), 26.0)
+        if let data = defaults.data(forKey: Keys.terminalSnippets),
+           let decoded = try? JSONDecoder().decode([TerminalSnippet].self, from: data) {
+            self.terminalSnippets = decoded
+        } else {
+            self.terminalSnippets = TerminalSnippet.defaults
+        }
         self.inspectorWordWrap = defaults.object(forKey: Keys.inspectorWordWrap) as? Bool ?? true
         self.zipIgnoreMacMetadata = defaults.object(forKey: Keys.zipIgnoreMacMetadata) as? Bool ?? true
+    }
+
+    func zoomInTerminalFont() {
+        terminalFontSize = min(26.0, (terminalFontSize * 2).rounded() / 2 + 1.0)
+    }
+
+    func zoomOutTerminalFont() {
+        terminalFontSize = max(9.0, (terminalFontSize * 2).rounded() / 2 - 1.0)
+    }
+
+    func resetTerminalFontSize() {
+        terminalFontSize = 12.5
     }
 
     func applyAppearance() {
@@ -520,6 +576,8 @@ final class AppPreferences: ObservableObject {
             preferredTerminal: PreferredTerminalApp.current.rawValue,
             preferredEditor: preferredEditor,
             defaultBottomDrawerModule: defaultBottomDrawerModule,
+            terminalFontSize: terminalFontSize,
+            terminalSnippets: terminalSnippets,
             inspectorWordWrap: inspectorWordWrap,
             zipIgnoreMacMetadata: zipIgnoreMacMetadata,
             language: AppLocalization.shared.language.rawValue,
@@ -552,6 +610,12 @@ final class AppPreferences: ObservableObject {
         }
         preferredEditor = backup.preferredEditor
         defaultBottomDrawerModule = backup.defaultBottomDrawerModule ?? .terminal
+        if let fontSize = backup.terminalFontSize {
+            terminalFontSize = min(max(fontSize, 9.0), 26.0)
+        }
+        if let snippets = backup.terminalSnippets {
+            terminalSnippets = snippets
+        }
         inspectorWordWrap = backup.inspectorWordWrap
         zipIgnoreMacMetadata = backup.zipIgnoreMacMetadata
         if let lang = AppLanguage(rawValue: backup.language) {
@@ -579,6 +643,8 @@ final class AppPreferences: ObservableObject {
         defaultCalculateFolderSizes = false
         preferredEditor = PreferredEditorApp.allCases.first(where: \.isInstalled) ?? .textEdit
         defaultBottomDrawerModule = .terminal
+        terminalFontSize = 12.5
+        terminalSnippets = TerminalSnippet.defaults
         inspectorWordWrap = true
         zipIgnoreMacMetadata = true
         PreferredTerminalApp.current = .terminal

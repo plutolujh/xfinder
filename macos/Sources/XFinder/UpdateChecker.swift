@@ -139,7 +139,7 @@ enum UpdateCheckerError: LocalizedError {
 final class UpdateManager: ObservableObject {
     static let shared = UpdateManager()
     nonisolated static let expectedBundleID = "app.xfinder.files"
-    static let fallbackVersion = "0.8.11"
+    static let fallbackVersion = "0.8.12"
 
     enum State: Equatable {
         case idle
