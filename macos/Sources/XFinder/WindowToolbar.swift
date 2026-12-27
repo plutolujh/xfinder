@@ -129,6 +129,13 @@ struct WindowToolbar: NSViewRepresentable {
                     if !item.isNavigational {
                         item.isNavigational = true
                     }
+                    let navTitle = L("导航", "Navigation")
+                    if item.label != navTitle { item.label = navTitle }
+                    if item.paletteLabel != navTitle { item.paletteLabel = navTitle }
+                } else if raw == "history" || raw.hasSuffix(".history") || raw.hasSuffix(":history") {
+                    let historyTitle = L("撤销 / 重做", "Undo / Redo")
+                    if item.label != historyTitle { item.label = historyTitle }
+                    if item.paletteLabel != historyTitle { item.paletteLabel = historyTitle }
                 }
             }
         }

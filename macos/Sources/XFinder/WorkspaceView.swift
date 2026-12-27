@@ -54,27 +54,33 @@ struct WorkspaceView: View {
         }
         .toolbar(id: "xfinder.main.toolbar") {
             ToolbarItem(id: "navigation", placement: .navigation) {
-                ControlGroup {
+                HStack(spacing: 2) {
                     Button {
                         model.current.back()
                     } label: {
-                        Label(L("后退"), systemImage: "chevron.left")
+                        Image(systemName: "chevron.left")
+                            .font(.system(size: 13, weight: .medium))
+                            .frame(width: 24, height: 22)
+                            .contentShape(Rectangle())
                     }
+                    .buttonStyle(.borderless)
                     .disabled(!model.current.canBack)
                     .help(L("后退") + " (⌘[)")
+                    .accessibilityLabel(L("后退"))
 
                     Button {
                         model.current.forward()
                     } label: {
-                        Label(L("前进"), systemImage: "chevron.right")
+                        Image(systemName: "chevron.right")
+                            .font(.system(size: 13, weight: .medium))
+                            .frame(width: 24, height: 22)
+                            .contentShape(Rectangle())
                     }
+                    .buttonStyle(.borderless)
                     .disabled(!model.current.canForward)
                     .help(L("前进") + " (⌘])")
-                } label: {
-                    Label(L("导航", "Navigation"), systemImage: "chevron.left")
+                    .accessibilityLabel(L("前进"))
                 }
-                .controlSize(.small)
-                .font(.system(size: 12.5, weight: .regular))
             }
 
             ToolbarItem(id: "spacer", placement: .automatic) {
@@ -102,28 +108,42 @@ struct WorkspaceView: View {
                 .pickerStyle(.segmented)
             }
 
+            if #available(macOS 26.0, *) {
+                ToolbarSpacer(.fixed, placement: .primaryAction)
+            }
+
             ToolbarItem(id: "history", placement: .primaryAction) {
-                ControlGroup {
+                HStack(spacing: 2) {
                     Button {
                         model.undoLastAction()
                     } label: {
-                        Label(L("撤销"), systemImage: "arrow.uturn.backward")
+                        Image(systemName: "arrow.uturn.backward")
+                            .font(.system(size: 13, weight: .medium))
+                            .frame(width: 24, height: 22)
+                            .contentShape(Rectangle())
                     }
+                    .buttonStyle(.borderless)
                     .disabled(!model.undoStack.canUndo)
                     .help("\(model.undoStack.undoTitle) (⌘Z)")
+                    .accessibilityLabel(L("撤销"))
 
                     Button {
                         model.redoLastAction()
                     } label: {
-                        Label(L("重做"), systemImage: "arrow.uturn.forward")
+                        Image(systemName: "arrow.uturn.forward")
+                            .font(.system(size: 13, weight: .medium))
+                            .frame(width: 24, height: 22)
+                            .contentShape(Rectangle())
                     }
+                    .buttonStyle(.borderless)
                     .disabled(!model.undoStack.canRedo)
                     .help("\(model.undoStack.redoTitle) (⇧⌘Z)")
-                } label: {
-                    Label(L("撤销 / 重做", "Undo / Redo"), systemImage: "arrow.uturn.backward")
+                    .accessibilityLabel(L("重做"))
                 }
-                .controlSize(.small)
-                .font(.system(size: 12.5, weight: .regular))
+            }
+
+            if #available(macOS 26.0, *) {
+                ToolbarSpacer(.fixed, placement: .primaryAction)
             }
 
             ToolbarItem(id: "showHidden", placement: .primaryAction) {
@@ -515,7 +535,7 @@ struct WorkspaceView: View {
                         return nil
                     }
                 case "k":
-                    model.terminalStore.activeSession?.clearScreen()
+                    model.terminalStore.focusedSession?.clearScreen()
                     return nil
                 case "f":
                     model.terminalStore.isSearchVisible = true
@@ -549,6 +569,9 @@ struct WorkspaceView: View {
             return event
         }
         if NSApp.keyWindow?.firstResponder is TerminalView {
+            return event
+        }
+        if NSApp.keyWindow?.firstResponder is ClipboardFocusHostView {
             return event
         }
         let editing = NSApp.keyWindow?.firstResponder is NSTextView

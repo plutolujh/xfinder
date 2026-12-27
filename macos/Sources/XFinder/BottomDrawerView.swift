@@ -622,10 +622,10 @@ final class TerminalDrawerStore: ObservableObject {
         }
         session.onDirectoryChanged = { [weak self] sessionID, newURL in
             guard let self else { return }
-            if self.activeSessionID == sessionID {
+            if self.focusedSession?.id == sessionID {
                 self.objectWillChange.send()
             }
-            if self.autoFollowActivePane, self.activeSessionID == sessionID {
+            if self.autoFollowActivePane, self.focusedSession?.id == sessionID {
                 self.onTerminalDirectoryChanged?(newURL)
             }
             if !self.isRestoring {
@@ -706,6 +706,9 @@ final class TerminalDrawerStore: ObservableObject {
                 splitSessionID = nil
             }
         }
+        if focusedSessionID == id {
+            focusedSessionID = activeSessionID
+        }
         if !isRestoring { saveState() }
     }
 
@@ -726,7 +729,7 @@ final class TerminalDrawerStore: ObservableObject {
     }
 
     func syncActiveSession(to url: URL, force: Bool = false) {
-        guard let session = activeSession else { return }
+        guard let session = focusedSession else { return }
         if force {
             session.forceChangeDirectory(to: url)
         } else {
@@ -867,7 +870,7 @@ struct BottomDrawerView: View {
     }
 
     private var isTerminalSyncedWithActivePane: Bool {
-        guard let termDir = terminalStore.activeSession?.currentDirectory else { return true }
+        guard let termDir = terminalStore.focusedSession?.currentDirectory else { return true }
         let a = termDir.resolvingSymlinksInPath().standardizedFileURL.path
         let b = activePane.url.resolvingSymlinksInPath().standardizedFileURL.path
         return a == b
@@ -902,14 +905,14 @@ struct BottomDrawerView: View {
             }
             if model.bottomDrawerModule == .terminal {
                 terminalStore.ensureInitialSession(at: activePane.url)
-                terminalStore.activeSession?.focus()
+                terminalStore.focusedSession?.focus()
             }
             terminalStore.applyTheme(prefs)
         }
         .onChange(of: model.bottomDrawerModule) { module in
             if module == .terminal {
                 terminalStore.ensureInitialSession(at: activePane.url)
-                terminalStore.activeSession?.focus()
+                terminalStore.focusedSession?.focus()
             }
         }
         .onChange(of: terminalStore.isSearchVisible) { visible in
@@ -917,9 +920,9 @@ struct BottomDrawerView: View {
                 searchNotFound = false
                 DispatchQueue.main.async { searchFieldFocused = true }
             } else {
-                terminalStore.activeSession?.clearSearch()
+                terminalStore.focusedSession?.clearSearch()
                 searchNotFound = false
-                terminalStore.activeSession?.focus()
+                terminalStore.focusedSession?.focus()
             }
         }
         .onChange(of: themeSignature) { _ in
@@ -938,14 +941,14 @@ struct BottomDrawerView: View {
     }
 
     private func insertSelectedPathsIntoTerminal(_ session: TerminalSession? = nil) {
-        guard let target = session ?? terminalStore.activeSession else { return }
+        guard let target = session ?? terminalStore.focusedSession else { return }
         let selected = model.current.selectedEntries.map(\.url)
         let urls = selected.isEmpty ? [model.current.url] : selected
         target.insertPaths(urls)
     }
 
     private func revealTerminalDirectoryInPane(_ session: TerminalSession? = nil) {
-        guard let target = session ?? terminalStore.activeSession else { return }
+        guard let target = session ?? terminalStore.focusedSession else { return }
         var isDir: ObjCBool = false
         guard FileManager.default.fileExists(atPath: target.currentDirectory.path, isDirectory: &isDir), isDir.boolValue else { return }
         model.current.navigate(target.currentDirectory)
@@ -1062,7 +1065,7 @@ struct BottomDrawerView: View {
                 }
                 .onChange(of: searchQuery) { newVal in
                     if newVal.isEmpty {
-                        terminalStore.activeSession?.clearSearch()
+                        terminalStore.focusedSession?.clearSearch()
                         searchNotFound = false
                     } else {
                         runSearch(forward: true)
@@ -1130,7 +1133,7 @@ struct BottomDrawerView: View {
     }
 
     private func runSearch(forward: Bool) {
-        guard let session = terminalStore.activeSession else { return }
+        guard let session = terminalStore.focusedSession else { return }
         let found = session.find(searchQuery, forward: forward, caseSensitive: searchCaseSensitive, regex: searchRegex)
         searchNotFound = !found
     }
@@ -1239,7 +1242,7 @@ struct BottomDrawerView: View {
                             TerminalSnippetsPopover(
                                 prefs: prefs,
                                 onRun: { snippet in
-                                    terminalStore.activeSession?.sendSnippet(snippet)
+                                    terminalStore.focusedSession?.sendSnippet(snippet)
                                     showSnippetsPopover = false
                                 }
                             )
@@ -1263,7 +1266,7 @@ struct BottomDrawerView: View {
                             disabled: terminalStore.activeSession == nil,
                             tooltip: L("清空当前终端屏幕 (⌘K / Ctrl+L)", "Clear Active Terminal (⌘K / Ctrl+L)")
                         ) {
-                            terminalStore.activeSession?.clearScreen()
+                            terminalStore.focusedSession?.clearScreen()
                         }
                     }
 
@@ -1362,7 +1365,7 @@ struct BottomDrawerView: View {
     }
 
     private func killActiveTerminalSession() {
-        guard let active = terminalStore.activeSession else { return }
+        guard let active = terminalStore.focusedSession else { return }
         terminalStore.closeSession(active.id)
         if terminalStore.sessions.isEmpty {
             model.showBottomDrawer = false
@@ -1422,7 +1425,7 @@ struct BottomDrawerView: View {
             TerminalSnippetsPopover(
                 prefs: prefs,
                 onRun: { snippet in
-                    terminalStore.activeSession?.sendSnippet(snippet)
+                    terminalStore.focusedSession?.sendSnippet(snippet)
                     showSnippetsPopover = false
                 }
             )
@@ -1453,7 +1456,7 @@ struct BottomDrawerView: View {
             .disabled(terminalStore.activeSession == nil)
         case .clear:
             Button(action.menuTitle) {
-                terminalStore.activeSession?.clearScreen()
+                terminalStore.focusedSession?.clearScreen()
             }
             .disabled(terminalStore.activeSession == nil)
         case .kill:

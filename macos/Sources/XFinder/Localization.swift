@@ -439,6 +439,8 @@ enum L10n {
         "没有需要复制的项目": "Nothing to copy",
         "粘贴图片": "Paste Image",
         "粘贴文本": "Paste Text",
+        "操作": "Actions",
+        "新增目录栏": "New Pane",
     ]
 }
 

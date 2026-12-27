@@ -172,6 +172,7 @@ private struct ClipboardPanelView: View {
     @State private var filter: ClipboardFilter = .all
     @State private var selectedID: UUID?
     @State private var previewingID: UUID?
+    @State private var focusRequestToken = 0
     @FocusState private var searchFocused: Bool
 
     private var filteredItems: [ClipboardHistoryItem] {
@@ -211,11 +212,16 @@ private struct ClipboardPanelView: View {
                                     item: item,
                                     store: store,
                                     isSelected: selectedID == item.id,
-                                    isPreviewing: Binding(
-                                        get: { previewingID == item.id },
-                                        set: { shown in previewingID = shown ? item.id : (previewingID == item.id ? nil : previewingID) }
-                                    ),
-                                    onSelect: { selectedID = item.id },
+                                    onSelect: {
+                                        selectedID = item.id
+                                        searchFocused = false
+                                        focusRequestToken += 1
+                                    },
+                                    onPreview: {
+                                        selectedID = item.id
+                                        searchFocused = false
+                                        previewingID = item.id
+                                    },
                                     onCopy: {
                                         store.copyToPasteboard(item)
                                         model.show(L("已复制到剪贴板", "Copied to clipboard"))
@@ -264,10 +270,48 @@ private struct ClipboardPanelView: View {
         .onAppear {
             if selectedID == nil { selectedID = filteredItems.first?.id }
         }
+        .onChange(of: previewingID) { newID in
+            if let newID, let item = store.items.first(where: { $0.id == newID }) {
+                ClipboardPreviewWindowController.shared.show(
+                    item: item,
+                    store: store,
+                    onCopy: {
+                        store.copyToPasteboard(item)
+                        model.show(L("已复制到剪贴板", "Copied to clipboard"))
+                    },
+                    onCopyRaw: { raw, label in
+                        store.copyRawStringToPasteboard(raw)
+                        model.show(label)
+                    },
+                    onSaveToFolder: {
+                        saveToActiveFolder(item)
+                    },
+                    onSendToTerminal: { text in
+                        sendToTerminal(text)
+                    },
+                    onDidClose: {
+                        if previewingID == newID {
+                            previewingID = nil
+                        }
+                        focusRequestToken += 1
+                    }
+                )
+            } else {
+                ClipboardPreviewWindowController.shared.close()
+            }
+        }
         .background(
             ClipboardKeyMonitor(
-                isActive: model.showInspector && model.rightPanelModule == .clipboard && previewingID == nil && searchFocused,
-                onMove: { delta in moveSelection(by: delta) },
+                isVisible: model.showInspector && model.rightPanelModule == .clipboard,
+                isSearchFocused: searchFocused,
+                isPreviewing: previewingID != nil,
+                focusRequestToken: focusRequestToken,
+                onMove: { delta in
+                    moveSelection(by: delta)
+                    if previewingID != nil, let nextID = selectedID {
+                        previewingID = nextID
+                    }
+                },
                 onCopySelected: {
                     if let item = currentSelectedItem {
                         store.copyToPasteboard(item)
@@ -280,12 +324,14 @@ private struct ClipboardPanelView: View {
                     }
                 },
                 onPreviewSelected: {
-                    if let item = currentSelectedItem {
-                        previewingID = (previewingID == item.id) ? nil : item.id
+                    if previewingID != nil {
+                        previewingID = nil
+                    } else if let item = currentSelectedItem {
+                        previewingID = item.id
                     }
                 }
             )
-            .frame(width: 0, height: 0)
+            .allowsHitTesting(false)
         )
     }
 
@@ -454,7 +500,7 @@ private struct ClipboardPanelView: View {
         }
         model.terminalStore.ensureInitialSession(at: model.current.url)
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) {
-            if let session = model.terminalStore.activeSession {
+            if let session = model.terminalStore.focusedSession {
                 session.terminalView.send(txt: cleaned)
                 session.focus()
             }
@@ -467,8 +513,8 @@ private struct ClipboardCardView: View {
     let item: ClipboardHistoryItem
     let store: ClipboardHistoryStore
     let isSelected: Bool
-    @Binding var isPreviewing: Bool
     let onSelect: () -> Void
+    let onPreview: () -> Void
     let onCopy: () -> Void
     let onCopyRaw: (String, String) -> Void
     let onSaveToFolder: () -> Void
@@ -530,20 +576,8 @@ private struct ClipboardCardView: View {
                             onSendToTerminal(raw)
                         }
                     }
-                    cardActionButton(symbol: "eye", tint: .primary.opacity(0.8), tooltip: L("完整预览 / 编辑", "Preview / Edit")) {
-                        onSelect()
-                        isPreviewing = true
-                    }
-                    .popover(isPresented: $isPreviewing, arrowEdge: .leading) {
-                        ClipboardDetailPopover(
-                            item: item,
-                            store: store,
-                            onCopy: onCopy,
-                            onCopyRaw: onCopyRaw,
-                            onSaveToFolder: onSaveToFolder,
-                            onSendToTerminal: onSendToTerminal,
-                            onClose: { isPreviewing = false }
-                        )
+                    cardActionButton(symbol: "eye", tint: .primary.opacity(0.8), tooltip: L("完整预览 / 编辑 (空格)", "Preview / Edit (Space)")) {
+                        onPreview()
                     }
 
                     cardActionButton(symbol: "doc.on.doc", tint: .primary.opacity(0.8), tooltip: L("复制到剪贴板", "Copy")) {
@@ -776,6 +810,75 @@ private struct ClipboardCardView: View {
 }
 
 @MainActor
+final class ClipboardPreviewWindowController: NSObject, NSWindowDelegate {
+    static let shared = ClipboardPreviewWindowController()
+
+    private(set) var window: NSWindow?
+    private var onDidClose: (() -> Void)?
+
+    var isVisible: Bool {
+        window?.isVisible == true
+    }
+
+    func show(
+        item: ClipboardHistoryItem,
+        store: ClipboardHistoryStore,
+        onCopy: @escaping () -> Void,
+        onCopyRaw: @escaping (String, String) -> Void,
+        onSaveToFolder: @escaping () -> Void,
+        onSendToTerminal: @escaping (String) -> Void,
+        onDidClose: @escaping () -> Void
+    ) {
+        self.onDidClose = onDidClose
+
+        let win: NSWindow
+        if let existing = window {
+            win = existing
+        } else {
+            let created = NSWindow(
+                contentRect: NSRect(x: 0, y: 0, width: 580, height: 460),
+                styleMask: [.titled, .closable, .miniaturizable, .resizable],
+                backing: .buffered,
+                defer: false
+            )
+            created.minSize = NSSize(width: 400, height: 300)
+            created.isReleasedWhenClosed = false
+            created.collectionBehavior = [.moveToActiveSpace]
+            created.delegate = self
+            created.center()
+            window = created
+            win = created
+        }
+
+        let subtitle = item.sourceAppName.map { " · \($0)" } ?? ""
+        win.title = "\(item.kind.title)\(subtitle)"
+        let content = ClipboardDetailPopover(
+            item: item,
+            store: store,
+            onCopy: onCopy,
+            onCopyRaw: onCopyRaw,
+            onSaveToFolder: onSaveToFolder,
+            onSendToTerminal: onSendToTerminal,
+            onClose: { [weak self] in self?.close() }
+        )
+        win.contentView = NSHostingView(rootView: content)
+        AppPreferences.shared.applyWindowTheme(to: win)
+        win.makeKeyAndOrderFront(nil)
+    }
+
+    func close() {
+        guard let win = window, win.isVisible else { return }
+        win.close()
+    }
+
+    func windowWillClose(_ notification: Notification) {
+        let callback = onDidClose
+        onDidClose = nil
+        callback?()
+    }
+}
+
+@MainActor
 private struct ClipboardDetailPopover: View {
     let item: ClipboardHistoryItem
     let store: ClipboardHistoryStore
@@ -835,7 +938,7 @@ private struct ClipboardDetailPopover: View {
                     Image(nsImage: img)
                         .resizable()
                         .aspectRatio(contentMode: .fit)
-                        .frame(maxWidth: 420, maxHeight: 280)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
                         .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
                 }
                 if let ocr = item.ocrText, !ocr.isEmpty {
@@ -856,7 +959,7 @@ private struct ClipboardDetailPopover: View {
                                 .textSelection(.enabled)
                                 .frame(maxWidth: .infinity, alignment: .leading)
                         }
-                        .frame(maxHeight: 110)
+                        .frame(minHeight: 72, maxHeight: 150)
                         .padding(6)
                         .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 6))
                     }
@@ -881,12 +984,13 @@ private struct ClipboardDetailPopover: View {
                             }
                         }
                     }
+                    .frame(maxWidth: .infinity, alignment: .leading)
                 }
-                .frame(maxHeight: 200)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
             case .text, .link, .color:
                 TextEditor(text: $draftText)
-                    .font(.system(size: 12, design: .monospaced))
-                    .frame(minHeight: 160, maxHeight: 260)
+                    .font(.system(size: 12.5, design: .monospaced))
+                    .frame(maxWidth: .infinity, minHeight: 140, maxHeight: .infinity)
                     .padding(4)
                     .background(Color(nsColor: .textBackgroundColor), in: RoundedRectangle(cornerRadius: 6))
                     .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(Color.primary.opacity(0.12), lineWidth: 1))
@@ -950,13 +1054,22 @@ private struct ClipboardDetailPopover: View {
                 Spacer()
             }
         }
-        .padding(12)
-        .frame(width: 440)
+        .padding(14)
+        .frame(minWidth: 400, maxWidth: .infinity, minHeight: 300, maxHeight: .infinity)
     }
 }
 
+final class ClipboardFocusHostView: NSView {
+    override var acceptsFirstResponder: Bool { true }
+    override var canBecomeKeyView: Bool { true }
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+}
+
 private struct ClipboardKeyMonitor: NSViewRepresentable {
-    let isActive: Bool
+    let isVisible: Bool
+    let isSearchFocused: Bool
+    let isPreviewing: Bool
+    let focusRequestToken: Int
     let onMove: (Int) -> Void
     let onCopySelected: () -> Void
     let onSaveSelected: () -> Void
@@ -964,52 +1077,140 @@ private struct ClipboardKeyMonitor: NSViewRepresentable {
 
     func makeCoordinator() -> Coordinator { Coordinator(parent: self) }
 
-    func makeNSView(context: Context) -> NSView {
+    func makeNSView(context: Context) -> ClipboardFocusHostView {
+        let view = ClipboardFocusHostView(frame: .zero)
+        context.coordinator.hostView = view
         context.coordinator.install()
-        return NSView(frame: .zero)
+        return view
     }
 
-    func updateNSView(_ nsView: NSView, context: Context) {
+    func updateNSView(_ nsView: ClipboardFocusHostView, context: Context) {
         context.coordinator.parent = self
+        context.coordinator.hostView = nsView
+        if context.coordinator.lastFocusToken != focusRequestToken {
+            context.coordinator.lastFocusToken = focusRequestToken
+            DispatchQueue.main.async { [weak nsView] in
+                guard let nsView, let window = nsView.window else { return }
+                window.makeFirstResponder(nsView)
+            }
+        }
     }
 
-    static func dismantleNSView(_ nsView: NSView, coordinator: Coordinator) {
+    static func dismantleNSView(_ nsView: ClipboardFocusHostView, coordinator: Coordinator) {
         coordinator.uninstall()
     }
 
     @MainActor
     final class Coordinator {
         var parent: ClipboardKeyMonitor
-        private var monitor: Any?
+        weak var hostView: ClipboardFocusHostView?
+        var lastFocusToken: Int = 0
+        private var keyMonitor: Any?
+        private var mouseMonitor: Any?
 
         init(parent: ClipboardKeyMonitor) { self.parent = parent }
 
         func install() {
-            guard monitor == nil else { return }
-            monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
-                guard let self, self.parent.isActive else { return event }
-                // Only intercept when focus is inside the clipboard search field (NSTextView)
-                // or not inside the terminal/file rename.
-                guard let win = event.window, win.isKeyWindow else { return event }
-                let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
-                // Up / Down arrows navigate clipboard cards when search field is focused
-                if flags.isEmpty, win.firstResponder is NSTextView {
-                    if event.keyCode == 125 { self.parent.onMove(1); return nil }
-                    if event.keyCode == 126 { self.parent.onMove(-1); return nil }
+            if keyMonitor == nil {
+                keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+                    guard let self, self.parent.isVisible else { return event }
+                    guard let hostWin = self.hostView?.window, let eventWin = event.window else { return event }
+                    let previewWin = ClipboardPreviewWindowController.shared.window
+                    let isPreviewWindow = (previewWin != nil && eventWin === previewWin)
+                    guard eventWin === hostWin || eventWin.parent === hostWin || isPreviewWindow else { return event }
+
+                    let flags = event.modifierFlags.intersection([.command, .option, .control, .shift])
+                    let isEditingText = eventWin.firstResponder is NSTextView
+                    let isCardFocused = (hostWin.firstResponder === self.hostView)
+
+                    // Esc always closes an open preview window; Space / ↑ / ↓ work when not typing in its TextEditor
+                    if self.parent.isPreviewing, isPreviewWindow {
+                        if flags.isEmpty, event.keyCode == 53 {
+                            self.parent.onPreviewSelected()
+                            return nil
+                        }
+                        if !isEditingText, flags.isEmpty {
+                            switch event.keyCode {
+                            case 49: // Space
+                                self.parent.onPreviewSelected()
+                                return nil
+                            case 125: // Down
+                                self.parent.onMove(1)
+                                return nil
+                            case 126: // Up
+                                self.parent.onMove(-1)
+                                return nil
+                            default:
+                                break
+                            }
+                        }
+                        return event
+                    }
+
+                    // Keyboard navigation & Spacebar Quick Look when a clipboard card is focused
+                    if isCardFocused {
+                        if flags.isEmpty {
+                            switch event.keyCode {
+                            case 49: // Space
+                                self.parent.onPreviewSelected()
+                                return nil
+                            case 125: // Down
+                                self.parent.onMove(1)
+                                return nil
+                            case 126: // Up
+                                self.parent.onMove(-1)
+                                return nil
+                            case 36, 76: // Return / Enter
+                                self.parent.onCopySelected()
+                                return nil
+                            default:
+                                break
+                            }
+                        }
+                        if flags == .command, event.charactersIgnoringModifiers?.lowercased() == "s" {
+                            self.parent.onSaveSelected()
+                            return nil
+                        }
+                    }
+
+                    // Up / Down arrows & ⌘S while typing in the clipboard search field
+                    if self.parent.isSearchFocused, isEditingText {
+                        if flags.isEmpty {
+                            if event.keyCode == 125 { self.parent.onMove(1); return nil }
+                            if event.keyCode == 126 { self.parent.onMove(-1); return nil }
+                        }
+                        if flags == .command, event.charactersIgnoringModifiers?.lowercased() == "s" {
+                            self.parent.onSaveSelected()
+                            return nil
+                        }
+                    }
+                    return event
                 }
-                if flags == .command, event.charactersIgnoringModifiers?.lowercased() == "s",
-                   win.firstResponder is NSTextView {
-                    self.parent.onSaveSelected()
-                    return nil
+            }
+
+            if mouseMonitor == nil {
+                mouseMonitor = NSEvent.addLocalMonitorForEvents(matching: .leftMouseDown) { [weak self] event in
+                    guard let self, let hostView = self.hostView, let hostWin = hostView.window else { return event }
+                    guard event.window === hostWin else { return event }
+                    if hostWin.firstResponder === hostView {
+                        let panelRect = hostView.convert(hostView.bounds, to: nil)
+                        if !panelRect.contains(event.locationInWindow) {
+                            hostWin.makeFirstResponder(nil)
+                        }
+                    }
+                    return event
                 }
-                return event
             }
         }
 
         func uninstall() {
-            if let monitor {
-                NSEvent.removeMonitor(monitor)
-                self.monitor = nil
+            if let keyMonitor {
+                NSEvent.removeMonitor(keyMonitor)
+                self.keyMonitor = nil
+            }
+            if let mouseMonitor {
+                NSEvent.removeMonitor(mouseMonitor)
+                self.mouseMonitor = nil
             }
         }
     }
