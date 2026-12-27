@@ -76,6 +76,8 @@ struct SettingsView: View {
     @State private var backupMessage: String?
     @State private var backupIsError = false
     @State private var showResetConfirm = false
+    @State private var newIgnoredAppName = ""
+    @State private var clipboardCacheSizeText = ""
 
     private var matchingSections: [SettingsSection] {
         let q = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
@@ -724,6 +726,30 @@ struct SettingsView: View {
                 Divider().padding(.vertical, 2)
 
                 settingsRow(
+                    title: L("终端选中文字自动复制（iTerm 风格）", "Terminal Copy on Select (iTerm-style)"),
+                    subtitle: L("在内置终端中拖选或双击选中文本后，松手即自动复制到剪贴板", "Automatically copy selected text in the built-in terminal on mouse release")
+                ) {
+                    Toggle("", isOn: $prefs.terminalCopyOnSelect)
+                        .labelsHidden()
+                        .toggleStyle(.switch)
+                }
+
+                if prefs.terminalCopyOnSelect {
+                    Divider().padding(.vertical, 2)
+
+                    settingsRow(
+                        title: L("自动复制时显示轻提示", "Show Toast on Terminal Auto-Copy"),
+                        subtitle: L("选中自动复制时在终端右下角短暂提示已复制字符数，也可直接点「不再提示」关闭", "Briefly show copied character count in the terminal corner; can also dismiss permanently")
+                    ) {
+                        Toggle("", isOn: $prefs.terminalCopyOnSelectToast)
+                            .labelsHidden()
+                            .toggleStyle(.switch)
+                    }
+                }
+
+                Divider().padding(.vertical, 2)
+
+                settingsRow(
                     title: L("默认代码编辑器", "Preferred Code Editor"),
                     subtitle: L("右键文件或文件夹时显示「用此编辑器打开」", "Adds 'Open in <Editor>' to file & folder context menus")
                 ) {
@@ -772,7 +798,93 @@ struct SettingsView: View {
                         .toggleStyle(.switch)
                 }
             }
+
+            settingsCard {
+                settingsRow(
+                    title: L("剪贴板历史保留上限", "Clipboard History Limit"),
+                    subtitle: L("超出上限时自动淘汰最早的未固定记录，已固定项不受影响", "Oldest unpinned items are trimmed automatically; pinned items stay")
+                ) {
+                    Picker("", selection: $prefs.clipboardMaxItems) {
+                        Text(L("50 条", "50 items")).tag(50)
+                        Text(L("100 条", "100 items")).tag(100)
+                        Text(L("300 条", "300 items")).tag(300)
+                    }
+                    .labelsHidden()
+                    .frame(width: 140)
+                }
+
+                Divider().padding(.vertical, 2)
+
+                VStack(alignment: .leading, spacing: 6) {
+                    Text(L("忽略以下应用的剪贴板内容（隐私保护）", "Ignore Clipboard From These Apps (Privacy)"))
+                        .font(.system(size: 12.5, weight: .medium))
+                    Text(L("系统已自动跳过密码管理器的隐藏剪贴板类型，也可在此手动排除特定应用名称。", "Concealed password types are skipped automatically; add app names below to exclude them too."))
+                        .font(.system(size: 11))
+                        .foregroundStyle(.secondary)
+
+                    HStack(spacing: 6) {
+                        TextField(L("应用名称（如 WeChat、1Password）", "App name (e.g. 1Password, WeChat)"), text: $newIgnoredAppName)
+                            .textFieldStyle(.roundedBorder)
+                            .font(.system(size: 11.5))
+                        Button(L("添加", "Add")) {
+                            let trimmed = newIgnoredAppName.trimmingCharacters(in: .whitespacesAndNewlines)
+                            guard !trimmed.isEmpty else { return }
+                            if !prefs.clipboardIgnoredApps.contains(where: { $0.caseInsensitiveCompare(trimmed) == .orderedSame }) {
+                                prefs.clipboardIgnoredApps.append(trimmed)
+                            }
+                            newIgnoredAppName = ""
+                        }
+                        .controlSize(.small)
+                        .disabled(newIgnoredAppName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    }
+
+                    if !prefs.clipboardIgnoredApps.isEmpty {
+                        LazyVGrid(columns: [GridItem(.adaptive(minimum: 115), spacing: 6)], alignment: .leading, spacing: 6) {
+                            ForEach(prefs.clipboardIgnoredApps, id: \.self) { app in
+                                HStack(spacing: 4) {
+                                    Text(app)
+                                        .font(.system(size: 11))
+                                        .lineLimit(1)
+                                    Button {
+                                        prefs.clipboardIgnoredApps.removeAll { $0 == app }
+                                    } label: {
+                                        Image(systemName: "xmark")
+                                            .font(.system(size: 8.5, weight: .semibold))
+                                            .foregroundStyle(.secondary)
+                                    }
+                                    .buttonStyle(.plain)
+                                }
+                                .padding(.horizontal, 7)
+                                .padding(.vertical, 3)
+                                .background(Color.primary.opacity(0.06), in: Capsule())
+                            }
+                        }
+                        .padding(.top, 2)
+                    }
+                }
+
+                Divider().padding(.vertical, 2)
+
+                settingsRow(
+                    title: L("本地剪贴板缓存占用", "Local Clipboard Cache Size"),
+                    subtitle: clipboardCacheSizeText.isEmpty
+                        ? L("本地存储剪贴板历史与图片缩略图", "Local history and image cache on disk")
+                        : L("当前占用：\(clipboardCacheSizeText)", "Currently using: \(clipboardCacheSizeText)")
+                ) {
+                    Button(L("清空未固定缓存", "Clear Unpinned")) {
+                        ClipboardHistoryStore.shared.clearUnpinned()
+                        refreshClipboardCacheSize()
+                    }
+                    .controlSize(.small)
+                }
+                .onAppear { refreshClipboardCacheSize() }
+            }
         }
+    }
+
+    private func refreshClipboardCacheSize() {
+        let bytes = ClipboardHistoryStore.shared.cacheDiskUsageBytes()
+        clipboardCacheSizeText = ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file)
     }
 
     // MARK: - System

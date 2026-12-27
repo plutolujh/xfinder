@@ -384,5 +384,23 @@ final class CoreFileManagerTests: XCTestCase {
         XCTAssertEqual(savedFiles.count, 1)
         XCTAssertEqual(savedFiles[0].pathExtension, "webloc")
         XCTAssertTrue(FileManager.default.fileExists(atPath: savedFiles[0].path))
+
+        // Smart actions: JSON pretty print, color RGB & SwiftUI, ignored apps, OCR text & staged drag file
+        store.recordTextForTesting("{\"b\":2,\"a\":1}", sourceApp: "VS Code")
+        let jsonItem = try XCTUnwrap(store.items.first(where: { $0.isValidJSON }))
+        let pretty = try XCTUnwrap(jsonItem.prettyPrintedJSON())
+        XCTAssertTrue(pretty.contains("\"a\" : 1"))
+
+        store.recordTextForTesting("#2B6CB0", sourceApp: "Figma")
+        let colorItem = try XCTUnwrap(store.items.first(where: { $0.kind == .color }))
+        XCTAssertEqual(colorItem.formattedRGB, "rgb(43, 108, 176)")
+        XCTAssertNotNil(colorItem.formattedSwiftUIColor)
+
+        XCTAssertTrue(ClipboardHistoryStore.isSourceAppIgnored("1Password 7", ignoredApps: ["1Password", "Keychain Access"]))
+        XCTAssertFalse(ClipboardHistoryStore.isSourceAppIgnored("Safari", ignoredApps: ["1Password", "Keychain Access"]))
+
+        let stagedJSON = try XCTUnwrap(store.stagedDropURL(for: jsonItem))
+        XCTAssertEqual(stagedJSON.pathExtension, "json")
+        XCTAssertTrue(FileManager.default.fileExists(atPath: stagedJSON.path))
     }
 }

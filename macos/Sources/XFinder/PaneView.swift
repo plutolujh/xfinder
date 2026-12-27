@@ -220,9 +220,13 @@ struct PaneView: View {
                 RoundedRectangle(cornerRadius: 8)
                     .stroke(Color.accentColor, lineWidth: 2)
                     .padding(4)
-            } else if model.paneCount > 1 && controlActiveState == .key && model.active == index {
+            }
+        }
+        .overlay(alignment: .top) {
+            if model.paneCount > 1 && controlActiveState == .key && model.active == index {
                 Rectangle()
-                    .stroke(Color.accentColor.opacity(0.45), lineWidth: 1.5)
+                    .fill(Color.accentColor)
+                    .frame(height: 2)
                     .allowsHitTesting(false)
             }
         }

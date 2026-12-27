@@ -376,8 +376,13 @@ struct XFinderSettingsBackup: Codable, Sendable {
     var preferredEditor: PreferredEditorApp
     var defaultBottomDrawerModule: BottomDrawerModule?
     var terminalFontSize: Double?
+    var terminalCopyOnSelect: Bool?
+    var terminalCopyOnSelectToast: Bool?
     var terminalSnippets: [TerminalSnippet]?
     var pinnedTerminalActions: [TerminalToolbarAction]?
+    var clipboardMaxItems: Int?
+    var clipboardIgnoredApps: [String]?
+    var rightPanelTabOrder: [RightPanelModule]?
     var inspectorWordWrap: Bool
     var zipIgnoreMacMetadata: Bool
     var language: String
@@ -456,6 +461,12 @@ final class AppPreferences: ObservableObject {
             defaults.set(clamped, forKey: Keys.terminalFontSize)
         }
     }
+    @Published var terminalCopyOnSelect: Bool {
+        didSet { defaults.set(terminalCopyOnSelect, forKey: Keys.terminalCopyOnSelect) }
+    }
+    @Published var terminalCopyOnSelectToast: Bool {
+        didSet { defaults.set(terminalCopyOnSelectToast, forKey: Keys.terminalCopyOnSelectToast) }
+    }
     @Published var terminalSnippets: [TerminalSnippet] {
         didSet {
             if let encoded = try? JSONEncoder().encode(terminalSnippets) {
@@ -468,6 +479,35 @@ final class AppPreferences: ObservableObject {
             let ordered = TerminalToolbarAction.allCases.filter { pinnedTerminalActions.contains($0) }
             if let encoded = try? JSONEncoder().encode(ordered) {
                 defaults.set(encoded, forKey: Keys.pinnedTerminalActions)
+            }
+        }
+    }
+    @Published var clipboardMaxItems: Int {
+        didSet {
+            let clamped = min(max(clipboardMaxItems, 20), 500)
+            if clamped != clipboardMaxItems {
+                clipboardMaxItems = clamped
+                return
+            }
+            defaults.set(clamped, forKey: Keys.clipboardMaxItems)
+        }
+    }
+    @Published var clipboardIgnoredApps: [String] {
+        didSet {
+            if let encoded = try? JSONEncoder().encode(clipboardIgnoredApps) {
+                defaults.set(encoded, forKey: Keys.clipboardIgnoredApps)
+            }
+        }
+    }
+    @Published var rightPanelTabOrder: [RightPanelModule] {
+        didSet {
+            let normalized = Self.normalizedRightPanelTabOrder(rightPanelTabOrder)
+            if normalized != rightPanelTabOrder {
+                rightPanelTabOrder = normalized
+                return
+            }
+            if let encoded = try? JSONEncoder().encode(normalized) {
+                defaults.set(encoded, forKey: Keys.rightPanelTabOrder)
             }
         }
     }
@@ -511,8 +551,13 @@ final class AppPreferences: ObservableObject {
         static let preferredEditor = "xfinder.preferredEditor"
         static let defaultBottomDrawerModule = "xfinder.defaultBottomDrawerModule"
         static let terminalFontSize = "xfinder.terminalFontSize"
+        static let terminalCopyOnSelect = "xfinder.terminalCopyOnSelect"
+        static let terminalCopyOnSelectToast = "xfinder.terminalCopyOnSelectToast"
         static let terminalSnippets = "xfinder.terminalSnippets"
         static let pinnedTerminalActions = "xfinder.pinnedTerminalActions"
+        static let clipboardMaxItems = "xfinder.clipboardMaxItems"
+        static let clipboardIgnoredApps = "xfinder.clipboardIgnoredApps"
+        static let rightPanelTabOrder = "xfinder.rightPanelTabOrder"
         static let inspectorWordWrap = "xfinder.inspectorWordWrap"
         static let zipIgnoreMacMetadata = "xfinder.zipIgnoreMacMetadata"
     }
@@ -537,6 +582,8 @@ final class AppPreferences: ObservableObject {
         self.defaultBottomDrawerModule = defaults.string(forKey: Keys.defaultBottomDrawerModule).flatMap(BottomDrawerModule.init(rawValue:)) ?? .terminal
         let savedFontSize = defaults.object(forKey: Keys.terminalFontSize) as? Double ?? 12.5
         self.terminalFontSize = min(max(savedFontSize, 9.0), 26.0)
+        self.terminalCopyOnSelect = defaults.object(forKey: Keys.terminalCopyOnSelect) as? Bool ?? true
+        self.terminalCopyOnSelectToast = defaults.object(forKey: Keys.terminalCopyOnSelectToast) as? Bool ?? true
         if let data = defaults.data(forKey: Keys.terminalSnippets),
            let decoded = try? JSONDecoder().decode([TerminalSnippet].self, from: data) {
             self.terminalSnippets = decoded
@@ -549,8 +596,50 @@ final class AppPreferences: ObservableObject {
         } else {
             self.pinnedTerminalActions = Set(TerminalToolbarAction.defaultPinned)
         }
+        let savedClipMax = defaults.object(forKey: Keys.clipboardMaxItems) as? Int ?? 100
+        self.clipboardMaxItems = min(max(savedClipMax, 20), 500)
+        if let data = defaults.data(forKey: Keys.clipboardIgnoredApps),
+           let decoded = try? JSONDecoder().decode([String].self, from: data) {
+            self.clipboardIgnoredApps = decoded
+        } else {
+            self.clipboardIgnoredApps = Self.defaultClipboardIgnoredApps
+        }
+        if let data = defaults.data(forKey: Keys.rightPanelTabOrder),
+           let decoded = try? JSONDecoder().decode([RightPanelModule].self, from: data) {
+            self.rightPanelTabOrder = Self.normalizedRightPanelTabOrder(decoded)
+        } else {
+            self.rightPanelTabOrder = RightPanelModule.allCases
+        }
         self.inspectorWordWrap = defaults.object(forKey: Keys.inspectorWordWrap) as? Bool ?? true
         self.zipIgnoreMacMetadata = defaults.object(forKey: Keys.zipIgnoreMacMetadata) as? Bool ?? true
+    }
+
+    static let defaultClipboardIgnoredApps: [String] = [
+        "Keychain Access",
+        "1Password",
+        "Bitwarden",
+        "KeePassXC"
+    ]
+
+    static func normalizedRightPanelTabOrder(_ order: [RightPanelModule]) -> [RightPanelModule] {
+        var result: [RightPanelModule] = []
+        for item in order where !result.contains(item) {
+            result.append(item)
+        }
+        for item in RightPanelModule.allCases where !result.contains(item) {
+            result.append(item)
+        }
+        return result
+    }
+
+    func moveRightPanelTab(from source: RightPanelModule, to target: RightPanelModule) {
+        guard source != target,
+              let fromIndex = rightPanelTabOrder.firstIndex(of: source),
+              let toIndex = rightPanelTabOrder.firstIndex(of: target) else { return }
+        var updated = rightPanelTabOrder
+        let moved = updated.remove(at: fromIndex)
+        updated.insert(moved, at: toIndex)
+        rightPanelTabOrder = updated
     }
 
     func zoomInTerminalFont() {
@@ -627,8 +716,13 @@ final class AppPreferences: ObservableObject {
             preferredEditor: preferredEditor,
             defaultBottomDrawerModule: defaultBottomDrawerModule,
             terminalFontSize: terminalFontSize,
+            terminalCopyOnSelect: terminalCopyOnSelect,
+            terminalCopyOnSelectToast: terminalCopyOnSelectToast,
             terminalSnippets: terminalSnippets,
             pinnedTerminalActions: TerminalToolbarAction.allCases.filter { pinnedTerminalActions.contains($0) },
+            clipboardMaxItems: clipboardMaxItems,
+            clipboardIgnoredApps: clipboardIgnoredApps,
+            rightPanelTabOrder: rightPanelTabOrder,
             inspectorWordWrap: inspectorWordWrap,
             zipIgnoreMacMetadata: zipIgnoreMacMetadata,
             language: AppLocalization.shared.language.rawValue,
@@ -664,11 +758,26 @@ final class AppPreferences: ObservableObject {
         if let fontSize = backup.terminalFontSize {
             terminalFontSize = min(max(fontSize, 9.0), 26.0)
         }
+        if let copyOnSelect = backup.terminalCopyOnSelect {
+            terminalCopyOnSelect = copyOnSelect
+        }
+        if let copyToast = backup.terminalCopyOnSelectToast {
+            terminalCopyOnSelectToast = copyToast
+        }
         if let snippets = backup.terminalSnippets {
             terminalSnippets = snippets
         }
         if let pinned = backup.pinnedTerminalActions {
             pinnedTerminalActions = Set(pinned)
+        }
+        if let clipMax = backup.clipboardMaxItems {
+            clipboardMaxItems = min(max(clipMax, 20), 500)
+        }
+        if let ignored = backup.clipboardIgnoredApps {
+            clipboardIgnoredApps = ignored
+        }
+        if let tabOrder = backup.rightPanelTabOrder {
+            rightPanelTabOrder = Self.normalizedRightPanelTabOrder(tabOrder)
         }
         inspectorWordWrap = backup.inspectorWordWrap
         zipIgnoreMacMetadata = backup.zipIgnoreMacMetadata
@@ -698,8 +807,13 @@ final class AppPreferences: ObservableObject {
         preferredEditor = PreferredEditorApp.allCases.first(where: \.isInstalled) ?? .textEdit
         defaultBottomDrawerModule = .terminal
         terminalFontSize = 12.5
+        terminalCopyOnSelect = true
+        terminalCopyOnSelectToast = true
         terminalSnippets = TerminalSnippet.defaults
         pinnedTerminalActions = Set(TerminalToolbarAction.defaultPinned)
+        clipboardMaxItems = 100
+        clipboardIgnoredApps = Self.defaultClipboardIgnoredApps
+        rightPanelTabOrder = RightPanelModule.allCases
         inspectorWordWrap = true
         zipIgnoreMacMetadata = true
         PreferredTerminalApp.current = .terminal

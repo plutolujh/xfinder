@@ -564,7 +564,7 @@ struct ShortcutsSheet: View {
                 tint: .orange,
                 items: [
                     ShortcutItem(keys: ["⌘1", "⌘2", "⌘3", "⌘4"], action: L("图标 / 列表 / 分栏 / 画廊", "Icon / List / Column / Gallery")),
-                    ShortcutItem(keys: ["⌘I"], action: L("检查器与实时预览", "Inspector & Live Preview"), note: L("支持原地编辑 (⌘S) 与多算法校验和比对", "Inline quick-edit (⌘S) & checksum verifier")),
+                    ShortcutItem(keys: ["⌘I"], action: L("右侧面板（检查器 / 剪贴板 / 暂存篮）", "Right Panel (Inspector / Clipboard / Drop Stack)"), note: L("支持原地编辑 (⌘S)、多算法校验和与可视化剪贴板历史", "Inline quick-edit (⌘S), checksums & visual clipboard")),
                     ShortcutItem(keys: ["⌘J"], action: L("视图选项", "View Options"), note: L("含文件夹大小计算开关", "Incl. Folder Size Toggle")),
                     ShortcutItem(keys: ["⇧⌘."], action: L("显示 / 隐藏隐藏文件", "Toggle Hidden Files")),
                     ShortcutItem(keys: ["⌥⌘S", "⌥⌘P", "⌥⌘T"], action: L("切换边栏 / 路径栏 / 工具栏", "Toggle Sidebar / Path / Toolbar")),
@@ -572,12 +572,24 @@ struct ShortcutsSheet: View {
                     ShortcutItem(keys: ["⌥⌘A"], action: L("活动日志", "Activity Log")),
                     ShortcutItem(keys: ["⇧⌘U"], action: L("分析目录占用空间", "Disk Usage Analyzer"), note: L("交互式环形图 + 占比条下钻", "Interactive ring chart + drill-down")),
                     ShortcutItem(keys: ["⌥⌘F"], action: L("查找重复文件", "Duplicate File Finder")),
-                    ShortcutItem(keys: ["⌃`"], action: L("显示 / 隐藏底部抽屉（内置终端）", "Toggle Bottom Drawer (Terminal)"), note: L("支持多终端标签、并排分屏、双向目录同步与快捷命令", "Multi-tab, split, bidirectional sync & snippets")),
+                    ShortcutItem(keys: ["⌃⌘T"], action: L("在外部终端中打开", "Open in External Terminal"), note: L("支持 Terminal / iTerm2 / Warp / Ghostty", "Terminal / iTerm2 / Warp / Ghostty")),
+                ]
+            ),
+            ShortcutSection(
+                title: L("内置终端与剪贴板历史", "Built-in Terminal & Clipboard History"),
+                symbol: "terminal",
+                tint: .teal,
+                items: [
+                    ShortcutItem(keys: ["⌃`"], action: L("显示 / 隐藏底部抽屉（内置终端）", "Toggle Bottom Drawer (Terminal)"), note: L("多标签、并排分屏、双向目录同步、Hot Exit 自动恢复与快捷命令", "Multi-tab, split, bidirectional sync, Hot Exit & snippets")),
                     ShortcutItem(keys: ["⌥⌘1–9"], action: L("切换第 1–9 个终端标签页", "Switch to Terminal Tab 1–9"), note: L("底部抽屉未展开时会自动打开并聚焦", "Opens and focuses bottom terminal automatically")),
-                    ShortcutItem(keys: ["⌘K", "⌘F"], action: L("终端清屏 / 终端内搜索", "Clear Terminal / Find in Terminal"), note: L("焦点在内置终端内时生效", "When built-in terminal is focused")),
-                    ShortcutItem(keys: ["⌘+", "⌘-", "⌘0"], action: L("终端字体放大 / 缩小 / 重置", "Terminal Zoom In / Out / Reset"), note: L("焦点在内置终端内时生效", "When built-in terminal is focused")),
-                    ShortcutItem(keys: ["⇧⌘I"], action: L("插入上方选中文件路径到终端", "Insert Selected Paths into Terminal"), note: L("焦点在内置终端内时生效 · 也支持 ⌘+点击 路径跳转", "When terminal is focused · ⌘+Click opens paths/URLs")),
-                    ShortcutItem(keys: ["⌃⌘T"], action: L("在终端中打开", "Open in Terminal"), note: L("支持 Terminal / iTerm2 / Warp / Ghostty", "Terminal / iTerm2 / Warp / Ghostty")),
+                    ShortcutItem(keys: ["⌘K", "⌘F"], action: L("终端清屏 / 终端内搜索", "Clear Terminal / Find in Terminal"), note: L("焦点在内置终端内时生效 · 支持正则与大小写匹配", "When terminal is focused · Regex & case-sensitive")),
+                    ShortcutItem(keys: ["⌘+", "⌘-", "⌘0"], action: L("终端字体放大 / 缩小 / 重置", "Terminal Zoom In / Out / Reset"), note: L("焦点在内置终端内时生效（也可在设置-工具中调节）", "When terminal is focused (also in Settings → Tools)")),
+                    ShortcutItem(keys: ["⇧⌘I"], action: L("插入上方选中文件路径到终端", "Insert Selected Paths into Terminal"), note: L("自动安全转义 · 也支持直接拖放文件或 ⌘V 粘贴文件", "Shell-escaped · Drag files or ⌘V file paths too")),
+                    ShortcutItem(keys: ["→", "Ctrl+E"], action: L("接受灰色历史建议（自动过滤失败命令）", "Accept History Ghost Suggestion"), note: L("Tab 进行实时路径/命令补全", "Tab completes files, folders & commands")),
+                    ShortcutItem(keys: ["⌘+Click"], action: L("打开终端输出中的链接或本地路径", "Open Link or Local Path in Terminal"), note: L("支持相对路径与 :行号 后缀，直接定位到上方栏", "Supports relative paths & :line suffixes")),
+                    ShortcutItem(keys: ["拖选 / 双击"], action: L("终端选中文字自动复制到剪贴板", "Terminal Copy on Select (iTerm-style)"), note: L("默认开启，可在 设置 → 工具 中随时关闭", "Enabled by default; toggle in Settings → Tools")),
+                    ShortcutItem(keys: ["⌃⌘V"], action: L("打开右侧剪贴板历史并搜索", "Open Clipboard History & Search"), note: L("支持截图离线 OCR 搜字、JSON 美化、颜色多格式复制", "Offline image OCR search, Pretty JSON & color formats")),
+                    ShortcutItem(keys: ["↑", "↓", "Return", "⌘S"], action: L("剪贴板键盘导航 / 复制 / 存为文件", "Clipboard Navigate / Copy / Save to Folder"), note: L("剪贴板搜索框聚焦时生效 · 也支持卡片直接拖进文件夹", "When clipboard search is focused · Drag cards into folders")),
                 ]
             ),
         ]

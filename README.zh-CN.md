@@ -7,7 +7,7 @@
 [![macOS 13+](https://img.shields.io/badge/macOS-13%2B-000000?logo=apple&logoColor=white)](https://github.com/plutolujh/xfinder/releases)
 [![Swift 5.9](https://img.shields.io/badge/Swift-5.9-F05138?logo=swift&logoColor=white)](https://swift.org)
 [![安装包 ~3.1 MB](https://img.shields.io/badge/安装包-~3.1%20MB-2EA043)](https://github.com/plutolujh/xfinder/releases/latest)
-[![单元测试 96/96](https://img.shields.io/badge/Tests-96%20通过-2EA043)](macos/Tests)
+[![单元测试 98/98](https://img.shields.io/badge/Tests-98%20通过-2EA043)](macos/Tests)
 [![最新版本](https://img.shields.io/github/v/release/plutolujh/xfinder?color=0969DA)](https://github.com/plutolujh/xfinder/releases/latest)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 
@@ -111,9 +111,13 @@
 | **分栏与标签** | `⌘T` / `⌘W` / `⇧⌘T` · `⌃Tab` | 新建 / 关闭 / 恢复误关标签页 · 下一标签 |
 | | `⌥⌘=` / `⌥⌘−` · `⌃⌘←` / `⌃⌘→` | 添加 / 关闭目录栏 · 聚焦左 / 右目录栏 |
 | | `⇧⌘→` / `⌥⇧⌘→` · `⇧⌘S` | 复制 / 移动到另一栏 · 同步浏览开关 |
-| **视图与工具** | `⌘1` `⌘2` `⌘3` `⌘4` · `⌘I` · `⌘J` | 图标 / 列表 / 分栏 / 画廊 · 检查器 · 视图选项 |
-| | `⌃\`` · `⌃⌘T` · `⌘,` | 显示/隐藏底部抽屉（终端） · 外部终端 · 设置 |
-| | `⇧⌘U` · `⌥⌘F` · `⌥⌘D` · `⌥⌘A` | 空间分析 · 重复文件查找 · 暂存篮 · 活动日志 |
+| **视图与工具** | `⌘1` `⌘2` `⌘3` `⌘4` · `⌘I` · `⌘J` | 图标 / 列表 / 分栏 / 画廊 · 右侧面板（检查器 / 剪贴板 / 暂存篮） · 视图选项 |
+| | `⌃⌘T` · `⌘,` · `⇧⌘U` · `⌥⌘F` | 外部终端 · 设置 · 空间分析 · 重复文件查找 |
+| | `⌥⌘D` · `⌥⌘A` · `⇧⌘.` | 暂存篮 · 活动日志 · 显示/隐藏隐藏文件 |
+| **内置终端** | `⌃\`` · `⌥⌘1`–`⌥⌘9` | 显示/隐藏底部终端 · 切换第 1–9 个终端标签页 |
+| | `⌘K` · `⌘F` · `⌘+` / `⌘-` / `⌘0` | 终端清屏 · 终端内搜索 · 字体放大 / 缩小 / 重置 |
+| | `⇧⌘I` · `→` / `Ctrl+E` · `⌘+点击` | 插入上方选中路径 · 接受历史建议 · 打开链接/定位本地路径 |
+| **剪贴板历史** | `⌃⌘V` · `↑` / `↓` · `Return` · `⌘S` | 打开剪贴板并搜索（含截图 OCR） · 上下选择 · 复制 · 保存为文件 |
 
 > 完整快捷键可在应用内通过 **设置 → 快捷键 (`⌘,`)** 或 **帮助 → xfinder 快捷键** 实时搜索查阅。
 
@@ -124,7 +128,7 @@
 - **SwiftUI + AppKit 混合架构**：SwiftUI 负责 `NavigationSplitView`、多栏布局、设置中心、浮层与检查器；AppKit `NSOutlineView` 负责虚拟化列表、60fps 滚动缩放与跨应用拖拽。
 - **极简依赖与极致瘦身**：核心基于苹果系统原生框架（`SwiftUI`、`AppKit`、`QuickLookThumbnailing`、`QuickLookUI`、`PDFKit`、`AVKit`、`ImageIO`、`CryptoKit`、`UniformTypeIdentifiers`、`SQLite3`），仅引入 MIT 协议的 [`SwiftTerm`](https://github.com/migueldeicaza/SwiftTerm) 驱动完整终端；Release 启用 `-dead_strip` + `strip -x`，整包仅 ~7.3 MB（压缩包 ~3.1 MB）。
 - **结构化并发**：目录读取、文件夹大小统计、Spotlight 搜索、Git 状态与三阶段查重全部在后台异步执行，切换目录自动取消任务，零阻塞主线程。
-- **完整单元测试覆盖**：**13 个测试套件共 96 个 XCTest 单元测试**，覆盖文件传输、撤销重做、批量重命名、路径栏布局、Finder 对齐、标签同步、APFS 空间分析、配置备份、自动更新解析、终端路径转义、归档防穿越、查重引擎与双语本地化。
+- **完整单元测试覆盖**：**13 个测试套件共 98 个 XCTest 单元测试**，覆盖文件传输、撤销重做、批量重命名、路径栏布局、Finder 对齐、标签同步、APFS 空间分析、配置备份、自动更新解析、终端路径转义与链接跳转、剪贴板历史与隐私过滤、归档防穿越、查重引擎与双语本地化。
 
 ---
 

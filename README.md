@@ -7,7 +7,7 @@
 [![macOS 13+](https://img.shields.io/badge/macOS-13%2B-000000?logo=apple&logoColor=white)](https://github.com/plutolujh/xfinder/releases)
 [![Swift 5.9](https://img.shields.io/badge/Swift-5.9-F05138?logo=swift&logoColor=white)](https://swift.org)
 [![Download ~3.1 MB](https://img.shields.io/badge/Download-~3.1%20MB-2EA043)](https://github.com/plutolujh/xfinder/releases/latest)
-[![Tests 96/96](https://img.shields.io/badge/Tests-96%20passing-2EA043)](macos/Tests)
+[![Tests 98/98](https://img.shields.io/badge/Tests-98%20passing-2EA043)](macos/Tests)
 [![Latest Release](https://img.shields.io/github/v/release/plutolujh/xfinder?color=0969DA)](https://github.com/plutolujh/xfinder/releases/latest)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 
@@ -111,9 +111,13 @@
 | **Panes & Tabs** | `⌘T` / `⌘W` / `⇧⌘T` · `⌃Tab` | New / Close / Reopen Closed Tab · Next Tab |
 | | `⌥⌘=` / `⌥⌘−` · `⌃⌘←` / `⌃⌘→` | Add / Close Pane · Focus Left / Right Pane |
 | | `⇧⌘→` / `⌥⇧⌘→` · `⇧⌘S` | Copy / Move to Other Pane · Toggle Sync Browsing |
-| **Views & Tools** | `⌘1` `⌘2` `⌘3` `⌘4` · `⌘I` · `⌘J` | Icon / List / Column / Gallery · Inspector · View Options |
-| | `⌃\`` · `⌃⌘T` · `⌘,` | Toggle Bottom Drawer (Terminal) · External Terminal · Settings |
-| | `⇧⌘U` · `⌥⌘F` · `⌥⌘D` · `⌥⌘A` | Disk Usage · Duplicate Finder · Drop Stack · Activity Log |
+| **Views & Tools** | `⌘1` `⌘2` `⌘3` `⌘4` · `⌘I` · `⌘J` | Icon / List / Column / Gallery · Right Panel (Inspector / Clipboard / Drop Stack) · View Options |
+| | `⌃⌘T` · `⌘,` · `⇧⌘U` · `⌥⌘F` | External Terminal · Settings · Disk Usage · Duplicate Finder |
+| | `⌥⌘D` · `⌥⌘A` · `⇧⌘.` | Drop Stack · Activity Log · Toggle Hidden Files |
+| **Terminal** | `⌃\`` · `⌥⌘1`–`⌥⌘9` | Toggle Bottom Terminal · Switch Terminal Tab 1–9 |
+| | `⌘K` · `⌘F` · `⌘+` / `⌘-` / `⌘0` | Clear Terminal · Find in Terminal · Zoom Font In / Out / Reset |
+| | `⇧⌘I` · `→` / `Ctrl+E` · `⌘+Click` | Insert Selected Paths · Accept History Hint · Open Path / URL |
+| **Clipboard** | `⌃⌘V` · `↑` / `↓` · `Return` · `⌘S` | Open Clipboard & Search (incl. OCR) · Navigate · Copy · Save Card to Folder |
 
 > Full searchable reference available in-app via **Settings → Shortcuts (`⌘,`)** or **Help → xfinder Shortcuts**.
 
@@ -124,7 +128,7 @@
 - **Native SwiftUI + AppKit Hybrid**: SwiftUI drives declarative workspace chrome, `NavigationSplitView`, Settings, sheets, and inspector previews; AppKit `NSOutlineView` powers virtualized 60fps list browsing and native drag-and-drop.
 - **Minimal Dependency Footprint**: Built on Apple system frameworks (`SwiftUI`, `AppKit`, `QuickLookThumbnailing`, `QuickLookUI`, `PDFKit`, `AVKit`, `ImageIO`, `CryptoKit`, `UniformTypeIdentifiers`, `SQLite3`) plus MIT-licensed [`SwiftTerm`](https://github.com/migueldeicaza/SwiftTerm) for full VT100/xterm-256 terminal emulation, dead-stripped & symbol-stripped down to a ~7.3 MB app bundle (~3.1 MB zipped).
 - **Responsive Concurrency**: Directory enumeration, folder size calculation, Spotlight queries, Git status, and 3-stage duplicate hashing run off the main actor with structured task cancellation.
-- **Verified Engineering**: **96 XCTest unit tests across 13 test suites** covering file transfers, undo/redo, batch rename, path-bar layout, Finder parity, Finder tags sync, APFS disk usage accuracy, preferences JSON backup, auto-updater decoding, terminal quoting, archive safety, duplicate scanning, and localization.
+- **Verified Engineering**: **98 XCTest unit tests across 13 test suites** covering file transfers, undo/redo, batch rename, path-bar layout, Finder parity, Finder tags sync, APFS disk usage accuracy, preferences JSON backup, auto-updater decoding, terminal quoting & link resolution, clipboard history & privacy filtering, archive safety, duplicate scanning, and localization.
 
 ---
 

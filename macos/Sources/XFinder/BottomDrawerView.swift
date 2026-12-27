@@ -36,7 +36,30 @@ enum TerminalLinkTarget: Equatable, Sendable {
 final class XFinderTerminalView: LocalProcessTerminalView {
     var onOpenLinkTarget: ((TerminalLinkTarget) -> Void)?
     var onBuildContextMenu: (() -> NSMenu)?
+    var onAutoCopied: ((Int) -> Void)?
+    var onFocused: (() -> Void)?
     var currentDirectoryProvider: (() -> URL)?
+
+    override func mouseDown(with event: NSEvent) {
+        onFocused?()
+        super.mouseDown(with: event)
+    }
+
+    override func rightMouseDown(with event: NSEvent) {
+        onFocused?()
+        super.rightMouseDown(with: event)
+    }
+
+    override func mouseUp(with event: NSEvent) {
+        super.mouseUp(with: event)
+        guard AppPreferences.shared.terminalCopyOnSelect else { return }
+        if let selected = getSelection(), !selected.isEmpty {
+            let pb = NSPasteboard.general
+            pb.clearContents()
+            pb.setString(selected, forType: .string)
+            onAutoCopied?(selected.count)
+        }
+    }
 
     override func menu(for event: NSEvent) -> NSMenu? {
         if let menu = onBuildContextMenu?() {
@@ -245,9 +268,13 @@ final class TerminalSession: Identifiable, ObservableObject, LocalProcessTermina
     }
 
     func focus() {
-        DispatchQueue.main.async { [weak self] in
-            guard let self else { return }
-            self.terminalView.window?.makeFirstResponder(self.terminalView)
+        if let window = terminalView.window {
+            window.makeFirstResponder(terminalView)
+        } else {
+            DispatchQueue.main.async { [weak self] in
+                guard let self else { return }
+                self.terminalView.window?.makeFirstResponder(self.terminalView)
+            }
         }
     }
 
@@ -488,6 +515,7 @@ final class TerminalDrawerStore: ObservableObject {
     @Published var sessions: [TerminalSession] = []
     @Published var activeSessionID: UUID?
     @Published var splitSessionID: UUID?
+    @Published var focusedSessionID: UUID?
     @Published var autoFollowActivePane = false {
         didSet {
             if !isRestoring { saveState() }
@@ -506,6 +534,13 @@ final class TerminalDrawerStore: ObservableObject {
 
     var activeSession: TerminalSession? {
         sessions.first(where: { $0.id == activeSessionID }) ?? sessions.first
+    }
+
+    var focusedSession: TerminalSession? {
+        if let focusedSessionID, let match = sessions.first(where: { $0.id == focusedSessionID }) {
+            return match
+        }
+        return activeSession
     }
 
     var splitSession: TerminalSession? {
@@ -609,9 +644,17 @@ final class TerminalDrawerStore: ObservableObject {
         } else {
             activeSessionID = session.id
         }
+        focusedSessionID = session.id
         if !isRestoring { saveState() }
         session.focus()
         return session
+    }
+
+    func markFocused(_ id: UUID) {
+        guard sessions.contains(where: { $0.id == id }) else { return }
+        if focusedSessionID != id {
+            focusedSessionID = id
+        }
     }
 
     private func handleSessionTerminated(_ id: UUID) {
@@ -625,9 +668,12 @@ final class TerminalDrawerStore: ObservableObject {
     func selectSession(_ id: UUID) {
         guard sessions.contains(where: { $0.id == id }) else { return }
         if splitSessionID == id {
-            splitSessionID = activeSessionID
+            focusedSessionID = id
+            sessions.first(where: { $0.id == id })?.focus()
+            return
         }
         activeSessionID = id
+        focusedSessionID = id
         if !isRestoring { saveState() }
         activeSession?.focus()
     }
@@ -714,12 +760,25 @@ struct SwiftTermHostView: NSViewRepresentable {
     let themeSignature: String
     let onOpenLinkTarget: (TerminalLinkTarget) -> Void
     let onBuildContextMenu: () -> NSMenu
+    let onAutoCopied: (Int) -> Void
+    let onFocused: () -> Void
+
+    final class Coordinator {
+        var lastThemeSignature: String = ""
+        var lastSessionID: UUID?
+    }
+
+    func makeCoordinator() -> Coordinator {
+        Coordinator()
+    }
 
     func makeNSView(context: Context) -> NSView {
         let container = NSView()
         let term = session.terminalView
         term.onOpenLinkTarget = onOpenLinkTarget
         term.onBuildContextMenu = onBuildContextMenu
+        term.onAutoCopied = onAutoCopied
+        term.onFocused = onFocused
         if term.superview !== container {
             term.removeFromSuperview()
             term.translatesAutoresizingMaskIntoConstraints = false
@@ -732,6 +791,8 @@ struct SwiftTermHostView: NSViewRepresentable {
             ])
         }
         session.applyTheme(AppPreferences.shared)
+        context.coordinator.lastThemeSignature = themeSignature
+        context.coordinator.lastSessionID = session.id
         return container
     }
 
@@ -739,6 +800,8 @@ struct SwiftTermHostView: NSViewRepresentable {
         let term = session.terminalView
         term.onOpenLinkTarget = onOpenLinkTarget
         term.onBuildContextMenu = onBuildContextMenu
+        term.onAutoCopied = onAutoCopied
+        term.onFocused = onFocused
         if term.superview !== container {
             container.subviews.forEach { $0.removeFromSuperview() }
             term.removeFromSuperview()
@@ -751,7 +814,11 @@ struct SwiftTermHostView: NSViewRepresentable {
                 term.bottomAnchor.constraint(equalTo: container.bottomAnchor),
             ])
         }
-        session.applyTheme(AppPreferences.shared)
+        if context.coordinator.lastThemeSignature != themeSignature || context.coordinator.lastSessionID != session.id {
+            session.applyTheme(AppPreferences.shared)
+            context.coordinator.lastThemeSignature = themeSignature
+            context.coordinator.lastSessionID = session.id
+        }
     }
 }
 
@@ -791,6 +858,8 @@ struct BottomDrawerView: View {
     @State private var searchCaseSensitive = false
     @State private var searchRegex = false
     @State private var searchNotFound = false
+    @State private var autoCopyToastChars: Int?
+    @State private var autoCopyToastTask: Task<Void, Never>?
     @FocusState private var searchFieldFocused: Bool
 
     private var themeSignature: String {
@@ -1448,8 +1517,8 @@ struct BottomDrawerView: View {
         TerminalTabChipView(
             session: session,
             index: index,
-            isActive: terminalStore.activeSessionID == session.id,
-            isSplit: terminalStore.splitSessionID == session.id,
+            isActive: (terminalStore.focusedSession?.id ?? terminalStore.activeSessionID) == session.id,
+            isSplit: terminalStore.splitSessionID == session.id || (terminalStore.splitSessionID != nil && terminalStore.activeSessionID == session.id),
             canClose: terminalStore.sessions.count > 1,
             isRenaming: renamingSessionID == session.id,
             renameDraft: $renameDraft,
@@ -1502,15 +1571,16 @@ struct BottomDrawerView: View {
     @ViewBuilder
     private var terminalBody: some View {
         if let primary = terminalStore.activeSession {
+            let focusedID = terminalStore.focusedSession?.id ?? primary.id
             if let secondary = terminalStore.splitSession {
                 HSplitView {
-                    terminalPane(for: primary)
+                    terminalPane(for: primary, isSplitMode: true, isFocused: focusedID == primary.id)
                         .frame(minWidth: 200, maxWidth: .infinity, maxHeight: .infinity)
-                    terminalPane(for: secondary)
+                    terminalPane(for: secondary, isSplitMode: true, isFocused: focusedID == secondary.id)
                         .frame(minWidth: 200, maxWidth: .infinity, maxHeight: .infinity)
                 }
             } else {
-                terminalPane(for: primary)
+                terminalPane(for: primary, isSplitMode: false, isFocused: true)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         } else {
@@ -1527,24 +1597,81 @@ struct BottomDrawerView: View {
         }
     }
 
-    private func terminalPane(for session: TerminalSession) -> some View {
-        SwiftTermHostView(
-            session: session,
-            themeSignature: themeSignature,
-            onOpenLinkTarget: { target in
-                handleLinkTarget(target)
-            },
-            onBuildContextMenu: {
-                buildContextMenu(for: session)
+    private func showAutoCopyToast(charCount: Int) {
+        guard prefs.terminalCopyOnSelectToast else { return }
+        autoCopyToastTask?.cancel()
+        autoCopyToastChars = charCount
+        autoCopyToastTask = Task { @MainActor in
+            try? await Task.sleep(nanoseconds: 3_200_000_000)
+            guard !Task.isCancelled else { return }
+            withAnimation(.easeOut(duration: 0.2)) {
+                autoCopyToastChars = nil
             }
-        )
-        .padding(.horizontal, 6)
-        .padding(.vertical, 4)
-        .onDrop(
-            of: [.fileURL, WorkspaceModel.fileDrag, WorkspaceModel.directoryProxy],
-            isTargeted: nil
-        ) { providers in
-            handleFileDrop(providers, into: session)
+        }
+    }
+
+    private func terminalPane(for session: TerminalSession, isSplitMode: Bool, isFocused: Bool) -> some View {
+        ZStack(alignment: .bottomTrailing) {
+            SwiftTermHostView(
+                session: session,
+                themeSignature: themeSignature,
+                onOpenLinkTarget: { target in
+                    handleLinkTarget(target)
+                },
+                onBuildContextMenu: {
+                    buildContextMenu(for: session)
+                },
+                onAutoCopied: { count in
+                    showAutoCopyToast(charCount: count)
+                },
+                onFocused: {
+                    terminalStore.markFocused(session.id)
+                }
+            )
+            .padding(.horizontal, 6)
+            .padding(.vertical, 4)
+            .overlay(alignment: .top) {
+                if isSplitMode {
+                    Rectangle()
+                        .fill(isFocused ? Color.accentColor : Color.clear)
+                        .frame(height: 2)
+                }
+            }
+            .onDrop(
+                of: [.fileURL, WorkspaceModel.fileDrag, WorkspaceModel.directoryProxy],
+                isTargeted: nil
+            ) { providers in
+                handleFileDrop(providers, into: session)
+            }
+
+            if let count = autoCopyToastChars, prefs.terminalCopyOnSelectToast {
+                HStack(spacing: 8) {
+                    Image(systemName: "doc.on.clipboard")
+                        .font(.system(size: 10.5))
+                        .foregroundStyle(Color.accentColor)
+                    Text(L("已复制 \(count) 字符到剪贴板（可在设置-工具中关闭）", "Copied \(count) chars to clipboard (turn off in Settings → Tools)"))
+                        .font(.system(size: 11))
+                        .foregroundStyle(.primary)
+                        .lineLimit(1)
+                    Button(L("不再提示", "Don't show again")) {
+                        autoCopyToastTask?.cancel()
+                        autoCopyToastChars = nil
+                        prefs.terminalCopyOnSelectToast = false
+                    }
+                    .buttonStyle(.borderless)
+                    .font(.system(size: 10.5, weight: .medium))
+                    .foregroundStyle(Color.accentColor)
+                }
+                .padding(.horizontal, 10)
+                .padding(.vertical, 6)
+                .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                        .strokeBorder(Color.primary.opacity(0.1), lineWidth: 1)
+                )
+                .padding(10)
+                .transition(.opacity)
+            }
         }
     }
 
@@ -1652,6 +1779,7 @@ private struct TerminalTabChipView: View {
     let onCancelRename: () -> Void
     let onClose: () -> Void
     @FocusState private var renameFocused: Bool
+    @State private var lastTapTime: TimeInterval = 0
 
     var body: some View {
         HStack(spacing: 5) {
@@ -1697,12 +1825,17 @@ private struct TerminalTabChipView: View {
             + (index <= 9 ? "⌥⌘\(index) · " : "")
             + L("双击重命名 · 拖动调整顺序", "Double-click to rename · Drag to reorder")
         )
-        .onTapGesture(count: 2) {
-            onSelect()
-            onBeginRename()
-        }
-        .onTapGesture(count: 1) {
-            if !isRenaming { onSelect() }
+        .onTapGesture {
+            guard !isRenaming else { return }
+            let now = ProcessInfo.processInfo.systemUptime
+            if now - lastTapTime <= NSEvent.doubleClickInterval {
+                lastTapTime = 0
+                onSelect()
+                onBeginRename()
+            } else {
+                lastTapTime = now
+                onSelect()
+            }
         }
     }
 }

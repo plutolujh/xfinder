@@ -15,118 +15,24 @@ struct WorkspaceView: View {
     @State private var workspaceAreaHeight: Double = 640
     @State private var isHoveringResizeHandle = false
 
+    private var maxDrawerHeight: Double {
+        let chrome = (model.showStatus ? 26.0 : 0.0)
+            + (model.showDropStack ? 36.0 : 0.0)
+            + (model.transferLabel != nil ? 34.0 : 0.0)
+        let available = max(360.0, workspaceAreaHeight - chrome)
+        return max(130.0, min(available - 240.0, available * 0.68))
+    }
+
+    private var clampedDrawerHeight: Double {
+        min(max(130.0, drawerHeight), maxDrawerHeight)
+    }
+
     var body: some View {
         NavigationSplitView(columnVisibility: $columnVisibility) {
             SidebarView()
                 .navigationSplitViewColumnWidth(min: 160, ideal: 240, max: 380)
         } detail: {
-            VStack(spacing: 0) {
-                let maxAllowed = max(160.0, workspaceAreaHeight - 160.0)
-                let clampedHeight = min(max(130.0, drawerHeight), maxAllowed)
-                let isFullDrawer = model.showBottomDrawer && drawerMaximized
-
-                VStack(spacing: 0) {
-                    if !isFullDrawer {
-                        HSplitView {
-                            directoryPanes
-                            if model.showInspector {
-                                RightPanelView(pane: model.current)
-                                    .frame(minWidth: 220, idealWidth: 270, maxWidth: 420, maxHeight: .infinity)
-                            }
-                        }
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    }
-
-                    if model.showBottomDrawer {
-                        if !drawerMaximized {
-                            Rectangle()
-                                .fill(Color.clear)
-                                .frame(height: 5)
-                                .contentShape(Rectangle())
-                                .onHover { hovering in
-                                    if hovering, !isHoveringResizeHandle {
-                                        isHoveringResizeHandle = true
-                                        NSCursor.resizeUpDown.push()
-                                    } else if !hovering, isHoveringResizeHandle {
-                                        isHoveringResizeHandle = false
-                                        NSCursor.pop()
-                                    }
-                                }
-                                .onDisappear {
-                                    if isHoveringResizeHandle {
-                                        isHoveringResizeHandle = false
-                                        NSCursor.pop()
-                                    }
-                                }
-                                .gesture(
-                                    DragGesture(minimumDistance: 1, coordinateSpace: .global)
-                                        .onChanged { value in
-                                            if dragStartDrawerHeight == nil {
-                                                dragStartDrawerHeight = clampedHeight
-                                            }
-                                            let base = dragStartDrawerHeight ?? clampedHeight
-                                            let next = base - Double(value.translation.height)
-                                            drawerHeight = min(max(130.0, next), maxAllowed)
-                                        }
-                                        .onEnded { _ in
-                                            dragStartDrawerHeight = nil
-                                        }
-                                )
-                        }
-
-                        BottomDrawerView(
-                            activePane: model.current,
-                            terminalStore: model.terminalStore,
-                            isMaximized: $drawerMaximized
-                        )
-                        .frame(height: drawerMaximized ? nil : CGFloat(clampedHeight))
-                        .frame(maxWidth: .infinity, maxHeight: drawerMaximized ? .infinity : nil)
-                    }
-                }
-                .background(
-                    GeometryReader { geo in
-                        Color.clear
-                            .onAppear { workspaceAreaHeight = Double(geo.size.height) }
-                            .onChange(of: geo.size.height) { workspaceAreaHeight = Double($0) }
-                    }
-                )
-                .onChange(of: drawerMaximized) { maximized in
-                    if maximized {
-                        savedDrawerHeight = drawerHeight
-                    } else {
-                        drawerHeight = savedDrawerHeight
-                    }
-                }
-                .onChange(of: model.showBottomDrawer) { shown in
-                    if !shown, drawerMaximized {
-                        drawerMaximized = false
-                    }
-                }
-                if let transfer = model.transferLabel {
-                    HStack(spacing: 8) {
-                        if let progress = model.transferProgress, progress.total > 1 {
-                            ProgressView(value: Double(progress.completed), total: Double(progress.total))
-                                .frame(width: 110)
-                                .controlSize(.small)
-                        } else {
-                            ProgressView().controlSize(.small)
-                        }
-                        Text(transfer).lineLimit(1).truncationMode(.middle)
-                        Spacer(minLength: 0)
-                        Button(L("取消")) { model.cancelTransfer() }
-                            .buttonStyle(.borderless)
-                    }
-                    .font(.caption)
-                    .padding(8)
-                    .background(.bar)
-                }
-                if model.showDropStack {
-                    DropStackBar(store: model.dropStack)
-                }
-                if model.showStatus { StatusBar(pane: model.current) }
-            }
-            .background(prefs.resolvedPaneColor ?? Color(nsColor: .windowBackgroundColor))
-            .tint(prefs.theme.accentOverride)
+            detailContent
         }
         .onAppear {
             columnVisibility = model.showSidebar ? .all : .detailOnly
@@ -373,6 +279,120 @@ struct WorkspaceView: View {
         }
     }
 
+    private var detailContent: some View {
+        let maxAllowed = maxDrawerHeight
+        let clampedHeight = clampedDrawerHeight
+        let isFullDrawer = model.showBottomDrawer && drawerMaximized
+
+        return VStack(spacing: 0) {
+            HSplitView {
+                VStack(spacing: 0) {
+                    if !isFullDrawer {
+                        directoryPanes
+                            .frame(maxWidth: .infinity, minHeight: 0, maxHeight: .infinity)
+                    }
+
+                    if model.showBottomDrawer {
+                        if !drawerMaximized {
+                            Rectangle()
+                                .fill(Color.clear)
+                                .frame(height: 5)
+                                .contentShape(Rectangle())
+                                .onHover { hovering in
+                                    if hovering, !isHoveringResizeHandle {
+                                        isHoveringResizeHandle = true
+                                        NSCursor.resizeUpDown.push()
+                                    } else if !hovering, isHoveringResizeHandle {
+                                        isHoveringResizeHandle = false
+                                        NSCursor.pop()
+                                    }
+                                }
+                                .onDisappear {
+                                    if isHoveringResizeHandle {
+                                        isHoveringResizeHandle = false
+                                        NSCursor.pop()
+                                    }
+                                }
+                                .gesture(
+                                    DragGesture(minimumDistance: 1, coordinateSpace: .global)
+                                        .onChanged { value in
+                                            if dragStartDrawerHeight == nil {
+                                                dragStartDrawerHeight = clampedHeight
+                                            }
+                                            let base = dragStartDrawerHeight ?? clampedHeight
+                                            let next = base - Double(value.translation.height)
+                                            drawerHeight = min(max(130.0, next), maxAllowed)
+                                        }
+                                        .onEnded { _ in
+                                            dragStartDrawerHeight = nil
+                                        }
+                                )
+                        }
+
+                        BottomDrawerView(
+                            activePane: model.current,
+                            terminalStore: model.terminalStore,
+                            isMaximized: $drawerMaximized
+                        )
+                        .frame(height: drawerMaximized ? nil : CGFloat(clampedHeight))
+                        .frame(maxWidth: .infinity, maxHeight: drawerMaximized ? .infinity : nil)
+                    }
+                }
+                .frame(maxWidth: .infinity, minHeight: 0, maxHeight: .infinity)
+
+                if model.showInspector {
+                    RightPanelView(pane: model.current)
+                        .frame(minWidth: 220, idealWidth: 270, maxWidth: 420, maxHeight: .infinity)
+                }
+            }
+            .frame(maxWidth: .infinity, minHeight: 0, maxHeight: .infinity)
+            .onChange(of: drawerMaximized) { maximized in
+                if maximized {
+                    savedDrawerHeight = drawerHeight
+                } else {
+                    drawerHeight = savedDrawerHeight
+                }
+            }
+            .onChange(of: model.showBottomDrawer) { shown in
+                if !shown, drawerMaximized {
+                    drawerMaximized = false
+                }
+            }
+            if let transfer = model.transferLabel {
+                HStack(spacing: 8) {
+                    if let progress = model.transferProgress, progress.total > 1 {
+                        ProgressView(value: Double(progress.completed), total: Double(progress.total))
+                            .frame(width: 110)
+                            .controlSize(.small)
+                    } else {
+                        ProgressView().controlSize(.small)
+                    }
+                    Text(transfer).lineLimit(1).truncationMode(.middle)
+                    Spacer(minLength: 0)
+                    Button(L("取消")) { model.cancelTransfer() }
+                        .buttonStyle(.borderless)
+                }
+                .font(.caption)
+                .padding(8)
+                .background(.bar)
+            }
+            if model.showDropStack {
+                DropStackBar(store: model.dropStack)
+            }
+            if model.showStatus { StatusBar(pane: model.current) }
+        }
+        .frame(maxWidth: .infinity, minHeight: 0, maxHeight: .infinity)
+        .background(
+            GeometryReader { geo in
+                Color.clear
+                    .onAppear { workspaceAreaHeight = Double(geo.size.height) }
+                    .onChange(of: geo.size.height) { workspaceAreaHeight = Double($0) }
+            }
+        )
+        .background(prefs.resolvedPaneColor ?? Color(nsColor: .windowBackgroundColor))
+        .tint(prefs.theme.accentOverride)
+    }
+
     @ViewBuilder
     private var directoryPanes: some View {
         if model.splitOrientation == .horizontal && model.paneCount > 1 {
@@ -443,6 +463,14 @@ struct WorkspaceView: View {
             }
             model.showBottomDrawer.toggle()
             model.save()
+            return nil
+        }
+        // ⌃⌘V: Open right panel on Clipboard History and focus search box.
+        if flags == [.command, .control], event.charactersIgnoringModifiers?.lowercased() == "v" {
+            model.showInspector = true
+            model.rightPanelModule = .clipboard
+            model.save()
+            ClipboardHistoryStore.shared.focusSearchTrigger += 1
             return nil
         }
         // ⌥⌘1 ~ ⌥⌘9: Jump directly to terminal tab 1..9 (works from both file panes and terminal).

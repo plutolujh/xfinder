@@ -1,7 +1,10 @@
 import AppKit
+import Combine
 import CryptoKit
 import Foundation
+import ImageIO
 import SwiftUI
+import Vision
 
 enum ClipboardItemKind: String, CaseIterable, Identifiable, Codable, Sendable {
     case text
@@ -37,6 +40,7 @@ struct ClipboardHistoryItem: Identifiable, Codable, Equatable, Sendable {
     var id: UUID = UUID()
     var kind: ClipboardItemKind
     var text: String?
+    var ocrText: String?
     var filePaths: [String]?
     var imageFilename: String?
     var imagePixelSize: String?
@@ -61,9 +65,52 @@ struct ClipboardHistoryItem: Identifiable, Codable, Equatable, Sendable {
         }
     }
 
+    var isValidJSON: Bool {
+        guard kind == .text, let raw = text?.trimmingCharacters(in: .whitespacesAndNewlines),
+              (raw.hasPrefix("{") && raw.hasSuffix("}")) || (raw.hasPrefix("[") && raw.hasSuffix("]")),
+              let data = raw.data(using: .utf8) else {
+            return false
+        }
+        return (try? JSONSerialization.jsonObject(with: data)) != nil
+    }
+
+    func prettyPrintedJSON() -> String? {
+        guard let raw = text?.trimmingCharacters(in: .whitespacesAndNewlines),
+              let data = raw.data(using: .utf8),
+              let obj = try? JSONSerialization.jsonObject(with: data),
+              let pretty = try? JSONSerialization.data(withJSONObject: obj, options: [.prettyPrinted, .sortedKeys]),
+              let str = String(data: pretty, encoding: .utf8) else {
+            return nil
+        }
+        return str
+    }
+
+    var textStatsLabel: String? {
+        guard kind == .text, let raw = text, !raw.isEmpty else { return nil }
+        let chars = raw.count
+        let lines = raw.components(separatedBy: .newlines).count
+        if lines > 1 {
+            return L("\(chars) 字 · \(lines) 行", "\(chars) chars · \(lines) lines")
+        }
+        return L("\(chars) 字", "\(chars) chars")
+    }
+
     var parsedColor: NSColor? {
         guard kind == .color, let raw = text?.trimmingCharacters(in: .whitespacesAndNewlines) else { return nil }
         return Self.nsColor(fromHex: raw)
+    }
+
+    var formattedRGB: String? {
+        guard let c = parsedColor?.usingColorSpace(.sRGB) else { return nil }
+        let r = Int(round(c.redComponent * 255))
+        let g = Int(round(c.greenComponent * 255))
+        let b = Int(round(c.blueComponent * 255))
+        return "rgb(\(r), \(g), \(b))"
+    }
+
+    var formattedSwiftUIColor: String? {
+        guard let c = parsedColor?.usingColorSpace(.sRGB) else { return nil }
+        return String(format: "Color(red: %.3f, green: %.3f, blue: %.3f)", c.redComponent, c.greenComponent, c.blueComponent)
     }
 
     static func nsColor(fromHex raw: String) -> NSColor? {
@@ -94,17 +141,31 @@ final class ClipboardHistoryStore: ObservableObject {
         "de.petermaurer.TransientPasteboardType"
     ]
 
+    private static let ocrQueue = DispatchQueue(label: "app.xfinder.clipboard.ocr", qos: .utility)
+
     @Published private(set) var items: [ClipboardHistoryItem] = []
     @Published var isPaused = false
+    @Published var focusSearchTrigger = 0
 
     private let storageDir: URL
+    private let dragStagingDir: URL
     private let metadataURL: URL
-    private let maxItems: Int
+    private var maxItemsOverride: Int?
     private var lastChangeCount: Int
     private var timer: Timer?
     private var ignoreNextChangeCount: Int?
+    private var prefsCancellable: AnyCancellable?
+    private let thumbnailCache: NSCache<NSString, NSImage> = {
+        let cache = NSCache<NSString, NSImage>()
+        cache.countLimit = 40
+        return cache
+    }()
 
-    init(storageDirectory: URL? = nil, maxItems: Int = 100, startMonitoring: Bool = true) {
+    private var effectiveMaxItems: Int {
+        maxItemsOverride ?? AppPreferences.shared.clipboardMaxItems
+    }
+
+    init(storageDirectory: URL? = nil, maxItems: Int? = nil, startMonitoring: Bool = true) {
         let baseDir: URL
         if let storageDirectory {
             baseDir = storageDirectory
@@ -114,14 +175,22 @@ final class ClipboardHistoryStore: ObservableObject {
             baseDir = appSupport.appendingPathComponent("xfinder/clipboard", isDirectory: true)
         }
         self.storageDir = baseDir
+        self.dragStagingDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("xfinder-clipboard-drag", isDirectory: true)
         self.metadataURL = baseDir.appendingPathComponent("history.json")
-        self.maxItems = maxItems
+        self.maxItemsOverride = maxItems
         self.lastChangeCount = NSPasteboard.general.changeCount
 
         try? FileManager.default.createDirectory(at: baseDir, withIntermediateDirectories: true)
         load()
         if startMonitoring {
             startTimer()
+            prefsCancellable = AppPreferences.shared.$clipboardMaxItems
+                .dropFirst()
+                .sink { [weak self] _ in
+                    self?.trimExcess()
+                    self?.save()
+                }
         }
     }
 
@@ -142,13 +211,42 @@ final class ClipboardHistoryStore: ObservableObject {
         return storageDir.appendingPathComponent(filename)
     }
 
+    /// Downsampled, memory-bounded thumbnail for smooth scrolling even with many 4K screenshots.
     func loadThumbnail(for item: ClipboardHistoryItem) -> NSImage? {
+        guard let filename = item.imageFilename, let url = imageURL(for: item) else { return nil }
+        let key = filename as NSString
+        if let cached = thumbnailCache.object(forKey: key) {
+            return cached
+        }
+        guard let source = CGImageSourceCreateWithURL(url as CFURL, nil) else { return nil }
+        let options: [CFString: Any] = [
+            kCGImageSourceCreateThumbnailFromImageAlways: true,
+            kCGImageSourceShouldCacheImmediately: true,
+            kCGImageSourceCreateThumbnailWithTransform: true,
+            kCGImageSourceThumbnailMaxPixelSize: 480
+        ]
+        if let cgThumb = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) {
+            let img = NSImage(cgImage: cgThumb, size: NSSize(width: cgThumb.width, height: cgThumb.height))
+            thumbnailCache.setObject(img, forKey: key)
+            return img
+        }
+        return NSImage(contentsOf: url)
+    }
+
+    /// Lazy full-resolution image loaded only when the user opens the detail preview popover.
+    func loadFullImage(for item: ClipboardHistoryItem) -> NSImage? {
         guard let url = imageURL(for: item) else { return nil }
         return NSImage(contentsOf: url)
     }
 
     static func isConcealed(types: [String]) -> Bool {
         types.contains { concealedPasteboardTypes.contains($0) }
+    }
+
+    static func isSourceAppIgnored(_ appName: String?, ignoredApps: [String]) -> Bool {
+        guard let appName, !appName.isEmpty else { return false }
+        let lowered = appName.lowercased()
+        return ignoredApps.contains { !$0.isEmpty && lowered.contains($0.lowercased()) }
     }
 
     static func classifyText(_ raw: String) -> ClipboardItemKind {
@@ -183,9 +281,12 @@ final class ClipboardHistoryStore: ObservableObject {
     }
 
     func capture(from pb: NSPasteboard) {
+        let sourceApp = NSWorkspace.shared.frontmostApplication?.localizedName
+        if Self.isSourceAppIgnored(sourceApp, ignoredApps: AppPreferences.shared.clipboardIgnoredApps) {
+            return
+        }
         let typeNames = pb.types?.map(\.rawValue) ?? []
         guard !typeNames.isEmpty, !Self.isConcealed(types: typeNames) else { return }
-        let sourceApp = NSWorkspace.shared.frontmostApplication?.localizedName
 
         // 1. Files
         if let fileURLs = pb.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL],
@@ -221,15 +322,15 @@ final class ClipboardHistoryStore: ObservableObject {
             if let rep = NSBitmapImageRep(data: pngData) {
                 sizeLabel = "\(rep.pixelsWide) × \(rep.pixelsHigh)"
             }
-            upsertItem(
-                ClipboardHistoryItem(
-                    kind: .image,
-                    imageFilename: filename,
-                    imagePixelSize: sizeLabel,
-                    sourceAppName: sourceApp,
-                    contentHash: hash
-                )
+            let newItem = ClipboardHistoryItem(
+                kind: .image,
+                imageFilename: filename,
+                imagePixelSize: sizeLabel,
+                sourceAppName: sourceApp,
+                contentHash: hash
             )
+            upsertItem(newItem)
+            scheduleOCR(for: newItem.id, imageURL: dest)
             return
         }
 
@@ -251,7 +352,48 @@ final class ClipboardHistoryStore: ObservableObject {
         }
     }
 
-    func recordTextForTesting(_ text: String, sourceApp: String? = nil) {
+    /// Runs Apple Vision OCR strictly off the main thread on a low-priority serial utility queue.
+    private func scheduleOCR(for itemID: UUID, imageURL: URL) {
+        Self.ocrQueue.async { [weak self] in
+            let recognized = Self.performVisionOCR(at: imageURL)
+            guard let recognized, !recognized.isEmpty else { return }
+            Task { @MainActor [weak self] in
+                guard let self, let idx = self.items.firstIndex(where: { $0.id == itemID }) else { return }
+                self.items[idx].ocrText = recognized
+                self.save()
+            }
+        }
+    }
+
+    nonisolated private static func performVisionOCR(at imageURL: URL) -> String? {
+        guard let source = CGImageSourceCreateWithURL(imageURL as CFURL, nil) else { return nil }
+        // Downscale gigantic 5K+ screenshots to 2048px max for fast, low-RAM OCR.
+        let opts: [CFString: Any] = [
+            kCGImageSourceCreateThumbnailFromImageAlways: true,
+            kCGImageSourceCreateThumbnailWithTransform: true,
+            kCGImageSourceThumbnailMaxPixelSize: 2048
+        ]
+        guard let cgImage = CGImageSourceCreateThumbnailAtIndex(source, 0, opts as CFDictionary)
+                ?? CGImageSourceCreateImageAtIndex(source, 0, nil) else { return nil }
+
+        let request = VNRecognizeTextRequest()
+        request.recognitionLevel = .accurate
+        request.recognitionLanguages = ["zh-Hans", "en-US"]
+        request.usesLanguageCorrection = true
+
+        let handler = VNImageRequestHandler(cgImage: cgImage, options: [:])
+        do {
+            try handler.perform([request])
+            let observations = request.results ?? []
+            let lines = observations.compactMap { $0.topCandidates(1).first?.string }
+            let joined = lines.joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
+            return joined.isEmpty ? nil : joined
+        } catch {
+            return nil
+        }
+    }
+
+    func recordTextForTesting(_ text: String, sourceApp: String? = nil, ocrText: String? = nil) {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
         let kind = Self.classifyText(trimmed)
@@ -259,10 +401,21 @@ final class ClipboardHistoryStore: ObservableObject {
             ClipboardHistoryItem(
                 kind: kind,
                 text: text,
+                ocrText: ocrText,
                 sourceAppName: sourceApp,
                 contentHash: sha256("text:" + text)
             )
         )
+    }
+
+    func updateItemText(_ id: UUID, newText: String) {
+        guard let idx = items.firstIndex(where: { $0.id == id }) else { return }
+        let trimmed = newText.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        items[idx].text = newText
+        items[idx].kind = Self.classifyText(trimmed)
+        items[idx].contentHash = sha256("text:" + newText)
+        save()
     }
 
     func copyToPasteboard(_ item: ClipboardHistoryItem) {
@@ -282,6 +435,40 @@ final class ClipboardHistoryStore: ObservableObject {
             }
         }
         ignoreNextChangeCount = pb.changeCount
+    }
+
+    func copyRawStringToPasteboard(_ text: String) {
+        let pb = NSPasteboard.general
+        pb.clearContents()
+        pb.setString(text, forType: .string)
+        ignoreNextChangeCount = pb.changeCount
+    }
+
+    /// Creates a real temporary file for text/link/color cards so dragging them into any
+    /// xfinder folder pane seamlessly drops a `.json` / `.md` / `.txt` / `.webloc` file.
+    func stagedDropURL(for item: ClipboardHistoryItem) -> URL? {
+        switch item.kind {
+        case .image:
+            return imageURL(for: item)
+        case .files:
+            if let first = item.filePaths?.first, FileManager.default.fileExists(atPath: first) {
+                return URL(fileURLWithPath: first)
+            }
+            return nil
+        case .link, .text, .color:
+            try? FileManager.default.createDirectory(at: dragStagingDir, withIntermediateDirectories: true)
+            // Keep staging dir tidy (prune files older than 10 minutes).
+            if let contents = try? FileManager.default.contentsOfDirectory(at: dragStagingDir, includingPropertiesForKeys: [.contentModificationDateKey]) {
+                let cutoff = Date().addingTimeInterval(-600)
+                for url in contents {
+                    if let mod = (try? url.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate,
+                       mod < cutoff {
+                        try? FileManager.default.removeItem(at: url)
+                    }
+                }
+            }
+            return (try? saveItem(item, into: dragStagingDir))?.first
+        }
     }
 
     func saveItem(_ item: ClipboardHistoryItem, into directory: URL) throws -> [URL] {
@@ -348,15 +535,31 @@ final class ClipboardHistoryStore: ObservableObject {
         save()
     }
 
+    func cacheDiskUsageBytes() -> Int64 {
+        guard let files = try? FileManager.default.contentsOfDirectory(
+            at: storageDir,
+            includingPropertiesForKeys: [.fileSizeKey]
+        ) else { return 0 }
+        var total: Int64 = 0
+        for file in files {
+            if let size = (try? file.resourceValues(forKeys: [.fileSizeKey]))?.fileSize {
+                total += Int64(size)
+            }
+        }
+        return total
+    }
+
     private func upsertItem(_ item: ClipboardHistoryItem) {
         if let idx = items.firstIndex(where: { $0.contentHash == item.contentHash }) {
             let wasPinned = items[idx].isPinned
+            let existingOCR = items[idx].ocrText
             let old = items.remove(at: idx)
             if old.imageFilename != item.imageFilename {
                 removeImageFileIfNeeded(old)
             }
             var updated = item
             updated.isPinned = wasPinned
+            if updated.ocrText == nil { updated.ocrText = existingOCR }
             insertOrdered(updated)
         } else {
             insertOrdered(item)
@@ -378,7 +581,8 @@ final class ClipboardHistoryStore: ObservableObject {
     }
 
     private func trimExcess() {
-        while items.count > maxItems {
+        let limit = effectiveMaxItems
+        while items.count > limit {
             if let lastUnpinned = items.lastIndex(where: { !$0.isPinned }) {
                 let removed = items.remove(at: lastUnpinned)
                 removeImageFileIfNeeded(removed)
@@ -389,6 +593,9 @@ final class ClipboardHistoryStore: ObservableObject {
     }
 
     private func removeImageFileIfNeeded(_ item: ClipboardHistoryItem) {
+        if let filename = item.imageFilename {
+            thumbnailCache.removeObject(forKey: filename as NSString)
+        }
         if let url = imageURL(for: item) {
             try? FileManager.default.removeItem(at: url)
         }
