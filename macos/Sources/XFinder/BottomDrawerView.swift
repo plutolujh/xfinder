@@ -505,16 +505,18 @@ struct SavedTerminalDrawerState: Codable, Equatable, Sendable {
     var sessions: [SavedTerminalSession]
     var activeIndex: Int
     var splitIndex: Int?
+    var splitIndices: [Int]? = nil
     var autoFollowActivePane: Bool
 }
 
 @MainActor
 final class TerminalDrawerStore: ObservableObject {
     static let savedStateKey = "xfinder.terminal.savedState"
+    static let maxSplitPanes = 8
 
     @Published var sessions: [TerminalSession] = []
     @Published var activeSessionID: UUID?
-    @Published var splitSessionID: UUID?
+    @Published var splitSessionIDs: [UUID] = []
     @Published var focusedSessionID: UUID?
     @Published var autoFollowActivePane = false {
         didSet {
@@ -543,10 +545,21 @@ final class TerminalDrawerStore: ObservableObject {
         return activeSession
     }
 
-    var splitSession: TerminalSession? {
-        guard let splitSessionID, splitSessionID != activeSessionID else { return nil }
-        return sessions.first(where: { $0.id == splitSessionID })
+    /// All terminal sessions currently displayed side-by-side (1...maxSplitPanes).
+    var visibleSessions: [TerminalSession] {
+        guard let primary = activeSession else { return [] }
+        var list: [TerminalSession] = [primary]
+        for id in splitSessionIDs where id != primary.id {
+            if let match = sessions.first(where: { $0.id == id }),
+               !list.contains(where: { $0.id == match.id }) {
+                list.append(match)
+            }
+        }
+        return list
     }
+
+    var isSplit: Bool { visibleSessions.count > 1 }
+    var canAddSplit: Bool { visibleSessions.count < Self.maxSplitPanes }
 
     func ensureInitialSession(at url: URL) {
         guard sessions.isEmpty else { return }
@@ -563,11 +576,14 @@ final class TerminalDrawerStore: ObservableObject {
             )
         }
         let activeIdx = activeSessionID.flatMap { id in sessions.firstIndex(where: { $0.id == id }) } ?? 0
-        let splitIdx = splitSessionID.flatMap { id in sessions.firstIndex(where: { $0.id == id }) }
+        let splitIdxs = splitSessionIDs.compactMap { id in
+            sessions.firstIndex(where: { $0.id == id })
+        }.filter { $0 != activeIdx }
         return SavedTerminalDrawerState(
             sessions: items,
             activeIndex: activeIdx,
-            splitIndex: splitIdx,
+            splitIndex: splitIdxs.first,
+            splitIndices: splitIdxs.isEmpty ? nil : splitIdxs,
             autoFollowActivePane: autoFollowActivePane
         )
     }
@@ -603,13 +619,17 @@ final class TerminalDrawerStore: ObservableObject {
         }
         let safeActiveIdx = sessions.indices.contains(saved.activeIndex) ? saved.activeIndex : 0
         activeSessionID = sessions[safeActiveIdx].id
-        if let splitIdx = saved.splitIndex,
-           sessions.indices.contains(splitIdx),
-           splitIdx != safeActiveIdx {
-            splitSessionID = sessions[splitIdx].id
-        } else {
-            splitSessionID = nil
+        let restoredIndices = saved.splitIndices ?? saved.splitIndex.map { [$0] } ?? []
+        var seen: Set<UUID> = [sessions[safeActiveIdx].id]
+        var restoredSplits: [UUID] = []
+        for idx in restoredIndices where sessions.indices.contains(idx) {
+            let sid = sessions[idx].id
+            if seen.insert(sid).inserted, restoredSplits.count + 1 < Self.maxSplitPanes {
+                restoredSplits.append(sid)
+            }
         }
+        splitSessionIDs = restoredSplits
+        focusedSessionID = activeSessionID
         activeSession?.focus()
         return true
     }
@@ -639,8 +659,8 @@ final class TerminalDrawerStore: ObservableObject {
     func addSession(at url: URL, asSplit: Bool = false) -> TerminalSession {
         let session = makeSession(at: url)
         sessions.append(session)
-        if asSplit, activeSessionID != nil {
-            splitSessionID = session.id
+        if asSplit, activeSessionID != nil, canAddSplit {
+            splitSessionIDs.append(session.id)
         } else {
             activeSessionID = session.id
         }
@@ -666,30 +686,35 @@ final class TerminalDrawerStore: ObservableObject {
     }
 
     func selectSession(_ id: UUID) {
-        guard sessions.contains(where: { $0.id == id }) else { return }
-        if splitSessionID == id {
+        guard let target = sessions.first(where: { $0.id == id }) else { return }
+        if visibleSessions.contains(where: { $0.id == id }) {
             focusedSessionID = id
-            sessions.first(where: { $0.id == id })?.focus()
+            target.focus()
             return
         }
+        splitSessionIDs.removeAll { $0 == id }
         activeSessionID = id
         focusedSessionID = id
         if !isRestoring { saveState() }
-        activeSession?.focus()
+        target.focus()
     }
 
-    func toggleSplit(at url: URL) {
-        if splitSessionID != nil {
-            splitSessionID = nil
-            if !isRestoring { saveState() }
-            return
+    /// VS Code-style: split a new terminal pane to the right (up to maxSplitPanes).
+    func splitAddSession(at fallbackURL: URL) {
+        guard canAddSplit else { return }
+        let dir = focusedSession?.currentDirectory ?? fallbackURL
+        addSession(at: dir, asSplit: true)
+    }
+
+    /// Collapse all split panes back to a single view, keeping the currently focused session active.
+    func unsplitAll() {
+        guard isSplit else { return }
+        if let focused = focusedSession {
+            activeSessionID = focused.id
         }
-        if let other = sessions.first(where: { $0.id != activeSessionID }) {
-            splitSessionID = other.id
-            if !isRestoring { saveState() }
-        } else {
-            addSession(at: url, asSplit: true)
-        }
+        splitSessionIDs.removeAll()
+        if !isRestoring { saveState() }
+        activeSession?.focus()
     }
 
     func closeSession(_ id: UUID) {
@@ -697,17 +722,17 @@ final class TerminalDrawerStore: ObservableObject {
         let removed = sessions.remove(at: idx)
         removed.terminate()
 
-        if splitSessionID == id {
-            splitSessionID = nil
-        }
+        splitSessionIDs.removeAll { $0 == id }
         if activeSessionID == id {
-            activeSessionID = sessions.indices.contains(idx) ? sessions[idx].id : sessions.last?.id
-            if activeSessionID == splitSessionID {
-                splitSessionID = nil
+            if !splitSessionIDs.isEmpty {
+                activeSessionID = splitSessionIDs.removeFirst()
+            } else {
+                activeSessionID = sessions.indices.contains(idx) ? sessions[idx].id : sessions.last?.id
             }
         }
         if focusedSessionID == id {
             focusedSessionID = activeSessionID
+            activeSession?.focus()
         }
         if !isRestoring { saveState() }
     }
@@ -754,7 +779,8 @@ final class TerminalDrawerStore: ObservableObject {
         }
         sessions.removeAll()
         activeSessionID = nil
-        splitSessionID = nil
+        splitSessionIDs.removeAll()
+        focusedSessionID = nil
     }
 }
 
@@ -1039,14 +1065,40 @@ struct BottomDrawerView: View {
         menu.addItem(newTabItem)
 
         let splitItem = NSMenuItem(
-            title: terminalStore.splitSessionID != nil ? L("取消并排拆分", "Unsplit Terminal") : L("并排拆分终端", "Split Side by Side"),
+            title: L("向右拆分终端", "Split Terminal Right"),
             action: nil,
             keyEquivalent: ""
         )
+        splitItem.isEnabled = terminalStore.canAddSplit
         splitItem.bindAction {
-            terminalStore.toggleSplit(at: model.current.url)
+            terminalStore.splitAddSession(at: model.current.url)
         }
         menu.addItem(splitItem)
+
+        if terminalStore.isSplit {
+            let unsplitItem = NSMenuItem(
+                title: L("合并为单屏", "Unsplit All Terminals"),
+                action: nil,
+                keyEquivalent: ""
+            )
+            unsplitItem.bindAction {
+                terminalStore.unsplitAll()
+            }
+            menu.addItem(unsplitItem)
+        }
+
+        if terminalStore.sessions.count > 1 {
+            let closeItem = NSMenuItem(
+                title: L("关闭此终端", "Close This Terminal"),
+                action: nil,
+                keyEquivalent: ""
+            )
+            closeItem.bindAction { [weak session] in
+                guard let session else { return }
+                terminalStore.closeSession(session.id)
+            }
+            menu.addItem(closeItem)
+        }
 
         return menu
     }
@@ -1205,12 +1257,24 @@ struct BottomDrawerView: View {
                     if prefs.pinnedTerminalActions.contains(.split) {
                         drawerIconButton(
                             symbol: "rectangle.split.2x1",
-                            tint: terminalStore.splitSessionID != nil ? Color.accentColor : Color.primary,
-                            tooltip: terminalStore.splitSessionID != nil
-                                ? L("取消并排拆分终端", "Unsplit Terminal")
-                                : L("并排拆分终端", "Split Terminal Side by Side")
+                            tint: terminalStore.isSplit ? Color.accentColor : Color.primary,
+                            disabled: !terminalStore.canAddSplit,
+                            tooltip: terminalStore.canAddSplit
+                                ? L("向右拆分终端 (\(terminalStore.visibleSessions.count)/\(TerminalDrawerStore.maxSplitPanes))", "Split Terminal Right (\(terminalStore.visibleSessions.count)/\(TerminalDrawerStore.maxSplitPanes))")
+                                : L("已达到最大并排拆分数量 (\(TerminalDrawerStore.maxSplitPanes))", "Maximum split panes reached (\(TerminalDrawerStore.maxSplitPanes))")
                         ) {
-                            terminalStore.toggleSplit(at: activePane.url)
+                            terminalStore.splitAddSession(at: activePane.url)
+                        }
+
+                        if terminalStore.isSplit {
+                            drawerIconButton(
+                                symbol: "rectangle",
+                                size: 10.5,
+                                tint: .secondary,
+                                tooltip: L("合并为单屏（保留当前聚焦终端）", "Unsplit All (Keep Focused Terminal)")
+                            ) {
+                                terminalStore.unsplitAll()
+                            }
                         }
                     }
 
@@ -1436,8 +1500,14 @@ struct BottomDrawerView: View {
     private func overflowActionButton(for action: TerminalToolbarAction) -> some View {
         switch action {
         case .split:
-            Button(terminalStore.splitSessionID != nil ? L("取消并排拆分终端", "Unsplit Terminal") : action.menuTitle) {
-                terminalStore.toggleSplit(at: activePane.url)
+            Button(L("向右拆分终端", "Split Terminal Right")) {
+                terminalStore.splitAddSession(at: activePane.url)
+            }
+            .disabled(!terminalStore.canAddSplit)
+            if terminalStore.isSplit {
+                Button(L("合并为单屏", "Unsplit All Terminals")) {
+                    terminalStore.unsplitAll()
+                }
             }
         case .insertPaths:
             Button(action.menuTitle) {
@@ -1517,11 +1587,13 @@ struct BottomDrawerView: View {
     }
 
     private func terminalTabChip(session: TerminalSession, index: Int) -> some View {
-        TerminalTabChipView(
+        let visibleIDs = Set(terminalStore.visibleSessions.map(\.id))
+        let isFocusedChip = (terminalStore.focusedSession?.id ?? terminalStore.activeSessionID) == session.id
+        return TerminalTabChipView(
             session: session,
             index: index,
-            isActive: (terminalStore.focusedSession?.id ?? terminalStore.activeSessionID) == session.id,
-            isSplit: terminalStore.splitSessionID == session.id || (terminalStore.splitSessionID != nil && terminalStore.activeSessionID == session.id),
+            isActive: isFocusedChip,
+            isSplit: terminalStore.isSplit && visibleIDs.contains(session.id),
             canClose: terminalStore.sessions.count > 1,
             isRenaming: renamingSessionID == session.id,
             renameDraft: $renameDraft,
@@ -1573,19 +1645,18 @@ struct BottomDrawerView: View {
 
     @ViewBuilder
     private var terminalBody: some View {
-        if let primary = terminalStore.activeSession {
-            let focusedID = terminalStore.focusedSession?.id ?? primary.id
-            if let secondary = terminalStore.splitSession {
-                HSplitView {
-                    terminalPane(for: primary, isSplitMode: true, isFocused: focusedID == primary.id)
-                        .frame(minWidth: 200, maxWidth: .infinity, maxHeight: .infinity)
-                    terminalPane(for: secondary, isSplitMode: true, isFocused: focusedID == secondary.id)
-                        .frame(minWidth: 200, maxWidth: .infinity, maxHeight: .infinity)
+        let visible = terminalStore.visibleSessions
+        if visible.count > 1 {
+            let focusedID = terminalStore.focusedSession?.id ?? visible[0].id
+            HSplitView {
+                ForEach(visible) { session in
+                    terminalPane(for: session, isSplitMode: true, isFocused: focusedID == session.id)
+                        .frame(minWidth: 40, maxWidth: .infinity, maxHeight: .infinity)
                 }
-            } else {
-                terminalPane(for: primary, isSplitMode: false, isFocused: true)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
+        } else if let primary = visible.first {
+            terminalPane(for: primary, isSplitMode: false, isFocused: true)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
         } else {
             VStack(spacing: 8) {
                 Text(L("没有运行中的终端会话", "No active terminal sessions"))
